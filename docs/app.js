@@ -1871,7 +1871,7 @@ function setAdminRole(flag) {
   document.body.classList.toggle('role-admin', isAdmin);
   document.body.classList.toggle('role-public', !isAdmin);
   const dbgLbl = document.getElementById('debugTabLabel');
-  if (dbgLbl) dbgLbl.textContent = isAdmin ? '2. Serial & AI Debug' : '2. Serial & Log';
+  if (dbgLbl) dbgLbl.textContent = isAdmin ? '2. Serial & Diagnostik' : '2. Serial & Log';
   const btn = document.getElementById('btnAdminAuth');
   if (btn) {
     btn.textContent = isAdmin ? 'Admin · Keluar' : 'Login Admin';

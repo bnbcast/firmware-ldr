@@ -1253,6 +1253,7 @@ static void logf(LogLevel lvl, const char* tag, const char* fmt, ...) {
 
 static uint8_t  gLastWifiDiscReason = 0;
 static uint8_t  gWifiRetryCount     = 0;
+static uint8_t  gWifiFailoverCycles = 0;
 static uint32_t gLastSetupRetryMs   = 0;
 
 static const char* wifiReasonToString(uint8_t r) {
@@ -1275,6 +1276,7 @@ static const char* wifiReasonToString(uint8_t r) {
 static void onWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
     if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
         gWifiRetryCount = 0;
+        gWifiFailoverCycles = 0;
         gLastWifiDiscReason = 0;
         logf(LogLevel::INFO, "WIFI", "GOT_IP=%s GW=%s RSSI=%d dBm CH=%ld",
              WiFi.localIP().toString().c_str(), WiFi.gatewayIP().toString().c_str(),
@@ -2273,13 +2275,23 @@ static void ensureNetworkAndMqtt() {
         } else {
             gWifiRetryCount = 0;
             logf(LogLevel::WARN, "WIFI", "Retry habis -> scan ulang & failover ke WiFi terbaik...");
-            if (!tryConnectSavedWifis()) {
-                logf(LogLevel::WARN, "WIFI", "Belum ada WiFi tersedia, akan coba lagi 5 dtk (atau ketik 'wifi setup').");
+            if (tryConnectSavedWifis()) {
+                gWifiFailoverCycles = 0;
+            } else {
+                ++gWifiFailoverCycles;
+                if (gWifiFailoverCycles >= 2) {
+                    gWifiFailoverCycles = 0;
+                    logf(LogLevel::WARN, "WIFI", "2x failover gagal -> membuka hotspot '%s' otomatis (auto-cek balik tiap 60 dtk)!", Config::SETUP_AP_SSID);
+                    startSetupPortal();
+                } else {
+                    logf(LogLevel::WARN, "WIFI", "Belum ada WiFi tersedia (siklus %u/2), coba lagi 5 dtk...", static_cast<unsigned>(gWifiFailoverCycles));
+                }
             }
         }
         return;
     }
     gWifiRetryCount = 0;
+    gWifiFailoverCycles = 0;
 
     if (strlen(gMqttCfg.host) == 0) return;
     if (!gMqtt.connected()) {
