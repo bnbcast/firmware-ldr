@@ -150,6 +150,7 @@ constexpr int      CF_SPIKE_DELTA_PCT = 12;    // Immediate D1 capture if LDR1/L
 constexpr uint32_t BOOT_HOLD_SETUP_MS = 3000;  // Hold BOOT button 3 s -> Setup Portal
 
 constexpr const char* SETUP_AP_SSID   = "SolarTracker-Setup";
+constexpr const char* SETUP_AP_PASS   = "solar12345";
 constexpr const char* NVS_CAL_NS      = "solar_cal";
 constexpr const char* NVS_NET_NS      = "solar_net";
 constexpr size_t MAX_SAVED_WIFI       = 5;
@@ -1898,8 +1899,8 @@ scanWifi();loadSaved();
 static void configureWifiRadio(wifi_mode_t mode) {
     WiFi.persistent(false);
     WiFi.mode(mode);
-    WiFi.setAutoReconnect(true);
-    WiFi.setTxPower(WIFI_POWER_17dBm); // Strong stable outdoor range (safe on 5V UPS)
+    WiFi.setAutoReconnect(mode == WIFI_STA);
+    WiFi.setTxPower(WIFI_POWER_15dBm); // Balanced strong range + stable RF current
     WiFi.setSleep(false);
 }
 
@@ -1978,8 +1979,8 @@ static const char* findSavedPass(const char* ssid) {
     return "";
 }
 
-static bool tryConnectSavedWifis() {
-    configureWifiRadio(WIFI_STA);
+static bool tryConnectSavedWifis(bool keepAp = false) {
+    configureWifiRadio(keepAp ? WIFI_AP_STA : WIFI_STA);
 
     // Full 2.4GHz scan: Priority 1) PVS5V, 2) Power123, 3) Visible Saved WiFis (strongest RSSI), 4) Other OPEN WiFis, 5) Hidden fallbacks
     logf(LogLevel::INFO, "WIFI", "Memindai WiFi 2.4GHz (prioritas: %s -> %s -> tersimpan -> OPEN)...", DEFAULT_WIFI_1, DEFAULT_WIFI_2);
@@ -2106,21 +2107,16 @@ static bool tryConnectSavedWifis() {
         if (connectToWifi(gSavedWifis[idx].ssid, gSavedWifis[idx].pass, openSaved)) return true;
     }
 
-    // 4. Try other visible OPEN (non-passworded) WiFis sorted by strongest RSSI
-    for (size_t i = 0; i < openCount; ++i) {
-        if (foundDef1 && strcasecmp(openNets[i].ssid, def1Net.ssid) == 0) continue;
-        if (foundDef2 && strcasecmp(openNets[i].ssid, def2Net.ssid) == 0) continue;
-        if (connectToWifi(openNets[i].ssid, "", true)) return true;
-    }
-
-    // 5. Quick hidden/missed-beacon fallback: try PVS5V -> Power123 -> unseen saved WiFis
+    // 4. Quick hidden/missed-beacon fallback: try PVS5V -> Power123 -> unseen saved WiFis
+    //    (Do NOT auto-join unknown random OPEN WiFis — they often have captive portals/no internet
+    //     which trap ESP32 offline and prevent SolarTracker-Setup from opening!)
     if (!foundDef1) {
         const char* p = findSavedPass(DEFAULT_WIFI_1);
-        if (connectToWifi(DEFAULT_WIFI_1, p, strlen(p) == 0, 4000)) return true;
+        if (connectToWifi(DEFAULT_WIFI_1, p, strlen(p) == 0, 3500)) return true;
     }
     if (!foundDef2) {
         const char* p = findSavedPass(DEFAULT_WIFI_2);
-        if (connectToWifi(DEFAULT_WIFI_2, p, strlen(p) == 0, 4000)) return true;
+        if (connectToWifi(DEFAULT_WIFI_2, p, strlen(p) == 0, 3500)) return true;
     }
     for (size_t k = 0; k < gSavedWifiCount; ++k) {
         bool alreadyTried = false;
@@ -2129,7 +2125,7 @@ static bool tryConnectSavedWifis() {
         }
         if (alreadyTried) continue;
         bool openSaved = (strlen(gSavedWifis[k].pass) == 0);
-        if (connectToWifi(gSavedWifis[k].ssid, gSavedWifis[k].pass, openSaved, 4500)) return true;
+        if (connectToWifi(gSavedWifis[k].ssid, gSavedWifis[k].pass, openSaved, 3500)) return true;
     }
     return false;
 }
@@ -2137,9 +2133,17 @@ static bool tryConnectSavedWifis() {
 static void startSetupPortal() {
     gServo.releasePwm(); // Keep servo idle during WiFi setup
     if (gMqtt.connected()) gMqtt.disconnect();
-    WiFi.disconnect(true);
-    configureWifiRadio(WIFI_AP_STA);
-    WiFi.softAP(Config::SETUP_AP_SSID);
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect(false, true);
+    delay(100);
+    // Pure WIFI_AP mode prevents STA background scanning from channel-hopping and breaking AP beacons!
+    configureWifiRadio(WIFI_AP);
+    delay(150);
+    IPAddress apIp(192, 168, 4, 1);
+    IPAddress apMask(255, 255, 255, 0);
+    WiFi.softAPConfig(apIp, apIp, apMask);
+    bool apOk = WiFi.softAP(Config::SETUP_AP_SSID, Config::SETUP_AP_PASS, 6, 0, 4);
+    delay(100);
     gLastSetupRetryMs = millis();
     IPAddress ip = WiFi.softAPIP();
     gDns.start(53, "*", ip);
@@ -2152,6 +2156,8 @@ static void startSetupPortal() {
         });
 
         gPortalServer.on("/api/scan", HTTP_GET, []() {
+            WiFi.mode(WIFI_AP_STA);
+            delay(50);
             int n = WiFi.scanNetworks(false, false, false, 200);
             JsonDocument doc;
             JsonArray arr = doc["nets"].to<JsonArray>();
@@ -2188,10 +2194,17 @@ static void startSetupPortal() {
             }
             addOrUpdateSavedWifi(ssid, pass);
             logf(LogLevel::INFO, "WIFI", "Saved WiFi '%s' -> mencoba konek...", ssid);
-            WiFi.begin(ssid, pass);
+            WiFi.mode(WIFI_AP_STA);
+            delay(50);
+            if (strlen(pass) == 0) WiFi.begin(ssid);
+            else WiFi.begin(ssid, pass);
             uint32_t t0 = millis();
             while (WiFi.status() != WL_CONNECTED && (millis() - t0) < 7000) delay(100);
             if (WiFi.status() == WL_CONNECTED) {
+                strncpy(gActiveWifiSsid, ssid, sizeof(gActiveWifiSsid) - 1);
+                gActiveWifiSsid[sizeof(gActiveWifiSsid) - 1] = '\0';
+                strncpy(gActiveWifiPass, pass, sizeof(gActiveWifiPass) - 1);
+                gActiveWifiPass[sizeof(gActiveWifiPass) - 1] = '\0';
                 logf(LogLevel::INFO, "WIFI", "Berhasil konek ke '%s' (%s)! Menutup portal...",
                      ssid, WiFi.localIP().toString().c_str());
                 gPortalServer.send(200, "application/json",
@@ -2199,6 +2212,9 @@ static void startSetupPortal() {
                 gPendingExitSetup = true;
                 gPendingExitMs = millis() + 2000;
             } else {
+                // Return to pure WIFI_AP so failed STA attempts don't disrupt the setup hotspot
+                WiFi.disconnect(false);
+                WiFi.mode(WIFI_AP);
                 gPortalServer.send(200, "application/json",
                     "{\"ok\":false,\"msg\":\"Disimpan ke NVS, tapi gagal konek. Cek password atau jangkauan WiFi.\"}");
             }
@@ -2227,8 +2243,8 @@ static void startSetupPortal() {
 
     gPortalServer.begin();
     gSetupMode = true;
-    logf(LogLevel::INFO, "WIFI", "=== MODE SETUP AKTIF === Konek ke WiFi '%s' lalu buka http://%s/",
-         Config::SETUP_AP_SSID, ip.toString().c_str());
+    logf(LogLevel::INFO, "WIFI", "=== MODE SETUP AKTIF (apOk=%s, ch=6) === Konek ke WiFi '%s' lalu buka http://%s/",
+         apOk ? "yes" : "NO", Config::SETUP_AP_SSID, ip.toString().c_str());
 }
 
 // ============================================================================
@@ -2250,10 +2266,13 @@ static void initMqttClient() {
         gMqtt.setClient(gPlainClient);
     } else {
         gTlsClient.setInsecure();
+        gTlsClient.setHandshakeTimeout(5);
+        gTlsClient.setTimeout(5);
         gMqtt.setClient(gTlsClient);
     }
     gMqtt.setServer(gMqttCfg.host, gMqttCfg.port);
     gMqtt.setBufferSize(2560);
+    gMqtt.setSocketTimeout(5);
     gMqtt.setKeepAlive(15);
     gMqtt.setCallback(onMqttMessage);
 }
@@ -2266,27 +2285,14 @@ static void ensureNetworkAndMqtt() {
 
     if (WiFi.status() != WL_CONNECTED) {
         ++gWifiRetryCount;
-        if (strlen(gActiveWifiSsid) > 0 && gWifiRetryCount <= 3) {
-            logf(LogLevel::WARN, "WIFI", "WiFi terputus (retry %u/3) -> sambung ulang ke '%s' (last=%u %s)...",
-                 static_cast<unsigned>(gWifiRetryCount), gActiveWifiSsid,
-                 static_cast<unsigned>(gLastWifiDiscReason), wifiReasonToString(gLastWifiDiscReason));
+        if (strlen(gActiveWifiSsid) > 0 && gWifiRetryCount == 1) {
+            logf(LogLevel::WARN, "WIFI", "WiFi terputus -> 1x coba sambung cepat ke '%s'...", gActiveWifiSsid);
             if (strlen(gActiveWifiPass) == 0) WiFi.begin(gActiveWifiSsid);
             else WiFi.begin(gActiveWifiSsid, gActiveWifiPass);
         } else {
             gWifiRetryCount = 0;
-            logf(LogLevel::WARN, "WIFI", "Retry habis -> scan ulang & failover ke WiFi terbaik...");
-            if (tryConnectSavedWifis()) {
-                gWifiFailoverCycles = 0;
-            } else {
-                ++gWifiFailoverCycles;
-                if (gWifiFailoverCycles >= 2) {
-                    gWifiFailoverCycles = 0;
-                    logf(LogLevel::WARN, "WIFI", "2x failover gagal -> membuka hotspot '%s' otomatis (auto-cek balik tiap 60 dtk)!", Config::SETUP_AP_SSID);
-                    startSetupPortal();
-                } else {
-                    logf(LogLevel::WARN, "WIFI", "Belum ada WiFi tersedia (siklus %u/2), coba lagi 5 dtk...", static_cast<unsigned>(gWifiFailoverCycles));
-                }
-            }
+            logf(LogLevel::WARN, "WIFI", "WiFi diskonek -> langsung aktifkan hotspot '%s'!", Config::SETUP_AP_SSID);
+            startSetupPortal();
         }
         return;
     }
@@ -3655,11 +3661,14 @@ void setup() {
          resetReasonToString(gResetReason), static_cast<unsigned long>(ESP.getFreeHeap()),
          static_cast<unsigned long>(ESP.getMaxAllocHeap()));
 
-    if (!tryConnectSavedWifis()) {
-        startSetupPortal();
-    } else {
+    // Pas aktif langsung hidupkan hotspot SolarTracker-Setup (pass: solar12345), lalu coba konek WiFi tersimpan/default
+    startSetupPortal();
+    if (tryConnectSavedWifis(true)) {
+        stopSetupPortal();
         gLastNetCheckMs = 0;
         ensureNetworkAndMqtt();
+    } else {
+        startSetupPortal(); // Kembali ke pure WIFI_AP (Ch 6) supaya stabil & selalu terlihat di HP
     }
 
     runSelfTest();
@@ -3690,10 +3699,10 @@ void loop() {
             stopSetupPortal();
             gLastNetCheckMs = 0;
             ensureNetworkAndMqtt();
-        } else if (!gPendingExitSetup && WiFi.softAPgetStationNum() == 0 && (now - gLastSetupRetryMs) >= 60000UL) {
-            // Auto-recover out of Setup Mode every 60s if nobody is using the AP and a known/open WiFi is back
+        } else if (!gPendingExitSetup && WiFi.softAPgetStationNum() == 0 && (now - gLastSetupRetryMs) >= 30000UL) {
+            // Auto-cek balik setiap 30 dtk jika tidak ada HP yang sedang konek ke SolarTracker-Setup
             gLastSetupRetryMs = now;
-            logf(LogLevel::INFO, "WIFI", "Setup Mode idle 60 dtk -> cek apakah '%s'/'%s'/WiFi tersimpan sudah aktif...",
+            logf(LogLevel::INFO, "WIFI", "Hotspot idle 30 dtk -> cek apakah '%s'/'%s'/WiFi tersimpan sudah aktif...",
                  DEFAULT_WIFI_1, DEFAULT_WIFI_2);
             stopSetupPortal();
             if (!tryConnectSavedWifis()) {
