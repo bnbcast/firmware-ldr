@@ -2654,7 +2654,7 @@ button.route-node:focus-visible,
   }
 }
 
-/* Battery Charge & UPS Visual Panels */
+/* Battery Charge & UPS Visual Panels (macOS HIG) */
 .batt-duo-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2663,69 +2663,75 @@ button.route-node:focus-visible,
 }
 
 .batt-panel {
-  background: rgba(242, 242, 247, 0.72);
-  border: 1px solid rgba(60, 60, 67, 0.1);
-  border-radius: 12px;
-  padding: 10px 11px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 248, 250, 0.94) 100%);
+  border: 1px solid rgba(0, 0, 0, 0.065);
+  border-radius: 14px;
+  padding: 12px 14px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 1px 3px rgba(0, 0, 0, 0.035);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .batt-panel-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
 }
 
 .batt-panel-title {
   font-size: 0.68rem;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  color: #6e6e73;
+  letter-spacing: 0.05em;
+  color: #86868b;
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
 
 .batt-est-tag {
-  font-size: 0.6rem;
+  font-size: 0.58rem;
   font-weight: 700;
-  padding: 1px 5px;
+  padding: 1px 6px;
   border-radius: 999px;
-  background: rgba(0, 122, 255, 0.12);
+  background: rgba(0, 122, 255, 0.11);
   color: #007aff;
+  letter-spacing: 0.03em;
 }
 
 .batt-badge {
   font-size: 0.66rem;
-  font-weight: 700;
-  padding: 2px 8px;
+  font-weight: 600;
+  padding: 2px 9px;
   border-radius: 999px;
   letter-spacing: 0.02em;
 }
 
 .batt-badge-chg {
-  background: rgba(52, 199, 89, 0.16);
-  color: #1d8f3b;
+  background: rgba(52, 199, 89, 0.14);
+  color: #1c8838;
 }
 
 .batt-badge-idle {
-  background: rgba(142, 142, 147, 0.16);
+  background: rgba(118, 118, 128, 0.12);
   color: #636366;
 }
 
 .batt-need-row {
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   color: #1d1d1f;
+  padding-bottom: 2px;
 }
 
 .batt-kv-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 2px;
+  gap: 0;
+  background: rgba(242, 242, 247, 0.55);
+  border: 1px solid rgba(0, 0, 0, 0.045);
+  border-radius: 10px;
+  padding: 2px 10px;
 }
 
 .batt-kv {
@@ -2735,8 +2741,12 @@ button.route-node:focus-visible,
   gap: 8px;
   font-size: 0.72rem;
   color: #6e6e73;
-  padding-top: 3px;
-  border-top: 1px dashed rgba(60, 60, 67, 0.1);
+  padding: 6px 0;
+  border-top: 1px solid rgba(0, 0, 0, 0.055);
+}
+
+.batt-kv:first-child {
+  border-top: 0;
 }
 
 .batt-kv strong {
@@ -2748,14 +2758,15 @@ button.route-node:focus-visible,
 .ups-hero-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 
 .ups-pct-big {
-  font-size: 1.32rem;
-  font-weight: 800;
+  font-size: 1.4rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   color: #1d1d1f;
-  min-width: 56px;
+  min-width: 58px;
 }
 
 .ups-bar-wrap {
@@ -2766,27 +2777,29 @@ button.route-node:focus-visible,
 
 .ups-bar-shell {
   flex: 1;
-  height: 18px;
-  background: rgba(142, 142, 147, 0.18);
+  height: 20px;
+  background: rgba(118, 118, 128, 0.14);
   border: 1.5px solid rgba(60, 60, 67, 0.22);
-  border-radius: 6px;
+  border-radius: 7px;
   padding: 2px;
   overflow: hidden;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05);
 }
 
 .ups-bar-fill {
   height: 100%;
-  border-radius: 3px;
-  background: linear-gradient(90deg, #34c759, #30d158);
+  border-radius: 4px;
+  background: linear-gradient(180deg, #34c759 0%, #28b44c 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
   transition: width 0.35s ease, background 0.35s ease;
 }
 
 .ups-bar-cap {
   width: 3px;
-  height: 8px;
+  height: 9px;
   border-radius: 0 2px 2px 0;
-  background: rgba(60, 60, 67, 0.32);
-  margin-left: 1px;
+  background: rgba(60, 60, 67, 0.3);
+  margin-left: 1.5px;
 }
 
 .ups-mini-stats {
@@ -2796,39 +2809,42 @@ button.route-node:focus-visible,
 }
 
 .ups-stat-box {
-  background: rgba(255, 255, 255, 0.8);
-  border: 1px solid rgba(60, 60, 67, 0.08);
-  border-radius: 8px;
-  padding: 5px 6px;
+  background: rgba(242, 242, 247, 0.65);
+  border: 1px solid rgba(0, 0, 0, 0.045);
+  border-radius: 9px;
+  padding: 6px 8px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .ups-stat-box span {
   font-size: 0.62rem;
+  font-weight: 500;
   color: #86868b;
 }
 
 .ups-stat-box strong {
-  font-size: 0.75rem;
+  font-size: 0.76rem;
+  font-weight: 600;
   color: #1d1d1f;
 }
 
 .ups-chart-wrap {
-  background: rgba(255, 255, 255, 0.78);
-  border: 1px solid rgba(60, 60, 67, 0.08);
-  border-radius: 9px;
-  padding: 5px 7px 4px;
+  background: rgba(242, 242, 247, 0.55);
+  border: 1px solid rgba(0, 0, 0, 0.045);
+  border-radius: 10px;
+  padding: 6px 8px 5px;
 }
 
 .ups-chart-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 0.63rem;
+  font-size: 0.64rem;
+  font-weight: 500;
   color: #6e6e73;
-  margin-bottom: 3px;
+  margin-bottom: 4px;
 }
 
 .ups-spark-canvas {
@@ -2838,8 +2854,16 @@ button.route-node:focus-visible,
 }
 
 .ups-foot-note {
-  font-size: 0.69rem;
-  color: #6e6e73;
+  font-size: 0.7rem;
+  color: #86868b;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.ups-foot-note strong {
+  color: #1d1d1f;
+  font-weight: 600;
 }
 
 @media (max-width: 760px) {

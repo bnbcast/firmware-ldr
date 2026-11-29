@@ -933,10 +933,18 @@ struct Ina219Monitor {
         busV = static_cast<float>(rawBus >> 3) * 0.004f;
         shuntMv = static_cast<float>(static_cast<int16_t>(rawShunt)) * 0.01f;
         loadV = busV + (shuntMv / 1000.0f);
-        // Compute current directly from shuntMv / 0.1 ohm (= shuntMv * 10 mA) for noise-free signed precision
-        currentMa = shuntMv * 10.0f;
-        if (fabsf(currentMa) < 1.5f) currentMa = 0.0f; // kill sub-1.5mA zero offset jitter
-        powerW = busV * fabsf(currentMa) / 1000.0f;
+        // Guard against floating shunt noise when 12V rail is disconnected / OFF (< 5.0V)
+        bool railOn = (busV >= 5.0f);
+        if (!railOn) {
+            currentMa = 0.0f;
+            powerW = 0.0f;
+            ovf = false;
+        } else {
+            // Compute current directly from shuntMv / 0.1 ohm (= shuntMv * 10 mA) for noise-free signed precision
+            currentMa = shuntMv * 10.0f;
+            if (fabsf(currentMa) < 1.5f) currentMa = 0.0f; // kill sub-1.5mA zero offset jitter
+            powerW = busV * fabsf(currentMa) / 1000.0f;
+        }
 
         if (sampleCount == 0) {
             avgMa = fabsf(currentMa);
@@ -1021,8 +1029,8 @@ struct Ina219Monitor {
             estSunWh += estSunW * dtH;
         }
 
-        // MG996R Auto Stall / Jam Protection (>=1000mA on 12V rail continuously for >=1500ms while PWM active)
-        if (pwmActive && fabsf(currentMa) >= 1000.0f) {
+        // MG996R Auto Stall / Jam Protection (>=1000mA on 12V rail continuously for >=1500ms while PWM active & 12V energized)
+        if (railOn && pwmActive && fabsf(currentMa) >= 1000.0f) {
             if (stallStartMs == 0) stallStartMs = now;
             else if ((now - stallStartMs) >= 1500UL && !stallTripped) {
                 stallTripped = true;
