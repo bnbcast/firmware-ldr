@@ -137,6 +137,7 @@ import {
   getIna219ScrewPos,
   getLdrPinPos,
   getTinyRtcPinPos,
+  getTinyRtcPerfPinPos,
   getXl4015PinPos,
   getSccTerminalPos,
   SERVO_PLUG_PINS,
@@ -242,22 +243,22 @@ test('buildPinAccurateWireSpecs and buildClickablePinRegistry cover every clicka
   // Verify LDR1, LDR2, and Tiny RTC GND connect directly to GOOUUU ESP32 Row G (NOT Breadboard!)
   const ldr1GndWire = wires.find((w) => w.id === 'ldr1-gnd-esp');
   const ldr2GndWire = wires.find((w) => w.id === 'ldr2-gnd-esp');
-  const rtcGndWire  = wires.find((w) => w.id === 'i2c-rtc-gnd');
+  const rtcGndWire  = wires.find((w) => w.id === 'i2c-rtc-gnd-c7');
   assert.deepEqual(ldr1GndWire.points[0], getGoouuuPinPos('front', 4, 'G').world);
   assert.deepEqual(ldr1GndWire.points[ldr1GndWire.points.length - 1], getLdrPinPos(-1, 1).world);
   assert.deepEqual(ldr2GndWire.points[0], getGoouuuPinPos('front', 5, 'G').world);
   assert.deepEqual(ldr2GndWire.points[ldr2GndWire.points.length - 1], getLdrPinPos(1, 1).world);
   assert.deepEqual(rtcGndWire.points[0], getGoouuuPinPos('rear', 5, 'G').world);
-  assert.deepEqual(rtcGndWire.points[rtcGndWire.points.length - 1], getTinyRtcPinPos(5).world);
+  assert.deepEqual(rtcGndWire.points[rtcGndWire.points.length - 1], getTinyRtcPerfPinPos(5).world);
 
   // Spot-check exact pin endpoint anchoring
   const ldr1Wire = wires.find((w) => w.id === 'ldr1-ao-34');
   assert.deepEqual(ldr1Wire.points[0], getGoouuuPinPos('front', 4, 'S').world);
   assert.deepEqual(ldr1Wire.points[ldr1Wire.points.length - 1], getLdrPinPos(-1, 3).world);
 
-  const sdaWire = wires.find((w) => w.id === 'i2c-sda-21');
+  const sdaWire = wires.find((w) => w.id === 'i2c-sda-21-c7');
   assert.deepEqual(sdaWire.points[0], getGoouuuPinPos('rear', 5, 'S').world);
-  assert.deepEqual(sdaWire.points[sdaWire.points.length - 1], getTinyRtcPinPos(3).world);
+  assert.deepEqual(sdaWire.points[sdaWire.points.length - 1], getTinyRtcPerfPinPos(3).world);
 
   // Verify QF-M6001-2 UPS 5V -> Inline Safety Switch (I/O) -> GOOUUU V4 5V/GND power wiring & empty USB-C receptacle
   const upsUsbInWire = wires.find((w) => w.id === 'usb-ups-5v-in');
@@ -385,16 +386,16 @@ import {
   getHotspotWireNetsForStage
 } from './rig3d-wiring.js';
 
-test('BUILD_STAGES defines 6 ordered commits c1..c6 and c2 preserves XL4015 6V bench safety checklist', () => {
+test('BUILD_STAGES defines 7 ordered commits c1..c7 and c2 preserves XL4015 6V bench safety checklist', () => {
   assert.equal(MIN_BUILD_STAGE, 1);
-  assert.equal(FULL_BUILD_STAGE, 6);
-  assert.equal(BUILD_STAGES.length, 6);
-  assert.deepEqual(BUILD_STAGES.map((s) => s.code), ['c1', 'c2', 'c3', 'c4', 'c5', 'c6']);
-  assert.deepEqual(BUILD_STAGES.map((s) => s.id), ['rig_base', 'xl4015', 'ina219', 'ups', 'ups_switch', 'ups_sense']);
+  assert.equal(FULL_BUILD_STAGE, 7);
+  assert.equal(BUILD_STAGES.length, 7);
+  assert.deepEqual(BUILD_STAGES.map((s) => s.code), ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7']);
+  assert.deepEqual(BUILD_STAGES.map((s) => s.id), ['rig_base', 'xl4015', 'ina219', 'ups', 'ups_switch', 'ups_sense', 'perfboard']);
 
   assert.equal(clampBuildStage(0), 1);
-  assert.equal(clampBuildStage(99), 6);
-  assert.equal(clampBuildStage('bad'), 6);
+  assert.equal(clampBuildStage(99), 7);
+  assert.equal(clampBuildStage('bad'), 7);
 
   const c2 = getBuildStageMeta(2);
   assert.equal(c2.code, 'c2');
@@ -405,6 +406,10 @@ test('BUILD_STAGES defines 6 ordered commits c1..c6 and c2 preserves XL4015 6V b
   const c6 = getBuildStageMeta(6);
   assert.equal(c6.code, 'c6');
   assert.ok(c6.title.includes('10kΩ') && c6.title.includes('GPIO32/33'));
+
+  const c7 = getBuildStageMeta(7);
+  assert.equal(c7.code, 'c7');
+  assert.ok(c7.title.includes('XL4015') && c7.title.includes('INA219') && c7.title.includes('Tiny RTC'));
 });
 
 test('Git-style stage history supports checkout, undo, redo, branch truncation, and boundary no-ops', () => {
@@ -457,8 +462,8 @@ test('Git-style stage history supports checkout, undo, redo, branch truncation, 
   assert.equal(noopRedo.changed, false);
 });
 
-test('Stage-aware wire specs transition accurately across c1..c6 (including pre-INA219 XL4015, pre-Switch UPS, and c6 10kΩ dividers)', () => {
-  assert.equal(buildAllStageWireSpecs().length, 40, 'Master list holds 38 final wires + 2 pre-module direct jumpers');
+test('Stage-aware wire specs transition accurately across c1..c7 (including pre-INA219 XL4015, pre-Switch UPS, c6 10kΩ dividers, and c7 perfboard)', () => {
+  assert.equal(buildAllStageWireSpecs().length, 44, 'Master list holds 38 final wires + 2 pre-module direct jumpers + 4 c1..c6 Tiny RTC wires replaced in c7');
 
   const w1 = buildPinAccurateWireSpecs(1);
   const w2 = buildPinAccurateWireSpecs(2);
@@ -466,6 +471,7 @@ test('Stage-aware wire specs transition accurately across c1..c6 (including pre-
   const w4 = buildPinAccurateWireSpecs(4);
   const w5 = buildPinAccurateWireSpecs(5);
   const w6 = buildPinAccurateWireSpecs(6);
+  const w7 = buildPinAccurateWireSpecs(7);
 
   assert.equal(w1.length, 16, 'c1 base rig has 16 wires');
   assert.equal(w2.length, 23, 'c2 pre-INA219 XL4015 + Servo + 3 Common GND has 23 wires');
@@ -473,6 +479,7 @@ test('Stage-aware wire specs transition accurately across c1..c6 (including pre-
   assert.equal(w4.length, 31, 'c4 adds UPS 5V + direct UPS+->5V = 31 wires');
   assert.equal(w5.length, 32, 'c5 splits UPS+->5V through KCD11 Switch = 32 wires');
   assert.equal(w6.length, 38, 'c6 adds 6 wires for 2x inline 10kΩ voltage dividers (B+->GPIO32 & 5V IN->GPIO33) = 38 wires');
+  assert.equal(w7.length, 38, 'c7 moves Tiny RTC onto brown perfboard alongside INA219 & XL4015 = 38 wires');
 
   const ids2 = new Set(w2.map((w) => w.id));
   assert.ok(ids2.has('scc-xl-load-pos'), 'c2 must use direct SCC LOAD+ -> XL4015 IN+');
@@ -577,10 +584,11 @@ test('Exhaustive verification across all 5 stages (c1..c5): endpoints, bidirecti
     3: { goouuu: 12, goouuuAux: 3, goouuuPwr: 0, breadboard: 4, ina219: 4, rtc: 4, ldr1: 3, ldr2: 3 },
     4: { goouuu: 12, goouuuAux: 3, goouuuPwr: 2, breadboard: 4, ina219: 4, rtc: 4, ldr1: 3, ldr2: 3 },
     5: { goouuu: 12, goouuuAux: 3, goouuuPwr: 2, breadboard: 4, ina219: 4, rtc: 4, ldr1: 3, ldr2: 3 },
-    6: { goouuu: 16, goouuuAux: 3, goouuuPwr: 2, breadboard: 4, ina219: 4, rtc: 4, ldr1: 3, ldr2: 3 }
+    6: { goouuu: 16, goouuuAux: 3, goouuuPwr: 2, breadboard: 4, ina219: 4, rtc: 4, ldr1: 3, ldr2: 3 },
+    7: { goouuu: 16, goouuuAux: 3, goouuuPwr: 2, breadboard: 4, ina219: 4, rtc: 4, ldr1: 3, ldr2: 3 }
   };
 
-  for (let s = 1; s <= 6; s++) {
+  for (let s = 1; s <= 7; s++) {
     const wires = buildPinAccurateWireSpecs(s);
     const pins = buildClickablePinRegistry(s);
     const pinById = new Map(pins.map((p) => [p.id, p]));

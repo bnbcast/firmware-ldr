@@ -129,8 +129,8 @@ constexpr int      SERVO_MAX_DEG      = 165;   // Default safe max (customizable
 constexpr int      SERVO_HOME_DEG     = 90;
 constexpr int      SERVO_MAX_TRIM_DEG = 45;
 constexpr uint32_t SERVO_FRAME_MS     = 20;    // Exact 50 Hz continuous frame (no pulse skipping!)
-constexpr int      SERVO_MIN_STEP_US  = 2;     // Smooth start/decel: 2 us / 20 ms (~9 deg/s)
-constexpr int      SERVO_MAX_STEP_US  = 6;     // Smooth cruise: 6 us / 20 ms (~27 deg/s)
+constexpr int      SERVO_MIN_STEP_US  = 1;     // Ultra-soft start/decel: 1 us / 20 ms (~4.5 deg/s)
+constexpr int      SERVO_MAX_STEP_US  = 5;     // Smooth heavy-panel cruise: 5 us / 20 ms (~22.5 deg/s)
 constexpr uint32_t SERVO_TRACK_MS     = 250;   // Auto-track update: 4 Hz
 constexpr uint32_t SERVO_IDLE_OFF_MS  = 3500;  // Hold 3.5 s so small moves settle past gear backlash
 constexpr uint32_t SERVO_ARM_DELAY_MS = 3000;  // No PWM until 3 s after WiFi/MQTT boot settles
@@ -426,11 +426,18 @@ public:
         lastMoveMs_ = millis();
     }
 
+    int      savedInitDeg = -1;
+    bool     posDirty     = false;
+
     void begin() {
         ledcAttach(Config::PIN_SERVO_PWM, Config::SERVO_PWM_FREQ_HZ, Config::SERVO_PWM_RES_BITS);
         ledcWrite(Config::PIN_SERVO_PWM, 0);
-        // Clamp initial position inside saved safe limits (start at center of safe range)
-        currentDeg = centerDeg();
+        // Restore last settled physical position from NVS so first move after reboot NEVER slams to 90 deg!
+        if (savedInitDeg >= minDeg && savedInitDeg <= maxDeg) {
+            currentDeg = savedInitDeg;
+        } else {
+            currentDeg = centerDeg();
+        }
         targetDeg  = currentDeg;
         currentUs_ = degToPulseUs(currentDeg);
         targetUs_  = currentUs_;
@@ -527,8 +534,10 @@ public:
         targetUs_ = degToPulseUs(targetDeg);
         atLimit = (targetDeg <= minDeg || targetDeg >= maxDeg);
         if (!pwmActive && outputAllowed()) {
-            // Re-enable cleanly at current pulse first so the first frame never jumps
+            // Re-enable cleanly at current pulse first & hold 2 frames (40 ms) so H-bridge settles before stepping
             curSpeedUs_ = Config::SERVO_MIN_STEP_US;
+            rampTick_ = 0;
+            wakeHoldFrames_ = 2;
             writePulseUs(currentUs_);
         }
         lastMoveMs_ = millis();
@@ -611,10 +620,17 @@ public:
         if (diffUs != 0) {
             if ((now - lastFrameMs_) >= Config::SERVO_FRAME_MS) {
                 lastFrameMs_ = now;
+                if (wakeHoldFrames_ > 0) {
+                    --wakeHoldFrames_;
+                    writePulseUs(currentUs_);
+                    lastMoveMs_ = now;
+                    return;
+                }
                 int8_t dir = (diffUs > 0) ? 1 : -1;
                 if (lastMoveDir_ != 0 && dir != lastMoveDir_) {
                     ++dirChgInMin;
                     curSpeedUs_ = Config::SERVO_MIN_STEP_US;
+                    rampTick_ = 0;
                     if (dirChgInMin >= 6 && !huntingSuspected) {
                         huntingSuspected = true;
                         logf(LogLevel::WARN, "SRVO", "Servo hunting terdeteksi (%u balik arah/menit)!", static_cast<unsigned>(dirChgInMin));
@@ -622,12 +638,19 @@ public:
                 }
                 lastMoveDir_ = dir;
 
-                // Smooth trapezoid/S-curve velocity ramp in microseconds per 20 ms frame:
-                // Gently accelerates from 2 us/frame -> 6 us/frame, and eases down within 40 us of target.
+                // Gentle heavy-panel S-curve velocity ramp in microseconds per 20 ms frame:
+                // Accelerates +1 us/frame every 3 frames (60 ms) from 1 -> 5 us/frame, and eases over last 60 us.
                 int32_t rem = abs(diffUs);
-                int desiredSpeed = (rem < 40) ? max(Config::SERVO_MIN_STEP_US, static_cast<int>(rem / 7)) : Config::SERVO_MAX_STEP_US;
-                if (curSpeedUs_ < desiredSpeed) ++curSpeedUs_;
-                else if (curSpeedUs_ > desiredSpeed) --curSpeedUs_;
+                int desiredSpeed = (rem < 60) ? max(Config::SERVO_MIN_STEP_US, static_cast<int>(rem / 12)) : Config::SERVO_MAX_STEP_US;
+                if (curSpeedUs_ < desiredSpeed) {
+                    if (++rampTick_ >= 3) {
+                        rampTick_ = 0;
+                        ++curSpeedUs_;
+                    }
+                } else if (curSpeedUs_ > desiredSpeed) {
+                    rampTick_ = 0;
+                    --curSpeedUs_;
+                }
                 if (curSpeedUs_ < Config::SERVO_MIN_STEP_US) curSpeedUs_ = Config::SERVO_MIN_STEP_US;
 
                 int32_t step = (rem < curSpeedUs_) ? rem : curSpeedUs_;
@@ -636,13 +659,18 @@ public:
                 if (newDeg != currentDeg) {
                     currentDeg = newDeg;
                     ++moveCount;
+                    posDirty = true;
                 }
                 writePulseUs(currentUs_);
                 lastMoveMs_ = now;
             }
         } else {
             curSpeedUs_ = Config::SERVO_MIN_STEP_US;
-            if (currentDeg != targetDeg) currentDeg = targetDeg;
+            rampTick_ = 0;
+            if (currentDeg != targetDeg) {
+                currentDeg = targetDeg;
+                posDirty = true;
+            }
             if (pwmActive && (now - lastMoveMs_) >= Config::SERVO_IDLE_OFF_MS) {
                 releasePwm();
             }
@@ -653,6 +681,8 @@ public:
     bool inSoftStart() const { return isMoving() && curSpeedUs_ < Config::SERVO_MAX_STEP_US; }
 
 private:
+    uint8_t  rampTick_       = 0;
+    uint8_t  wakeHoldFrames_ = 0;
     uint32_t degToPulseUs(int logicalDeg) const {
         int physDeg = logicalDeg + trimDeg;
         if (physDeg < 5) physDeg = 5;
@@ -1446,6 +1476,7 @@ static void loadCalAndCounters() {
         int savedMin   = gPrefs.getInt("srv_min", Config::SERVO_MIN_DEG);
         int savedMax   = gPrefs.getInt("srv_max", Config::SERVO_MAX_DEG);
         gServo.setLimits(savedMin, savedMax);
+        gServo.savedInitDeg = gPrefs.getInt("srv_last", -1);
         gParkDeg       = gPrefs.getInt("srv_park", gServo.centerDeg());
         if (gParkDeg < gServo.minDeg) gParkDeg = gServo.minDeg;
         if (gParkDeg > gServo.maxDeg) gParkDeg = gServo.maxDeg;
@@ -1522,6 +1553,7 @@ static void saveCal() {
         gPrefs.putInt("srv_trim", gServo.trimDeg);
         gPrefs.putInt("srv_min", gServo.minDeg);
         gPrefs.putInt("srv_max", gServo.maxDeg);
+        gPrefs.putInt("srv_last", gServo.currentDeg);
         gPrefs.putInt("srv_park", gParkDeg);
         gPrefs.putUShort("clk_s", gClockStartMin);
         gPrefs.putUShort("clk_e", gClockEndMin);
@@ -3267,8 +3299,8 @@ static void handleSerialCommand(char* line) {
              servoModeToString(gServo.mode), gServo.targetDeg, gServo.currentDeg,
              gServo.minDeg, gServo.maxDeg, gServo.centerDeg(),
              gServo.trimDeg, gServo.physicalDeg(), gServo.invert ? "yes" : "no", gServo.safeLock ? "yes" : "no");
-        // Push immediate telemetry snapshot so Web UI confirms mode/angle change in ~150ms instead of waiting 1s
-        publishStructuredTelemetry();
+        // Push immediate telemetry snapshot only when idle so we never stall the first smooth PWM ramp frame
+        if (!gServo.isMoving()) publishStructuredTelemetry();
     } else if (strncmp(line, "clock ", 6) == 0) {
         const char* arg = line + 6;
         unsigned sh = 0, sm = 0, eh = 0, em = 0;
@@ -3713,6 +3745,10 @@ void loop() {
         ensureNetworkAndMqtt();
         if (gMqtt.connected()) gMqtt.loop();
         gServo.updateSlew();
+        if (!gServo.pwmActive && !gServo.isMoving() && gServo.posDirty) {
+            gServo.posDirty = false;
+            saveCal();
+        }
     }
 
     if ((now - gLastSampleMs) >= Config::SAMPLE_MS) {

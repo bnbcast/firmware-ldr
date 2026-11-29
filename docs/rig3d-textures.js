@@ -2644,4 +2644,129 @@ export function createRockerPaddleTexture(anisotropy) {
   return finalizeColorTex(c, anisotropy);
 }
 
+/**
+ * Photorealistic brown phenolic single-sided perfboard (PCB matriks bolong 2.54mm)
+ * matching the user's physical bakelite board ('DE' ink stamp, drilled matrix holes,
+ * center score row, and soldered module zones for INA219 + XL4015 + Tiny RTC + Common GND).
+ */
+export function createPerfboardTexture(anisotropy) {
+  const w = 1536;
+  const h = 576;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+
+  // Rich phenolic brown bakelite laminate gradient
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, '#964c23');
+  bg.addColorStop(0.45, '#86421d');
+  bg.addColorStop(1, '#733717');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle horizontal phenolic fiber grain
+  for (let i = 0; i < 180; i++) {
+    const gy = (i * 3.2) % h;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 210, 170, 0.025)' : 'rgba(25, 10, 4, 0.035)';
+    ctx.fillRect(0, gy, w, 1.5);
+  }
+
+  // Subtle chamfered board border
+  ctx.strokeStyle = 'rgba(230, 170, 120, 0.28)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(3, 3, w - 6, h - 6);
+
+  // Faint olive-dark 'DE' factory ink stamps matching the user's photo
+  ctx.save();
+  ctx.font = '700 30px monospace';
+  ctx.fillStyle = 'rgba(32, 44, 28, 0.34)';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const stamps = [
+    [220, 115, 0],
+    [610, 465, 0],
+    [980, 125, 0],
+    [1360, 455, 0]
+  ];
+  for (const [sx, sy, rot] of stamps) {
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(rot);
+    ctx.fillText('DE', 0, 0);
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // 2.54mm drilled matrix holes (56 cols x 21 rows)
+  const cols = 56;
+  const rows = 21;
+  const marginX = 34;
+  const marginY = 30;
+  const stepX = (w - marginX * 2) / (cols - 1);
+  const stepY = (h - marginY * 2) / (rows - 1);
+
+  for (let r = 0; r < rows; r++) {
+    const py = marginY + r * stepY;
+    for (let col = 0; col < cols; col++) {
+      const px = marginX + col * stepX;
+      // Subtle copper/bakelite rim
+      ctx.fillStyle = 'rgba(218, 154, 92, 0.24)';
+      ctx.beginPath();
+      ctx.arc(px, py, 4.9, 0, Math.PI * 2);
+      ctx.fill();
+      // Drilled hole dark core
+      ctx.fillStyle = '#1b0d06';
+      ctx.beginPath();
+      ctx.arc(px, py, 3.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Center V-score / tight perforation row across the middle (just like the user's photo)
+  const midY = h * 0.5;
+  ctx.fillStyle = '#1a0c05';
+  for (let x = 22; x <= w - 22; x += 14) {
+    ctx.beginPath();
+    ctx.arc(x, midY, 1.9, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Subtle silkscreen guide zones & labels (INA219, XL4015, Tiny RTC, Common GND Bus)
+  const drawZone = (x, y, zw, zh, title, accent) => {
+    ctx.save();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([8, 6]);
+    ctx.strokeRect(x, y, zw, zh);
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(22, 11, 6, 0.58)';
+    ctx.fillRect(x + 6, y - 20, Math.min(zw - 12, title.length * 10.2 + 16), 19);
+    ctx.font = '700 14px monospace';
+    ctx.fillStyle = '#fef3c7';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, x + 12, y - 10);
+    ctx.restore();
+  };
+
+  drawZone(36, 152, 275, 250, 'INA219 (12V)', 'rgba(56, 189, 248, 0.72)');
+  drawZone(348, 134, 466, 286, 'XL4015 BUCK 6V', 'rgba(248, 113, 113, 0.72)');
+  drawZone(980, 108, 266, 258, 'TINY RTC DS1307', 'rgba(74, 222, 128, 0.72)');
+
+  // Front-right soldered tin Common GND bus strip label
+  ctx.save();
+  ctx.fillStyle = 'rgba(203, 213, 225, 0.85)';
+  ctx.fillRect(1140, 412, 280, 26);
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '700 15px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('COMMON GND SOLDER BUS (4×)', 1280, 425);
+  ctx.restore();
+
+  return finalizeColorTex(c, anisotropy);
+}
+
+
 

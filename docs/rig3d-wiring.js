@@ -44,7 +44,9 @@ export const BOARD_ORIGINS = {
   ldr:    { x: -0.43,  y: RIG_DIMS.deckY + 0.010, z: RIG_DIMS.deckZ },
   ina219: { x: -0.306, y: RIG_DIMS.deckY + 0.011, z: RIG_DIMS.deckZ + 0.004 },
   xl:     { x: -0.215, y: RIG_DIMS.deckY + 0.011, z: RIG_DIMS.deckZ + 0.004 },
-  bread:  { x: -0.042, y: RIG_DIMS.deckY + 0.011, z: RIG_DIMS.deckZ + 0.004 },
+  bread:     { x: -0.042, y: RIG_DIMS.deckY + 0.011, z: RIG_DIMS.deckZ + 0.004 },
+  perfboard: { x: -0.170, y: RIG_DIMS.deckY + 0.0074, z: RIG_DIMS.deckZ + 0.008 },
+  rtcPerf:   { x: -0.092, y: RIG_DIMS.deckY + 0.010, z: RIG_DIMS.deckZ - 0.008 },
   esp:       { x: 0.140,  y: RIG_DIMS.deckY + 0.010, z: RIG_DIMS.deckZ + 0.004 },
   rtc:       { x: 0.295,  y: RIG_DIMS.deckY + 0.010, z: RIG_DIMS.deckZ + 0.004 },
   upsSwitch: { x: 0.348,  y: RIG_DIMS.deckY + 0.0076, z: RIG_DIMS.deckZ - 0.048 },
@@ -116,6 +118,12 @@ export const BREADBOARD_GEO = {
   gndRailZ: 0.0285, // Front blue (−) Common Ground bus rail holes!
   vccRailZ: 0.0225, // Front red (+) rail
   pinTopY: 0.0145
+};
+
+export const PERFBOARD_GEO = {
+  width: 0.334,
+  thick: 0.0028,
+  depth: 0.124
 };
 
 function rotateYPoint(localX, localY, localZ, origin) {
@@ -294,6 +302,21 @@ export function getTinyRtcPinPos(index) {
     BOARD_ORIGINS.rtc.x + local[0],
     BOARD_ORIGINS.rtc.y + local[1],
     BOARD_ORIGINS.rtc.z + local[2]
+  ];
+  return { local, world };
+}
+
+/**
+ * Tiny RTC DS1307 soldered onto the brown phenolic perfboard in Stage c7
+ * alongside INA219 and XL4015 (while ESP32 & UPS stay in their own separate places).
+ */
+export function getTinyRtcPerfPinPos(index) {
+  const pitch = 0.0062;
+  const local = [-0.023, 0.0135, (index - 3) * pitch];
+  const world = [
+    BOARD_ORIGINS.rtcPerf.x + local[0],
+    BOARD_ORIGINS.rtcPerf.y + local[1],
+    BOARD_ORIGINS.rtcPerf.z + local[2]
   ];
   return { local, world };
 }
@@ -605,6 +628,11 @@ export function buildAllStageWireSpecs() {
   const rtcSda = getTinyRtcPinPos(3).world;
   const rtcVcc = getTinyRtcPinPos(4).world;
   const rtcGnd = getTinyRtcPinPos(5).world;
+
+  const rtcPerfScl = getTinyRtcPerfPinPos(2).world;
+  const rtcPerfSda = getTinyRtcPerfPinPos(3).world;
+  const rtcPerfVcc = getTinyRtcPerfPinPos(4).world;
+  const rtcPerfGnd = getTinyRtcPerfPinPos(5).world;
 
   const ldr1Vcc = getLdrPinPos(-1, 0).world;
   const ldr1Gnd = getLdrPinPos(-1, 1).world;
@@ -1085,6 +1113,8 @@ export function buildAllStageWireSpecs() {
     // Routed neatly behind the rear (-Z) edge of GOOUUU V4 so the DC6.5-16V barrel jack & silkscreen stay 100% clear!
     {
       id: 'i2c-sda-21',
+      minStage: 1,
+      maxStage: 6,
       fromPin: 'ESP32 GPIO21 (SDA)',
       toPin: 'Tiny RTC SDA',
       fromPinId: 'esp-21',
@@ -1107,6 +1137,8 @@ export function buildAllStageWireSpecs() {
     },
     {
       id: 'i2c-scl-22',
+      minStage: 1,
+      maxStage: 6,
       fromPin: 'ESP32 GPIO22 (SCL)',
       toPin: 'Tiny RTC SCL',
       fromPinId: 'esp-22',
@@ -1129,6 +1161,8 @@ export function buildAllStageWireSpecs() {
     },
     {
       id: 'i2c-rtc-vcc',
+      minStage: 1,
+      maxStage: 6,
       fromPin: 'ESP32 3.3V (P21)',
       toPin: 'Tiny RTC VCC',
       fromPinId: 'esp-v33-rtc',
@@ -1151,6 +1185,8 @@ export function buildAllStageWireSpecs() {
     },
     {
       id: 'i2c-rtc-gnd',
+      minStage: 1,
+      maxStage: 6,
       fromPin: 'ESP32 GND (P21)',
       toPin: 'Tiny RTC GND',
       fromPinId: 'esp-gnd-rtc',
@@ -1169,6 +1205,99 @@ export function buildAllStageWireSpecs() {
         [0.254, 0.640, 0.120],
         lift(rtcGnd, 0.012, 0),
         rtcGnd
+      ]
+    },
+    // Stage c7: Tiny RTC soldered onto the brown phenolic perfboard (left-center deck), wired cleanly back to ESP32
+    {
+      id: 'i2c-sda-21-c7',
+      minStage: 7,
+      fromPin: 'ESP32 GPIO21 (SDA)',
+      toPin: 'Tiny RTC SDA (PCB Solder)',
+      fromPinId: 'esp-21',
+      toPinId: 'rtc-sda',
+      voltage: '3.3V I2C',
+      description: 'Tahap c7: jalur SDA dari GPIO21 ESP32 menuju Tiny RTC yang disolder rapi di papan PCB bolong.',
+      category: 'i2c',
+      radius: 0.0019,
+      baseColor: 0x10b981,
+      highlightHex: 0x2ecc71,
+      points: [
+        esp21S,
+        lift(esp21S, 0.015, -0.010),
+        [0.032, 0.646, 0.058],
+        [-0.132, 0.646, 0.062],
+        [-0.132, 0.644, rtcPerfSda[2]],
+        lift(rtcPerfSda, 0.012, 0),
+        rtcPerfSda
+      ]
+    },
+    {
+      id: 'i2c-scl-22-c7',
+      minStage: 7,
+      fromPin: 'ESP32 GPIO22 (SCL)',
+      toPin: 'Tiny RTC SCL (PCB Solder)',
+      fromPinId: 'esp-22',
+      toPinId: 'rtc-scl',
+      voltage: '3.3V I2C',
+      description: 'Tahap c7: jalur SCL dari GPIO22 ESP32 menuju Tiny RTC yang disolder rapi di papan PCB bolong.',
+      category: 'i2c',
+      radius: 0.0019,
+      baseColor: 0x0ea5e9,
+      highlightHex: 0x38bdf8,
+      points: [
+        esp22S,
+        lift(esp22S, 0.016, -0.012),
+        [0.028, 0.650, 0.054],
+        [-0.136, 0.650, 0.058],
+        [-0.136, 0.646, rtcPerfScl[2]],
+        lift(rtcPerfScl, 0.012, 0),
+        rtcPerfScl
+      ]
+    },
+    {
+      id: 'i2c-rtc-vcc-c7',
+      minStage: 7,
+      fromPin: 'ESP32 3.3V (P21)',
+      toPin: 'Tiny RTC VCC (PCB Solder)',
+      fromPinId: 'esp-v33-rtc',
+      toPinId: 'rtc-vcc',
+      voltage: '3.3V DC',
+      description: 'Tahap c7: suplai 3.3V dari ESP32 menuju pin VCC Tiny RTC di papan PCB bolong.',
+      category: 'i2c',
+      radius: 0.0018,
+      baseColor: 0xdc2626,
+      highlightHex: 0xf87171,
+      points: [
+        esp21V,
+        lift(esp21V, 0.013, -0.012),
+        [0.036, 0.642, 0.062],
+        [-0.128, 0.642, 0.066],
+        [-0.128, 0.642, rtcPerfVcc[2]],
+        lift(rtcPerfVcc, 0.012, 0),
+        rtcPerfVcc
+      ]
+    },
+    {
+      id: 'i2c-rtc-gnd-c7',
+      minStage: 7,
+      fromPin: 'ESP32 GND (P21)',
+      toPin: 'Tiny RTC GND (PCB Solder)',
+      fromPinId: 'esp-gnd-rtc',
+      toPinId: 'rtc-gnd',
+      voltage: '0V GND',
+      description: 'Tahap c7: jalur GND dari ESP32 menuju pin GND Tiny RTC di papan PCB bolong.',
+      category: 'i2c',
+      radius: 0.0018,
+      baseColor: 0x1e2229,
+      highlightHex: 0x64748b,
+      points: [
+        esp21G,
+        lift(esp21G, 0.012, -0.014),
+        [0.040, 0.638, 0.066],
+        [-0.124, 0.638, 0.070],
+        [-0.124, 0.640, rtcPerfGnd[2]],
+        lift(rtcPerfGnd, 0.012, 0),
+        rtcPerfGnd
       ]
     },
 
@@ -1561,15 +1690,37 @@ export function resolvePinForStage(basePin, stage = FULL_BUILD_STAGE) {
   const s = clampBuildStage(stage);
   const minStage = basePin.minStage ?? 1;
   const stageVisible = s >= minStage;
-  if (s === FULL_BUILD_STAGE) {
-    return { ...basePin, stageVisible: true };
-  }
-
   if (!stageVisible) {
     return { ...basePin, stageVisible: false, status: 'KOSONG', wireIds: [] };
   }
 
   const out = { ...basePin, stageVisible: true };
+  if (s >= 7) {
+    switch (basePin.id) {
+      case 'rtc-sq':  return { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(0).world };
+      case 'rtc-ds':  return { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(1).world };
+      case 'rtc-scl': return { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(2).world, wireIds: ['i2c-scl-22-c7'], detail: 'Tahap c7: Tiny RTC disolder di papan PCB bolong, jalur SCL terhubung ke GPIO22 ESP32.' };
+      case 'rtc-sda': return { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(3).world, wireIds: ['i2c-sda-21-c7'], detail: 'Tahap c7: Tiny RTC disolder di papan PCB bolong, jalur SDA terhubung ke GPIO21 ESP32.' };
+      case 'rtc-vcc': return { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(4).world, wireIds: ['i2c-rtc-vcc-c7'], detail: 'Tahap c7: Tiny RTC disolder di papan PCB bolong, menerima 3.3V dari ESP32.' };
+      case 'rtc-gnd': return { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(5).world, wireIds: ['i2c-rtc-gnd-c7'], detail: 'Tahap c7: Tiny RTC disolder di papan PCB bolong, terhubung ke GND ESP32.' };
+      case 'rtc-bat': return { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(6).world };
+      case 'esp-22':      return { ...out, wireIds: ['i2c-scl-22-c7'], connectedTo: ['Tiny RTC SCL (PCB Solder)'] };
+      case 'esp-21':      return { ...out, wireIds: ['i2c-sda-21-c7'], connectedTo: ['Tiny RTC SDA (PCB Solder)'] };
+      case 'esp-v33-rtc': return { ...out, wireIds: ['i2c-rtc-vcc-c7'], connectedTo: ['Tiny RTC VCC (PCB Solder)'] };
+      case 'esp-gnd-rtc': return { ...out, wireIds: ['i2c-rtc-gnd-c7'], connectedTo: ['Tiny RTC GND (PCB Solder)'] };
+      case 'bb-gnd-xl':
+      case 'bb-gnd-srv':
+      case 'bb-gnd-esp':
+      case 'bb-gnd-ina':
+        return { ...out, board: 'PCB Matriks (Rel Common GND)', detail: 'Tahap c7: disolder permanen ke rel timah Common GND di papan PCB bolong (pengganti breadboard).' };
+      default:
+        return out;
+    }
+  }
+  if (s === 6) {
+    return out;
+  }
+
   switch (basePin.id) {
     case 'esp-gnd-bb':
       if (s < 2) {
@@ -2294,7 +2445,7 @@ export function buildMacroPinCallouts(stage = FULL_BUILD_STAGE) {
   const pAux22 = getGoouuuAuxPinPos('D22').world;
   const p18 = getGoouuuPinPos('rear', 8, 'S').world;
   const pBb = getBreadboardGndPinPos(1).world;
-  const pRtc = getTinyRtcPinPos(3).world;
+  const pRtc = s >= 7 ? getTinyRtcPerfPinPos(3).world : getTinyRtcPinPos(3).world;
   const pInaVin = getIna219ScrewPos('VIN+').world;
   const pInaHdr = getIna219PinPos(2).world;
   const pLdr1 = getLdrPinPos(-1, 2).world;
@@ -2327,7 +2478,8 @@ export function buildMacroPinCallouts(stage = FULL_BUILD_STAGE) {
     { id: 'pin-ina-vin', minStage: 3, label: 'VIN+ ← SCC LOAD+ · VIN− → XL4015 IN+', pos: [pInaVin[0] + 0.007, pInaVin[1] + 0.025, pInaVin[2] - 0.015], color: '#ff5722', group: 'ina219' },
     { id: 'pin-ina-ic',  minStage: 3, label: 'IC INA219A (0x40) · Shunt R100 (0.1Ω)', pos: [BOARD_ORIGINS.ina219.x - 0.026, BOARD_ORIGINS.ina219.y + 0.018, BOARD_ORIGINS.ina219.z + 0.003], color: '#06b6d4', group: 'ina219' },
     { id: 'pin-ina-hdr', minStage: 3, label: 'VCC(3.3V) · GND · SCL(22) · SDA(21)', pos: [pInaHdr[0], pInaHdr[1] - 0.006, pInaHdr[2] + 0.018], color: '#2ecc71', group: 'ina219' },
-    { id: 'pin-bb-gnd',  minStage: 2, label: s < 3 ? 'Common GND (3 Kabel: XL4015 · Servo · ESP32)' : 'Common GND (4 Kabel: XL4015 · Servo · ESP32 · INA219)', pos: [pBb[0], pBb[1] + 0.028, pBb[2] - 0.008], color: '#00d4ff', group: 'breadboard' },
+    { id: 'pin-bb-gnd',  minStage: 2, label: s >= 7 ? 'Rel Timah Common GND (PCB Bolong · 4 Jalur)' : (s < 3 ? 'Common GND (3 Kabel: XL4015 · Servo · ESP32)' : 'Common GND (4 Kabel: XL4015 · Servo · ESP32 · INA219)'), pos: [pBb[0], pBb[1] + 0.028, pBb[2] - 0.008], color: '#00d4ff', group: s >= 7 ? 'perfboard' : 'breadboard' },
+    { id: 'pin-perfboard', minStage: 7, label: 'PCB Bolong Cokelat: INA219 · XL4015 · Tiny RTC · Rel GND', pos: [BOARD_ORIGINS.perfboard.x, BOARD_ORIGINS.perfboard.y + 0.040, BOARD_ORIGINS.perfboard.z - 0.036], color: '#f59e0b', group: 'perfboard' },
     { id: 'pin-xl-in',   minStage: 2, label: s < 3 ? 'XL4015 IN+ ← SCC LOAD+ · IN− ← LOAD−' : 'XL4015 IN+ ← INA219 VIN− · IN− ← LOAD−', pos: [pXlIn[0] - 0.008, pXlIn[1] + 0.024, pXlIn[2] - 0.010], color: '#ff5722', group: 'xl4015' },
     { id: 'pin-xl-out',  minStage: 2, label: 'XL4015 OUT+ 6V · OUT− GND',           pos: [pXlOut[0] + 0.008, pXlOut[1] + 0.024, pXlOut[2] + 0.012], color: '#ff69b4', group: 'xl4015' },
     { id: 'pin-ldr1',    minStage: 1, label: 'LDR 1 → ESP32 (DO kosong)',           pos: [pLdr1[0] - 0.008, pLdr1[1] + 0.008, pLdr1[2] + 0.010], color: '#facc15', group: 'ldr' },
@@ -2345,6 +2497,7 @@ export const HOTSPOT_WIRE_NET_MAP = {
   ina219:     ['buck12v', 'ina219', 'gnd'],
   xl4015:     ['buck12v', 'servo6v', 'gnd'],
   breadboard: ['gnd'],
+  perfboard:  ['buck12v', 'ina219', 'servo6v', 'gnd', 'i2c'],
   esp32:      ['usb', 'ups_sense', 'i2c', 'ldr', 'pwm', 'gnd'],
   rtc:        ['i2c'],
   ups_switch: ['usb'],

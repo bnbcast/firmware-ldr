@@ -32,14 +32,16 @@ import {
   createCap220_16vTopTexture,
   createBattery18650Texture,
   createUpsSwitchCarrierTexture,
-  createRockerPaddleTexture
+  createRockerPaddleTexture,
+  createPerfboardTexture
 } from './rig3d-textures.js';
 import { computePushrodGeometry } from './rig3d-math.js';
 import {
   FULL_BUILD_STAGE,
   clampBuildStage,
   isStageRangeActive,
-  HOTSPOT_MIN_STAGE
+  HOTSPOT_MIN_STAGE,
+  HOTSPOT_MAX_STAGE
 } from './rig3d-stages.js';
 import {
   RIG_DIMS,
@@ -49,6 +51,7 @@ import {
   UPS_GEO,
   UPS_SWITCH_GEO,
   BREADBOARD_GEO,
+  PERFBOARD_GEO,
   ACTIVE_DUPONT_PLUGS,
   SERVO_PLUG_PINS,
   getGoouuuPinPos,
@@ -60,6 +63,7 @@ import {
   getBreadboardGndPinPos,
   getIna219PinPos,
   getTinyRtcPinPos,
+  getTinyRtcPerfPinPos,
   getLdrPinPos,
   getXl4015PinPos,
   getSccTerminalPos,
@@ -126,6 +130,7 @@ function addHotspotProxy(parent, id, size, offset = [0, 0, 0]) {
   proxy.position.set(offset[0], offset[1], offset[2]);
   proxy.userData.hotspotId = id;
   proxy.userData.minStage = HOTSPOT_MIN_STAGE[id] ?? 1;
+  proxy.userData.maxStage = HOTSPOT_MAX_STAGE[id] ?? FULL_BUILD_STAGE;
   proxy.userData.stageVisible = true;
   proxy.layers.set(HOTSPOT_LAYER);
   parent.add(proxy);
@@ -285,6 +290,7 @@ export function buildSolarTrackerRig(renderer, isSoftwareGl) {
   const cap220TopTex = createCap220TopTexture(maxAniso);
   const cap47TopTex = createCap47TopTexture(maxAniso);
   const breadboardTex = createBreadboardTexture(maxAniso);
+  const perfboardTex = createPerfboardTexture(maxAniso);
   const tinyRtcTex = createTinyRtcTexture(maxAniso);
   const goouuuTex = createGoouuuTexture(maxAniso);
   const nodeMcuTex = createNodeMcuTopTexture(maxAniso);
@@ -402,7 +408,7 @@ export function buildSolarTrackerRig(renderer, isSoftwareGl) {
     microUsbTopTex, usbCTopTex, coinCellTopTex,
     lm393Ldr1Tex, lm393Ldr2Tex, cdsTex, mg996rLabelTex, ina219Tex, r100Tex, ina219IcTex,
     upsQfTex, cap220_16vTopTex, bat18650Tex, ss54Tex, ind2R2Tex, upsU1Tex, upsU4Tex, upsProtTex, upsMosTex,
-    upsSwitchCarrierTex, rockerPaddleTex
+    upsSwitchCarrierTex, rockerPaddleTex, perfboardTex
   );
 
   // Instanced geometry matrix collectors (world-space relative to root)
@@ -1132,6 +1138,92 @@ export function buildSolarTrackerRig(renderer, isSoftwareGl) {
   breadGroup.add(hotspotAnchors.breadboard);
   hotspotProxies.push(addHotspotProxy(breadGroup, 'breadboard', [0.125, 0.045, 0.085], [0, 0.012, 0]));
 
+  // --- 6B-2. BROWN PHENOLIC PERFBOARD CARRIER (STAGE c7: INA219 + XL4015 + TINY RTC + SOLDER GND BUS) ---
+  const perfboardGroup = new THREE.Group();
+  perfboardGroup.name = 'PerfboardSolderCarrier_c7';
+  perfboardGroup.position.set(BOARD_ORIGINS.perfboard.x, BOARD_ORIGINS.perfboard.y, BOARD_ORIGINS.perfboard.z);
+  deckGroup.add(perfboardGroup);
+
+  const perfEdgeMat = new THREE.MeshStandardMaterial({
+    color: 0x6f3515,
+    roughness: 0.62,
+    metalness: 0.06
+  });
+  const perfTopMat = new THREE.MeshStandardMaterial({
+    map: perfboardTex,
+    roughness: 0.56,
+    metalness: 0.08,
+    bumpMap: pcbBump,
+    bumpScale: 0.0005
+  });
+  const perfBody = new THREE.Mesh(
+    new THREE.BoxGeometry(PERFBOARD_GEO.width, PERFBOARD_GEO.thick, PERFBOARD_GEO.depth),
+    [perfEdgeMat, perfEdgeMat, perfTopMat, perfEdgeMat, perfEdgeMat, perfEdgeMat]
+  );
+  perfBody.castShadow = true;
+  perfBody.receiveShadow = true;
+  perfboardGroup.add(perfBody);
+
+  const perfTopY = PERFBOARD_GEO.thick * 0.5;
+  const tinSolderMat = new THREE.MeshStandardMaterial({ color: 0xdbe3ec, roughness: 0.22, metalness: 0.86 });
+  const brassCornerMat = new THREE.MeshStandardMaterial({ color: 0xd4a44a, roughness: 0.30, metalness: 0.78 });
+
+  // 4 corner brass mounting screws anchoring the brown perfboard onto the white deck
+  for (const cx of [-PERFBOARD_GEO.width * 0.5 + 0.009, PERFBOARD_GEO.width * 0.5 - 0.009]) {
+    for (const cz of [-PERFBOARD_GEO.depth * 0.5 + 0.009, PERFBOARD_GEO.depth * 0.5 - 0.009]) {
+      const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.0030, 0.0030, 0.0024, 14), brassCornerMat);
+      screw.position.set(cx, perfTopY + 0.0011, cz);
+      perfboardGroup.add(screw);
+    }
+  }
+
+  // Soldered Common GND tin bus bar + 4-pin header block (replaces white Breadboard at exact same GND pin coords!)
+  const gndBusLocalX = BOARD_ORIGINS.bread.x - BOARD_ORIGINS.perfboard.x;
+  const gndBusLocalZ = (BOARD_ORIGINS.bread.z + BREADBOARD_GEO.gndRailZ) - BOARD_ORIGINS.perfboard.z;
+  const gndTinBar = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.0014, 0.0068), tinSolderMat);
+  gndTinBar.position.set(gndBusLocalX, perfTopY + 0.0007, gndBusLocalZ);
+  const gndHdrShroud = new THREE.Mesh(new THREE.BoxGeometry(0.084, 0.0052, 0.0054), darkPlasticMat);
+  gndHdrShroud.position.set(gndBusLocalX, perfTopY + 0.0032, gndBusLocalZ);
+  perfboardGroup.add(gndTinBar, gndHdrShroud);
+  for (let slot = 0; slot < 4; slot++) {
+    const pw = getBreadboardGndPinPos(slot).world;
+    const lx = pw[0] - BOARD_ORIGINS.perfboard.x;
+    const lz = pw[2] - BOARD_ORIGINS.perfboard.z;
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.0022, 10, 8), tinSolderMat);
+    dome.scale.set(1, 0.55, 1);
+    dome.position.set(lx, perfTopY + 0.0012, lz);
+    perfboardGroup.add(dome);
+  }
+
+  // Authentic salvaged corner detail matching user's photo (white 2-pin JST + brown film cap + 2 black diodes)
+  const cornerX = PERFBOARD_GEO.width * 0.5 - 0.015;
+  const cornerZ = -PERFBOARD_GEO.depth * 0.5 + 0.018;
+  const jstWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.42, metalness: 0.04 });
+  const filmCapMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.38, metalness: 0.08 });
+  const diodeMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.36, metalness: 0.14 });
+  const jstBody = new THREE.Mesh(new THREE.BoxGeometry(0.0085, 0.0072, 0.0145), jstWhiteMat);
+  jstBody.position.set(cornerX, perfTopY + 0.0036, cornerZ);
+  const filmCap = new THREE.Mesh(new THREE.BoxGeometry(0.0115, 0.0064, 0.0052), filmCapMat);
+  filmCap.position.set(cornerX - 0.0125, perfTopY + 0.0032, cornerZ);
+  perfboardGroup.add(jstBody, filmCap);
+  for (const dz of [-0.0056, 0.0056]) {
+    const diode = new THREE.Mesh(new THREE.CylinderGeometry(0.0016, 0.0016, 0.0062, 10), diodeMat);
+    diode.rotation.z = Math.PI * 0.5;
+    diode.position.set(cornerX - 0.0125, perfTopY + 0.0018, cornerZ + dz);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.00165, 0.00165, 0.0012, 10), tinSolderMat);
+    band.rotation.z = Math.PI * 0.5;
+    band.position.set(cornerX - 0.0108, perfTopY + 0.0018, cornerZ + dz);
+    const lead = new THREE.Mesh(new THREE.CylinderGeometry(0.00045, 0.00045, 0.014, 6), tinSolderMat);
+    lead.rotation.z = Math.PI * 0.5;
+    lead.position.set(cornerX - 0.0125, perfTopY + 0.0018, cornerZ + dz);
+    perfboardGroup.add(diode, band, lead);
+  }
+
+  hotspotAnchors.perfboard = new THREE.Object3D();
+  hotspotAnchors.perfboard.position.set(0.0, 0.018, 0.064);
+  perfboardGroup.add(hotspotAnchors.perfboard);
+  hotspotProxies.push(addHotspotProxy(perfboardGroup, 'perfboard', [PERFBOARD_GEO.width, 0.012, PERFBOARD_GEO.depth], [0, 0.004, 0]));
+
   // --- 6C. GOOUUU ESP32-S V4 (PURPLE) + 114 GOLD PINS + S/V/G SHROUDS + NODEMCU-32S ---
   const espGroup = new THREE.Group();
   espGroup.name = 'Esp32GoouuuGroup';
@@ -1619,10 +1711,13 @@ export function buildSolarTrackerRig(renderer, isSoftwareGl) {
 
   for (let i = 0; i < 7; i++) {
     const pw = getTinyRtcPinPos(i).world;
-    pushInst(goldPinMats, pw[0], BOARD_ORIGINS.rtc.y + 0.0086, pw[2], 0, 0, 0, 1, 1, 1);
+    pushInst(goldPinMats, pw[0], BOARD_ORIGINS.rtc.y + 0.0086, pw[2], 0, 0, 0, 1, 1, 1, 1, 6);
+    const pwPerf = getTinyRtcPerfPinPos(i).world;
+    pushInst(goldPinMats, pwPerf[0], BOARD_ORIGINS.rtcPerf.y + 0.0086, pwPerf[2], 0, 0, 0, 1, 1, 1, 7, FULL_BUILD_STAGE);
   }
   for (const plug of ACTIVE_DUPONT_PLUGS.rtc) {
-    pushDupontPlug(getTinyRtcPinPos(plug.index).world);
+    pushDupontPlug(getTinyRtcPinPos(plug.index).world, 1, 6);
+    pushDupontPlug(getTinyRtcPerfPinPos(plug.index).world, 7, FULL_BUILD_STAGE);
   }
 
   // Dark-Brown Matte Plastic CR2032 Battery Holder (matches uploaded photo)
@@ -2709,6 +2804,11 @@ export function buildSolarTrackerRig(renderer, isSoftwareGl) {
     upsGroup.visible = s >= 4;
     swGroup.visible = s >= 5;
     upsSenseGroup.visible = s >= 6;
+    breadGroup.visible = s < 7;
+    perfboardGroup.visible = s >= 7;
+
+    const rtcOrg = s >= 7 ? BOARD_ORIGINS.rtcPerf : BOARD_ORIGINS.rtc;
+    rtcGroup.position.set(rtcOrg.x, rtcOrg.y, rtcOrg.z);
 
     for (const inst of batches) {
       if (!inst) continue;
@@ -2741,13 +2841,16 @@ export function buildSolarTrackerRig(renderer, isSoftwareGl) {
       proxy.userData.pinData = resolved;
       proxy.userData.stageVisible = !!resolved.stageVisible;
       proxy.visible = !!resolved.stageVisible;
+      if (resolved.pos) {
+        proxy.position.set(resolved.pos[0], resolved.pos[1], resolved.pos[2]);
+      }
       if (resolved.stageVisible) {
         pinById.set(resolved.id, resolved);
       }
     }
 
     for (const hp of hotspotProxies) {
-      const vis = s >= (hp.userData.minStage ?? 1);
+      const vis = isStageRangeActive(s, hp.userData.minStage ?? 1, hp.userData.maxStage ?? FULL_BUILD_STAGE);
       hp.visible = vis;
       hp.userData.stageVisible = vis;
     }

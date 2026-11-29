@@ -540,7 +540,7 @@
             </div>
           </div>
 
-          <div id="rig3dStageBar" class="rig3d-stage-bar" data-stage="5" data-wire-count="32" role="region" aria-label="Tahap Rakit dan Undo Redo 3D">
+          <div id="rig3dStageBar" class="rig3d-stage-bar" data-stage="7" data-wire-count="38" role="region" aria-label="Tahap Rakit dan Undo Redo 3D">
             <div class="stage-bar-hist" role="group" aria-label="Riwayat Undo Redo">
               <button id="btnStageUndo" class="stage-bar-btn" type="button" title="Undo perubahan tahap (Ctrl+Z)" aria-label="Undo tahap rakit" disabled>↶ Undo</button>
               <button id="btnStageRedo" class="stage-bar-btn" type="button" title="Redo tahap rakit (Ctrl+Y)" aria-label="Redo tahap rakit" disabled>↷ Redo</button>
@@ -549,8 +549,8 @@
             <div class="stage-bar-step" role="group" aria-label="Navigasi Tahap Rakit">
               <button id="btnStagePrev" class="stage-bar-btn stage-step-btn" type="button" title="Mundur satu tahap" aria-label="Tahap sebelumnya">‹ Mundur</button>
               <button id="btnStageBadge" class="stage-bar-pill" type="button" title="Buka tab Tahap Rakit di Kontrol 3D">
-                <span id="stageBarCode" class="stage-code mono">c5/5</span>
-                <span id="stageBarLabel" class="stage-label">Switch 5V (HEAD)</span>
+                <span id="stageBarCode" class="stage-code mono">c7/7</span>
+                <span id="stageBarLabel" class="stage-label">PCB Solder (HEAD)</span>
               </button>
               <button id="btnStageNext" class="stage-bar-btn stage-step-btn" type="button" title="Lanjut satu tahap" aria-label="Tahap berikutnya" disabled>Lanjut ›</button>
             </div>
@@ -639,6 +639,7 @@
               <div class="side-cam-grid" role="group" aria-label="Preset Kamera Kontrol">
                 <button class="dock-btn" type="button" data-3d-cam="esp_pins">Pin ESP32</button>
                 <button class="dock-btn" type="button" data-3d-cam="breadboard">Breadboard GND</button>
+                <button class="dock-btn" type="button" data-3d-cam="perfboard">PCB Solder (c7)</button>
                 <button class="dock-btn" type="button" data-3d-cam="tiny_rtc">Tiny RTC</button>
                 <button class="dock-btn" type="button" data-3d-cam="ldr">Sekat LDR</button>
                 <button class="dock-btn" type="button" data-3d-cam="ups_switch">Switch 5V UPS</button>
@@ -669,7 +670,7 @@
               <div class="stage-panel-actions">
                 <button id="btnPanelStageUndo" class="dock-btn" type="button" disabled title="Undo tahap (Ctrl+Z)">↶ Undo</button>
                 <button id="btnPanelStageRedo" class="dock-btn" type="button" disabled title="Redo tahap (Ctrl+Y)">↷ Redo</button>
-                <button id="btnPanelStageHead" class="dock-btn" type="button" title="Lompat ke Rig Lengkap (c5)">Rig Lengkap</button>
+                <button id="btnPanelStageHead" class="dock-btn" type="button" title="Lompat ke Rig Lengkap (c7)">Rig Lengkap</button>
               </div>
               <div class="side-group-lbl">Riwayat Tahap Rakit (Git Timeline)</div>
               <div id="rig3dStageRail" class="stage-commit-rail" role="list" aria-label="Daftar Tahap Rakit 3D"></div>
@@ -725,6 +726,6 @@
 
   <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"></script>
   <script src="./app.js?v=36"></script>
-  <script type="module" src="./rig3d.js?v=12"></script>
+  <script type="module" src="./rig3d.js?v=13"></script>
 </body>
 </html>

@@ -53,6 +53,7 @@ const CAMERA_PRESETS = {
   ina219:     { pos: [-0.306, 0.782, 0.218], target: [-0.306, 0.623, 0.118] },
   xl4015:     { pos: [-0.215, 0.80, 0.25], target: [-0.215, 0.625, 0.118] },
   breadboard: { pos: [-0.042, 0.80, 0.26], target: [-0.042, 0.625, 0.126] },
+  perfboard:  { pos: [-0.170, 0.90, 0.36], target: [-0.170, 0.622, 0.123] },
   esp_pins:   { pos: [0.165, 0.78, 0.24],  target: [0.160, 0.628, 0.118] },
   tiny_rtc:   { pos: [0.298, 0.745, 0.192], target: [0.295, 0.624, 0.119] },
   ups_switch: { pos: [0.352, 0.745, 0.215], target: [0.348, 0.625, 0.082] },
@@ -68,6 +69,7 @@ const MACRO_PRESET_GROUPS = {
   ups_switch: 'ups',
   ina219: 'ina219',
   breadboard: 'breadboard',
+  perfboard: 'perfboard',
   xl4015: 'xl4015',
   ups: 'ups',
   ldr: 'ldr',
@@ -104,6 +106,11 @@ const HOTSPOT_META = {
     title: 'Breadboard Common GND (4 Kabel)',
     preset: 'breadboard',
     wiring: 'Menyatukan 4 kabel GND: INA219 GND, XL4015 OUT−, Servo MG996R (cokelat), dan ESP32 GND.'
+  },
+  perfboard: {
+    title: 'Papan PCB Matriks Solder (INA219 + XL4015 + Tiny RTC)',
+    preset: 'perfboard',
+    wiring: 'Tahap c7: papan PCB bolong cokelat untuk menyolder modul kecil (INA219, XL4015 Buck 6V, Tiny RTC DS1307) dan rel timah Common GND (ganti breadboard), sementara ESP32 & UPS 5V tetap di tempatnya sendiri.'
   },
   esp32: {
     title: 'ESP32 NodeMCU-32S + GOOUUU V4',
@@ -2254,7 +2261,9 @@ class SolarTrackerDigitalTwin {
 
   flyToPreset(name) {
     if (!this.sceneReady) this.ensureSceneReady();
-    const p = CAMERA_PRESETS[name] || CAMERA_PRESETS.overview;
+    const p = (name === 'tiny_rtc' && this.currentStage >= 7)
+      ? { pos: [-0.088, 0.748, 0.184], target: [-0.092, 0.624, 0.107] }
+      : (CAMERA_PRESETS[name] || CAMERA_PRESETS.overview);
     this.camVelocity.set(0, 0, 0);
     this.freeMoveImpulse.set(0, 0, 0);
     this.camFlyTargetPos = new THREE.Vector3(...p.pos);

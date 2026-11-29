@@ -7,7 +7,7 @@
  */
 
 export const MIN_BUILD_STAGE = 1;
-export const FULL_BUILD_STAGE = 6;
+export const FULL_BUILD_STAGE = 7;
 
 export const BUILD_STAGES = [
   {
@@ -140,11 +140,11 @@ export const BUILD_STAGES = [
     code: 'c6',
     id: 'ups_sense',
     title: 'Sensor Baterai & Status Cas UPS (4× Resistor 10kΩ → GPIO32/33)',
-    shortLabel: 'Sensor UPS (HEAD)',
+    shortLabel: 'Sensor UPS',
     modulesLabel: '+ 4× Resistor 10kΩ Inline (Cokelat-Hitam-Oranye-Emas) · B+→GPIO32 · 5V IN→GPIO33',
-    wireDeltaLabel: '+6 kabel sensor (38 kabel total · HEAD)',
+    wireDeltaLabel: '+6 kabel sensor (38 kabel total)',
     focusPreset: 'ups',
-    summary: 'Rig lengkap (HEAD): menambahkan 2 pembagi tegangan 1:1 (masing-masing 2× resistor 10kΩ, arus bocor hanya 0.21mA & impedansi ADC 5kΩ ideal) langsung inline tanpa breadboard agar ESP32 membaca % pack 2×18650 (GPIO32) dan status CHARGING USB-C (GPIO33) secara real.',
+    summary: 'Menambahkan 2 pembagi tegangan 1:1 (masing-masing 2× resistor 10kΩ, arus bocor hanya 0.21mA & impedansi ADC 5kΩ ideal) langsung inline tanpa breadboard agar ESP32 membaca % pack 2×18650 (GPIO32) dan status CHARGING USB-C (GPIO33) secara real.',
     wiringRows: [
       { from: 'UPS B+ (18650 3.0–4.2V)', to: 'R1/R2 10kΩ → ESP32 GPIO32 (1.5–2.1V) & GND P32' },
       { from: 'UPS 5V+ IN (Charger USB-C)', to: 'R3/R4 10kΩ → ESP32 GPIO33 (~2.5V saat cas) & GND P33' },
@@ -157,6 +157,32 @@ export const BUILD_STAGES = [
       '2. Pasang R1 (10kΩ) dari B+ ke titik tengah, dan R2 (10kΩ) dari titik tengah ke GND P32.',
       '3. Ukur titik tengah R1–R2 dengan multimeter: wajib ~1.5–2.1V (setengah tegangan 18650), baru colok ke GPIO32.',
       '4. Pasang R3 (10kΩ) dari 5V+ IN ke titik tengah, dan R4 (10kΩ) ke GND P33; ukur wajib ~2.5V saat kabel cas dicolok, baru colok ke GPIO33.'
+    ]
+  },
+  {
+    index: 7,
+    code: 'c7',
+    id: 'perfboard',
+    title: 'Papan PCB Matriks Solder (XL4015 + INA219 + Tiny RTC)',
+    shortLabel: 'PCB Solder (HEAD)',
+    modulesLabel: '+ Papan PCB Bolong Cokelat · INA219 + XL4015 + Tiny RTC Disolder · Rel Timah Common GND (Ganti Breadboard) · ESP32 & UPS Terpisah',
+    wireDeltaLabel: '38 kabel (modul kecil pindah ke PCB solder · HEAD)',
+    focusPreset: 'perfboard',
+    summary: 'Rig lengkap rapi (HEAD): Breadboard putih digantikan papan PCB bolong (perfboard) cokelat untuk menyolder modul-modul kecil (INA219, XL4015, dan Tiny RTC DS1307) beserta rel timah Common GND dalam satu papan kuat, sementara ESP32 GOOUUU V4, Switch 5V, dan modul UPS tetap berada di tempatnya sendiri.',
+    wiringRows: [
+      { from: 'Zona Kiri PCB Bolong', to: 'INA219 (0x40) disolder via pin header & terminal 12V VIN+/VIN−' },
+      { from: 'Zona Tengah PCB Bolong', to: 'XL4015 Buck 6V duduk rapi di atas PCB (jalur 12V & 6V tebal)' },
+      { from: 'Zona Kanan PCB Bolong', to: 'Tiny RTC DS1307 (SCL/SDA/3.3V/GND ke ESP32 belakang)' },
+      { from: 'Rel Timah Depan PCB', to: 'Common GND Solder Bus (4 titik: XL4015 OUT−, Servo, ESP32, INA219)' },
+      { from: 'ESP32 GOOUUU & UPS 5V', to: 'Tetap terpisah di sisi kanan dek (mudah dilepas/servis)' }
+    ],
+    safetyTitle: 'Tips Wajib Saat Menyolder di Papan PCB Bolong',
+    safetyWarning: 'Periksa continuity dengan multimeter (mode buzzer) sebelum menyalakan 12V! Pastikan tidak ada jembatan timah (solder bridge) antara 12V, 6V, 3.3V, dan GND.',
+    safetySteps: [
+      '1. Gunakan pin header female di PCB bolong untuk INA219 & Tiny RTC agar modul tetap bisa dicabut tanpa desolder.',
+      '2. Untuk jalur arus besar (12V SCC → INA219 → XL4015 → Servo 6V & Common GND), tebalkan jalur bawah PCB dengan kawat tembaga 18–20 AWG + timah.',
+      '3. Pisahkan jarak jalur 12V/6V dari jalur sinyal I2C (SDA/SCL) minimal 2 lubang (5 mm) di papan bolong.',
+      '4. Biarkan ESP32 dan UPS 5V di dudukannya sendiri agar tetap mudah diakses untuk USB flash & penggantian baterai 18650.'
     ]
   }
 ];
@@ -174,7 +200,12 @@ export const HOTSPOT_MIN_STAGE = {
   xl4015: 2,
   ina219: 3,
   ups: 4,
-  ups_switch: 5
+  ups_switch: 5,
+  perfboard: 7
+};
+
+export const HOTSPOT_MAX_STAGE = {
+  breadboard: 6
 };
 
 export const PRESET_MIN_STAGE = {
@@ -190,7 +221,12 @@ export const PRESET_MIN_STAGE = {
   xl4015: 2,
   ina219: 3,
   ups: 4,
-  ups_switch: 5
+  ups_switch: 5,
+  perfboard: 7
+};
+
+export const PRESET_MAX_STAGE = {
+  breadboard: 6
 };
 
 export const WIRE_NET_MIN_STAGE = {
@@ -224,13 +260,17 @@ export function getBuildStageMeta(stage) {
 }
 
 export function isHotspotVisibleAtStage(hotspotId, stage) {
+  const s = clampBuildStage(stage);
   const minS = HOTSPOT_MIN_STAGE[hotspotId] ?? 1;
-  return clampBuildStage(stage) >= minS;
+  const maxS = HOTSPOT_MAX_STAGE[hotspotId] ?? FULL_BUILD_STAGE;
+  return s >= minS && s <= maxS;
 }
 
 export function isPresetVisibleAtStage(presetName, stage) {
+  const s = clampBuildStage(stage);
   const minS = PRESET_MIN_STAGE[presetName] ?? 1;
-  return clampBuildStage(stage) >= minS;
+  const maxS = PRESET_MAX_STAGE[presetName] ?? FULL_BUILD_STAGE;
+  return s >= minS && s <= maxS;
 }
 
 export function isWireNetVisibleAtStage(netKey, stage) {
