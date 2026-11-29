@@ -67,8 +67,8 @@
 // 1. Hardware Pins & Configuration Constants
 // ============================================================================
 namespace Config {
-constexpr const char* FIRMWARE_VERSION = "0.5.6-ina219-power";
-constexpr const char* PROJECT_NAME     = "Solar Tracker ESP32 + INA219 Power";
+constexpr const char* FIRMWARE_VERSION = "0.5.8-batt-charge-track";
+constexpr const char* PROJECT_NAME     = "Solar Tracker ESP32 + Battery & UPS Analytics";
 
 constexpr uint8_t PIN_LDR1_AO   = 34; // ADC1_CH6 (input-only, WiFi-safe)
 constexpr uint8_t PIN_LDR2_AO   = 35; // ADC1_CH7 (input-only, WiFi-safe)
@@ -809,16 +809,33 @@ struct Ina219Monitor {
     float    maxBusV      = 0.0f;   // Highest 12V bus voltage seen
     float    idleBaseV    = 0.0f;   // Idle 12V baseline for 12V rail sag calculation
     int      sagMv        = 0;      // Worst 12V rail sag during load (mV)
-    float    totalMah     = 0.0f;   // Cumulative charge passed through INA219 (mAh)
-    float    totalWh      = 0.0f;   // Cumulative energy passed through INA219 (Wh)
-    int      socPct       = 0;      // 12V VRLA (INCOE SA-20) State of Charge (%)
-    int      estServo6vMa = 0;      // Estimated 6V-side MG996R current (mA)
-    float    estRunH      = 0.0f;   // Estimated remaining runtime (hours @ 50% DoD = 11Ah)
-    uint32_t sampleCount  = 0;
-    uint32_t lastSampleMs = 0;
-    uint32_t lastSaveMs   = 0;
-    uint32_t lastWarnMs   = 0;
-    const char* battState = "OFFLINE"; // CHARGING | FLOAT | NORMAL | LOW | CRITICAL | OFFLINE
+    float    totalMah       = 0.0f;   // Cumulative charge passed through INA219 (mAh)
+    float    totalWh        = 0.0f;   // Cumulative energy passed through INA219 (Wh)
+    uint8_t  todayDay       = 0;      // RTC day-of-month for daily midnight reset
+    float    todayMah       = 0.0f;   // Today's charge passed through INA219 (mAh)
+    float    todayWh        = 0.0f;   // Today's energy passed through INA219 (Wh)
+    uint32_t chargeSecToday = 0;      // Seconds spent in CHARGING/FLOAT today
+    uint32_t lastChgTickMs  = 0;
+    uint16_t chgMsAcc       = 0;
+    float    mwhPerMove     = 0.0f;   // Efficiency: today's mWh per servo move
+    float    estSunW        = 0.0f;   // Physics-estimated 20W panel yield (W)
+    float    estSunWh       = 0.0f;   // Today's estimated solar yield (Wh)
+    bool     stallTripped   = false;  // MG996R stall/jam protect tripped (>=1000mA for >=1.5s)
+    uint32_t stallStartMs   = 0;
+    bool     battSaveMode   = false;  // Low-battery auto-park (<11.80V for 10s, resume >=12.40V)
+    uint32_t battLowStartMs = 0;
+    int      socPct         = 0;      // 12V VRLA (INCOE SA-20) State of Charge (%)
+    int      needFullPct    = 100;    // Remaining % needed to reach 100% full
+    float    needFullWh     = 0.0f;   // Estimated Wh needed to reach 100% usable capacity
+    bool     isCharging     = false;  // True when CHARGING or FLOAT
+    char     lastChgStr[20] = "--";   // Last RTC timestamp (YYYY-MM-DD HH:MM:SS) when charging
+    int      estServo6vMa   = 0;      // Estimated 6V-side MG996R current (mA)
+    float    estRunH        = 0.0f;   // Estimated remaining runtime (hours @ 50% DoD = 11Ah)
+    uint32_t sampleCount    = 0;
+    uint32_t lastSampleMs   = 0;
+    uint32_t lastSaveMs     = 0;
+    uint32_t lastWarnMs     = 0;
+    const char* battState   = "OFFLINE"; // CHARGING | FLOAT | NORMAL | LOW | CRITICAL | OFFLINE
 
     static bool writeReg16(uint8_t reg, uint16_t val) {
         Wire.beginTransmission(Config::I2C_ADDR_INA219);
@@ -853,6 +870,13 @@ struct Ina219Monitor {
     void resetCounters() {
         totalMah = 0.0f;
         totalWh = 0.0f;
+        todayMah = 0.0f;
+        todayWh = 0.0f;
+        chargeSecToday = 0;
+        chgMsAcc = 0;
+        lastChgTickMs = 0;
+        mwhPerMove = 0.0f;
+        estSunWh = 0.0f;
         peakMa = 0.0f;
         peakW = 0.0f;
         minBusV = busV;
@@ -871,7 +895,9 @@ struct Ina219Monitor {
         return 75 + static_cast<int>(roundf((v - 12.50f) / 0.25f * 25.0f));
     }
 
-    void sample(bool servoMoving) {
+    void sample(bool servoMoving, bool pwmActive, uint32_t moveCount,
+                uint8_t rtcDay, bool rtcValid, bool sunDetected,
+                uint32_t maxLux, float cosEffPct) {
         if (!present) return;
         uint16_t rawShunt = 0, rawBus = 0, rawCurr = 0;
         if (!readReg16(0x01, &rawShunt) || !readReg16(0x02, &rawBus)) {
@@ -887,6 +913,21 @@ struct Ina219Monitor {
         float dtH = (lastSampleMs > 0 && now > lastSampleMs) ? (static_cast<float>(now - lastSampleMs) / 3600000.0f) : 0.0f;
         if (dtH > 0.05f) dtH = 0.0f; // guard against huge jump
         lastSampleMs = now;
+
+        // Daily midnight auto-reset via DS1307 RTC
+        if (rtcValid && rtcDay >= 1 && rtcDay <= 31) {
+            if (todayDay == 0) {
+                todayDay = rtcDay;
+            } else if (rtcDay != todayDay) {
+                todayDay = rtcDay;
+                todayMah = 0.0f;
+                todayWh = 0.0f;
+                chargeSecToday = 0;
+                chgMsAcc = 0;
+                estSunWh = 0.0f;
+                logf(LogLevel::INFO, "PWR", "Reset statistik harian INA219 otomatis (tanggal %u).", static_cast<unsigned>(rtcDay));
+            }
+        }
 
         ovf = (rawBus & 0x0001) != 0;
         busV = static_cast<float>(rawBus >> 3) * 0.004f;
@@ -920,11 +961,16 @@ struct Ina219Monitor {
             if (dropMv > sagMv) sagMv = dropMv;
         }
 
-        // Cumulative charge (mAh) & energy (Wh) passed through INA219
+        // Cumulative & daily charge (mAh) & energy (Wh) passed through INA219
         if (dtH > 0.0f) {
-            totalMah += fabsf(currentMa) * dtH;
-            totalWh  += powerW * dtH;
+            float dMah = fabsf(currentMa) * dtH;
+            float dWh  = powerW * dtH;
+            totalMah += dMah;
+            totalWh  += dWh;
+            todayMah += dMah;
+            todayWh  += dWh;
         }
+        mwhPerMove = (moveCount > 0) ? ((todayWh * 1000.0f) / static_cast<float>(moveCount)) : 0.0f;
 
         // 12V VRLA State of Charge & Charge/Discharge State
         socPct = estimateVrlaSoc(busV);
@@ -940,6 +986,62 @@ struct Ina219Monitor {
             battState = "LOW";
         } else {
             battState = "CRITICAL";
+        }
+
+        // Accumulate daily charging duration (CHARGING or FLOAT state) & record last charge timestamp
+        isCharging = (strcmp(battState, "CHARGING") == 0 || strcmp(battState, "FLOAT") == 0);
+        needFullPct = (socPct < 100) ? (100 - socPct) : 0;
+        needFullWh  = Config::BATT_USABLE_AH * 12.6f * (static_cast<float>(needFullPct) / 100.0f);
+        if (isCharging) {
+            if (rtcValid) {
+                snprintf(lastChgStr, sizeof(lastChgStr), "%04u-%02u-%02u %02u:%02u:%02u",
+                         static_cast<unsigned>(gRtcY), static_cast<unsigned>(gRtcMo),
+                         static_cast<unsigned>(gRtcD), static_cast<unsigned>(gRtcH),
+                         static_cast<unsigned>(gRtcMi), static_cast<unsigned>(gRtcS));
+            }
+            if (lastChgTickMs > 0 && now > lastChgTickMs && (now - lastChgTickMs) <= 5000UL) {
+                uint32_t acc = static_cast<uint32_t>(chgMsAcc) + (now - lastChgTickMs);
+                chargeSecToday += (acc / 1000UL);
+                chgMsAcc = static_cast<uint16_t>(acc % 1000UL);
+            }
+            lastChgTickMs = now;
+        } else {
+            lastChgTickMs = 0;
+        }
+
+        // Physics-based Estimated Solar Yield (20W mono panel from live Lux + Lambert cosEff)
+        if (sunDetected && maxLux > 20UL) {
+            float irrFactor = fminf(1.0f, static_cast<float>(maxLux) / 65000.0f);
+            float cosFactor = fmaxf(0.0f, fminf(1.0f, cosEffPct / 100.0f));
+            estSunW = 20.0f * irrFactor * cosFactor;
+        } else {
+            estSunW = 0.0f;
+        }
+        if (dtH > 0.0f && estSunW > 0.0f) {
+            estSunWh += estSunW * dtH;
+        }
+
+        // MG996R Auto Stall / Jam Protection (>=1000mA on 12V rail continuously for >=1500ms while PWM active)
+        if (pwmActive && fabsf(currentMa) >= 1000.0f) {
+            if (stallStartMs == 0) stallStartMs = now;
+            else if ((now - stallStartMs) >= 1500UL && !stallTripped) {
+                stallTripped = true;
+            }
+        } else {
+            stallStartMs = 0;
+        }
+
+        // Low-Battery Auto-Park & Power-Save Guard (<11.80V for 10s -> park; recover at >=12.40V)
+        if (busV >= 5.0f && busV < 11.80f) {
+            if (battLowStartMs == 0) battLowStartMs = now;
+            else if ((now - battLowStartMs) >= 10000UL && !battSaveMode) {
+                battSaveMode = true;
+            }
+        } else {
+            battLowStartMs = 0;
+            if (battSaveMode && busV >= 12.40f) {
+                battSaveMode = false;
+            }
         }
 
         // Estimated 6V-side MG996R current (assuming ~88% XL4015 buck efficiency)
@@ -969,6 +1071,56 @@ struct Ina219Monitor {
     }
 };
 static Ina219Monitor gIna;
+
+// ============================================================================
+// 4d. UPS 5V QF-M6001-2 (2x18650) Software Battery & Current Estimator
+//     Note: QF-M6001-2 has no telemetry wire to ESP32 ADC; values are runtime-based
+//     estimates (use 'ups full' after recharging UPS via USB-C to reset to 100%).
+// ============================================================================
+struct UpsEstimator {
+    static constexpr float CAP_CELL_MAH = 4400.0f; // 2x 18650 parallel (~2200mAh each @ 3.7V)
+    float    usedCellMah  = 0.0f;
+    int      estMa5v      = 145;
+    int      pct          = 100;
+    int      needFullPct  = 0;
+    float    remH         = 19.0f;
+    char     lastFullStr[20] = "--";
+    uint32_t lastTickMs   = 0;
+
+    void markFull(bool rtcValid) {
+        usedCellMah = 0.0f;
+        pct = 100;
+        needFullPct = 0;
+        if (rtcValid) {
+            snprintf(lastFullStr, sizeof(lastFullStr), "%04u-%02u-%02u %02u:%02u:%02u",
+                     static_cast<unsigned>(gRtcY), static_cast<unsigned>(gRtcMo),
+                     static_cast<unsigned>(gRtcD), static_cast<unsigned>(gRtcH),
+                     static_cast<unsigned>(gRtcMi), static_cast<unsigned>(gRtcS));
+        }
+    }
+
+    void update(uint32_t now, bool wifiOk, bool setupMode) {
+        estMa5v = setupMode ? 175 : (wifiOk ? 145 : 85);
+        // Convert 5V draw to 3.7V cell draw assuming ~85% boost efficiency
+        float cellMa = static_cast<float>(estMa5v) * (5.0f / 3.7f) / 0.85f;
+        if (lastTickMs > 0 && now > lastTickMs) {
+            float dtH = static_cast<float>(now - lastTickMs) / 3600000.0f;
+            if (dtH > 0.0f && dtH < 0.05f) {
+                usedCellMah += cellMa * dtH;
+                if (usedCellMah > CAP_CELL_MAH) usedCellMah = CAP_CELL_MAH;
+            }
+        }
+        lastTickMs = now;
+        float remMah = CAP_CELL_MAH - usedCellMah;
+        if (remMah < 0.0f) remMah = 0.0f;
+        pct = static_cast<int>(roundf((remMah / CAP_CELL_MAH) * 100.0f));
+        if (pct < 0) pct = 0;
+        if (pct > 100) pct = 100;
+        needFullPct = 100 - pct;
+        remH = (cellMa > 1.0f) ? (remMah / cellMa) : 0.0f;
+    }
+};
+static UpsEstimator gUps;
 
 static Preferences gPrefs;
 static uint16_t gDark1 = Config::DEFAULT_DARK_RAW, gBright1 = Config::DEFAULT_BRIGHT_RAW;
@@ -1250,10 +1402,30 @@ static void loadCalAndCounters() {
         gCosineStepDeg = gPrefs.getInt("cos_stp", 4);
         if (gCosineStepDeg < 1) gCosineStepDeg = 1;
         if (gCosineStepDeg > 15) gCosineStepDeg = 15;
-        gIna.totalMah  = gPrefs.getFloat("ina_mah", 0.0f);
-        gIna.totalWh   = gPrefs.getFloat("ina_wh", 0.0f);
+        gIna.totalMah       = gPrefs.getFloat("ina_mah", 0.0f);
+        gIna.totalWh        = gPrefs.getFloat("ina_wh", 0.0f);
+        gIna.todayMah       = gPrefs.getFloat("ina_tmah", 0.0f);
+        gIna.todayWh        = gPrefs.getFloat("ina_twh", 0.0f);
+        gIna.todayDay       = gPrefs.getUChar("ina_day", 0);
+        gIna.chargeSecToday = gPrefs.getUInt("ina_chg", 0);
+        gIna.estSunWh       = gPrefs.getFloat("ina_swh", 0.0f);
+        {
+            String lc = gPrefs.getString("ina_lchg", "--");
+            strncpy(gIna.lastChgStr, lc.c_str(), sizeof(gIna.lastChgStr) - 1);
+            gIna.lastChgStr[sizeof(gIna.lastChgStr) - 1] = '\0';
+        }
+        gUps.usedCellMah    = gPrefs.getFloat("ups_used", 0.0f);
+        if (isnan(gUps.usedCellMah) || gUps.usedCellMah < 0.0f) gUps.usedCellMah = 0.0f;
+        {
+            String lf = gPrefs.getString("ups_lful", "--");
+            strncpy(gUps.lastFullStr, lf.c_str(), sizeof(gUps.lastFullStr) - 1);
+            gUps.lastFullStr[sizeof(gUps.lastFullStr) - 1] = '\0';
+        }
         if (isnan(gIna.totalMah) || gIna.totalMah < 0.0f) gIna.totalMah = 0.0f;
         if (isnan(gIna.totalWh)  || gIna.totalWh < 0.0f)  gIna.totalWh  = 0.0f;
+        if (isnan(gIna.todayMah) || gIna.todayMah < 0.0f) gIna.todayMah = 0.0f;
+        if (isnan(gIna.todayWh)  || gIna.todayWh < 0.0f)  gIna.todayWh  = 0.0f;
+        if (isnan(gIna.estSunWh) || gIna.estSunWh < 0.0f) gIna.estSunWh = 0.0f;
         uint8_t savedMode = gPrefs.getUChar("srv_mode", static_cast<uint8_t>(ServoMode::AUTO));
         if (savedMode == static_cast<uint8_t>(ServoMode::CLOCK)) gServo.mode = ServoMode::CLOCK;
         else if (savedMode == static_cast<uint8_t>(ServoMode::HYBRID)) gServo.mode = ServoMode::HYBRID;
@@ -1295,6 +1467,14 @@ static void saveCal() {
         gPrefs.putInt("cos_stp", gCosineStepDeg);
         gPrefs.putFloat("ina_mah", gIna.totalMah);
         gPrefs.putFloat("ina_wh", gIna.totalWh);
+        gPrefs.putFloat("ina_tmah", gIna.todayMah);
+        gPrefs.putFloat("ina_twh", gIna.todayWh);
+        gPrefs.putUChar("ina_day", gIna.todayDay);
+        gPrefs.putUInt("ina_chg", gIna.chargeSecToday);
+        gPrefs.putFloat("ina_swh", gIna.estSunWh);
+        gPrefs.putString("ina_lchg", gIna.lastChgStr);
+        gPrefs.putFloat("ups_used", gUps.usedCellMah);
+        gPrefs.putString("ups_lful", gUps.lastFullStr);
         if (gServo.mode != ServoMode::MANUAL) {
             gPrefs.putUChar("srv_mode", static_cast<uint8_t>(gServo.mode));
         }
@@ -1827,7 +2007,7 @@ static void initMqttClient() {
         gMqtt.setClient(gTlsClient);
     }
     gMqtt.setServer(gMqttCfg.host, gMqttCfg.port);
-    gMqtt.setBufferSize(2048);
+    gMqtt.setBufferSize(2560);
     gMqtt.setKeepAlive(15);
     gMqtt.setCallback(onMqttMessage);
 }
@@ -2070,7 +2250,7 @@ static TrackingDecision evaluateSmartDecision(bool* outHighSensUsed = nullptr) {
 }
 
 static void updateNightPark(uint32_t now) {
-    if (gSetupMode || gServo.safeLock) return;
+    if (gSetupMode || gServo.safeLock || gIna.battSaveMode) return;
     bool isEveningRtc = (gRtcPresent && gRtcPlausible && (gRtcH >= 18 || gRtcH < 5));
     uint32_t parkMs = isEveningRtc ? Config::NIGHT_PARK_EVE_MS : Config::NIGHT_PARK_DARK_MS;
     gParkThrSec = parkMs / 1000UL;
@@ -2239,7 +2419,7 @@ static void updateClockAndHybrid(uint32_t now) {
     float stabConf = 1.0f / (1.0f + (maxSd / 30.0f));
     gFusionWeight = (gClockDay && gSunDiag.sunDetected) ? (luxConf * stabConf) : 0.0f;
 
-    if (gSetupMode || gServo.safeLock) return;
+    if (gSetupMode || gServo.safeLock || gIna.battSaveMode) return;
     if (gServo.mode != ServoMode::CLOCK && gServo.mode != ServoMode::HYBRID) return;
 
     if (!gRtcPresent || !gRtcPlausible) {
@@ -2481,6 +2661,28 @@ static void publishStructuredTelemetry() {
     ji["srv6Ma"] = gIna.estServo6vMa;
     ji["runH"]   = static_cast<int>(roundf(gIna.estRunH * 10.0f)) / 10.0f;
     ji["ovf"]    = gIna.ovf;
+    ji["tMah"]   = static_cast<int>(roundf(gIna.todayMah * 10.0f)) / 10.0f;
+    ji["tWh"]    = static_cast<int>(roundf(gIna.todayWh * 100.0f)) / 100.0f;
+    ji["chgMin"] = gIna.chargeSecToday / 60UL;
+    ji["mwhMv"]  = static_cast<int>(roundf(gIna.mwhPerMove * 10.0f)) / 10.0f;
+    ji["sunW"]   = static_cast<int>(roundf(gIna.estSunW * 10.0f)) / 10.0f;
+    ji["sunWh"]  = static_cast<int>(roundf(gIna.estSunWh * 10.0f)) / 10.0f;
+    ji["stall"]  = gIna.stallTripped;
+    ji["bSave"]  = gIna.battSaveMode;
+    ji["isChg"]  = gIna.isCharging;
+    ji["needPct"]= gIna.needFullPct;
+    ji["needWh"] = static_cast<int>(roundf(gIna.needFullWh * 10.0f)) / 10.0f;
+    ji["lastChg"]= gIna.lastChgStr;
+
+    JsonObject ju = doc["ups"].to<JsonObject>();
+    ju["est"]      = true;
+    ju["pct"]      = gUps.pct;
+    ju["needPct"]  = gUps.needFullPct;
+    ju["ma"]       = gUps.estMa5v;
+    ju["usedMah"]  = static_cast<int>(roundf(gUps.usedCellMah));
+    ju["capMah"]   = static_cast<int>(UpsEstimator::CAP_CELL_MAH);
+    ju["remH"]     = static_cast<int>(roundf(gUps.remH * 10.0f)) / 10.0f;
+    ju["lastFull"] = gUps.lastFullStr;
 
     JsonObject jw = doc["wifi"].to<JsonObject>();
     jw["ok"]    = (WiFi.status() == WL_CONNECTED);
@@ -2509,6 +2711,8 @@ static void publishStructuredTelemetry() {
     if (gLastSagMv >= 40) faults.add("RAIL_3V3_SAG");
     if (gEmiDeltaSd >= 35) faults.add("SERVO_EMI_NOISE");
     if (gIna.present) {
+        if (gIna.stallTripped) faults.add("SERVO_STALL_PROTECT");
+        if (gIna.battSaveMode) faults.add("BATT_SAVE_PARK");
         if (gIna.battCrit) faults.add("BATT_CRITICAL");
         else if (gIna.battLow) faults.add("BATT_LOW");
         if (gIna.overCurrent) faults.add("INA_OVERCURRENT");
@@ -2531,7 +2735,7 @@ static void publishStructuredTelemetry() {
     if (!gRtcPresent || !gRtcRunning || !gRtcPlausible) faults.add("RTC_INVALID");
     if (ESP.getMaxAllocHeap() < 36000) faults.add("LOW_HEAP_CONTIG");
 
-    char payload[1792];
+    char payload[2304];
     size_t len = serializeJson(doc, payload, sizeof(payload));
     Serial.print("[TELEM] ");
     Serial.println(payload);
@@ -2607,11 +2811,14 @@ static void handleSerialCommand(char* line) {
         scanI2c();
     } else if (strcmp(line, "energy") == 0) {
         if (gIna.present) {
-            logf(LogLevel::INFO, "PWR", "INA219: %.2fV (Load %.2fV, min/max %.2f/%.2fV, sag %dmV) | %.0fmA (avg %.0f, peak %.0f, 6V~%dmA) | %.2fW (peak %.2fW) | Aki %d%% (%s, ~%.1fh) | Total %.1fmAh / %.2fWh",
+            logf(LogLevel::INFO, "PWR", "INA219: %.2fV (Load %.2fV, min/max %.2f/%.2fV, sag %dmV) | %.0fmA (avg %.0f, peak %.0f, 6V~%dmA) | %.2fW (peak %.2fW) | Aki %d%% (%s, ~%.1fh)",
                  gIna.busV, gIna.loadV, gIna.minBusV, gIna.maxBusV, gIna.sagMv,
                  gIna.currentMa, gIna.avgMa, gIna.peakMa, gIna.estServo6vMa,
-                 gIna.powerW, gIna.peakW, gIna.socPct, gIna.battState, gIna.estRunH,
-                 gIna.totalMah, gIna.totalWh);
+                 gIna.powerW, gIna.peakW, gIna.socPct, gIna.battState, gIna.estRunH);
+            logf(LogLevel::INFO, "PWR", "Harian: %.1fmAh / %.2fWh | Cas: %lu mnt | Eff: %.1fmWh/step | Est. Surya: ~%.1fW (~%.1fWh) | Total: %.1fmAh / %.2fWh | Stall=%s BattSave=%s",
+                 gIna.todayMah, gIna.todayWh, static_cast<unsigned long>(gIna.chargeSecToday / 60UL),
+                 gIna.mwhPerMove, gIna.estSunW, gIna.estSunWh, gIna.totalMah, gIna.totalWh,
+                 gIna.stallTripped ? "YES" : "no", gIna.battSaveMode ? "YES" : "no");
         } else {
             logf(LogLevel::WARN, "PWR", "INA219 (0x40) tidak terdeteksi di bus I2C.");
         }
@@ -2619,6 +2826,10 @@ static void handleSerialCommand(char* line) {
         gIna.resetCounters();
         saveCal();
         logf(LogLevel::INFO, "PWR", "Penghitung kumulatif INA219 (mAh/Wh/peak/sag) di-reset ke 0.");
+    } else if (strcmp(line, "ups full") == 0) {
+        gUps.markFull(gRtcPresent && gRtcPlausible);
+        saveCal();
+        logf(LogLevel::INFO, "PWR", "UPS 5V (2x18650) ditandai PENUH 100%% (terakhir penuh: %s).", gUps.lastFullStr);
     } else if (strcmp(line, "rtc") == 0) {
         updateRtc();
         logf(LogLevel::INFO, "RTC", "%04u-%02u-%02u %02u:%02u:%02u running=%s plausible=%s",
@@ -2649,11 +2860,15 @@ static void handleSerialCommand(char* line) {
         }
         if (strcmp(arg, "unlock") == 0) {
             gServo.releaseSafeLock();
+            gIna.stallTripped = false;
+            gIna.stallStartMs = 0;
             logf(LogLevel::INFO, "SRVO", "MG995 Safe-Lock dibuka (mode=%s, deg=%d)", servoModeToString(gServo.mode), gServo.currentDeg);
             return;
         }
         if (gServo.safeLock) {
             gServo.releaseSafeLock();
+            gIna.stallTripped = false;
+            gIna.stallStartMs = 0;
             logf(LogLevel::INFO, "SRVO", "MG995 Safe-Lock otomatis dibuka oleh perintah '%s'", arg);
         }
         if (strcmp(arg, "manual") == 0) { gNightParked = false; gServo.setMode(ServoMode::MANUAL); }
@@ -3076,6 +3291,8 @@ void loop() {
 
     if (gServo.safeLock && (now - gServo.lockSinceMs) >= Config::SERVO_LOCK_AUTO_MS) {
         gServo.releaseSafeLock();
+        gIna.stallTripped = false;
+        gIna.stallStartMs = 0;
         logf(LogLevel::INFO, "SRVO", "MG995 Safe-Lock otomatis terbuka setelah 60 dtk stabil (mode=%s).",
              servoModeToString(gServo.mode));
     }
@@ -3104,15 +3321,34 @@ void loop() {
 
     if (!gSetupMode && (now - gLastTrackMs) >= Config::SERVO_TRACK_MS) {
         gLastTrackMs = now;
-        gIna.sample(gServo.isMoving());
+        SunDiag sd = evaluateSunTracking(true);
+        uint32_t maxLux = (sd.lux1 > sd.lux2) ? sd.lux1 : sd.lux2;
+        bool prevStall = gIna.stallTripped;
+        bool prevBSave = gIna.battSaveMode;
+        gIna.sample(gServo.isMoving(), gServo.pwmActive, gServo.moveCount,
+                    gRtcD, (gRtcPresent && gRtcPlausible), sd.sunDetected,
+                    maxLux, gAstroCosEffPct);
+        if (gIna.stallTripped && !prevStall) {
+            gServo.engageSafeLock();
+            logf(LogLevel::ERROR, "PWR", "SERVO STALL PROTECT! Arus 12V >= 1000mA selama 1.5 dtk (%.0fmA / %.2fW) — PWM diputus & servo dikunci!",
+                 gIna.currentMa, gIna.powerW);
+            eepromAppendEvent("SERVO_STALL");
+        }
+        if (gIna.battSaveMode && !prevBSave) {
+            gServo.setTargetDeg(gServo.centerDeg());
+            logf(LogLevel::WARN, "PWR", "LOW-BATT SAVE AKTIF! Aki %.2fV (<11.80V 10 dtk) — parkir datar di %d deg & pause tracking sampai >=12.40V.",
+                 gIna.busV, gServo.centerDeg());
+            eepromAppendEvent("BATT_SAVE_PARK");
+        } else if (!gIna.battSaveMode && prevBSave) {
+            logf(LogLevel::INFO, "PWR", "LOW-BATT SAVE PULIH! Aki %.2fV (>=12.40V) — tracking otomatis aktif kembali.", gIna.busV);
+        }
         if (gIna.present && (now - gIna.lastSaveMs) >= 300000UL) {
             gIna.lastSaveMs = now;
             saveCal();
         }
-        SunDiag sd = evaluateSunTracking(true);
         updateNightPark(now);
         updateClockAndHybrid(now);
-        bool valid = !gNightParked &&
+        bool valid = !gNightParked && !gIna.battSaveMode &&
                      (gLdr1.health != SensorHealth::CHECK_WIRING) &&
                      (gLdr2.health != SensorHealth::CHECK_WIRING) &&
                      sd.sunDetected;
@@ -3121,6 +3357,7 @@ void loop() {
 
     if ((now - gLast1HzDiagMs) >= 1000UL) {
         gLast1HzDiagMs = now;
+        gUps.update(now, WiFi.status() == WL_CONNECTED, gSetupMode);
         update1HzDiagnostics();
     }
 

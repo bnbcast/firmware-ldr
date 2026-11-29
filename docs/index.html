@@ -150,7 +150,17 @@
             </div>
             <div class="ina-foot">
               <span class="mono" id="inaCumTxt">Total lewat: -- mAh · -- Wh · Rata²: -- mA · 12V Sag: -- mV · Load+: -- V</span>
-              <button id="btnResetEnergy" class="btn btn-secondary admin-only" style="padding:2px 8px;font-size:0.72rem" data-tip="Reset penghitung kumulatif mAh, Wh, dan peak INA219 di NVS">Reset mAh/Wh</button>
+              <button id="btnResetEnergy" class="btn btn-secondary admin-only" style="padding:2px 8px;font-size:0.72rem" data-tip="Reset penghitung kumulatif & harian mAh, Wh, dan peak INA219 di NVS">Reset mAh/Wh</button>
+            </div>
+            <div class="ina-foot" style="margin-top:4px;padding-top:4px;border-top:1px dashed rgba(60,60,67,0.12)">
+              <span class="mono" id="inaDailyTxt">Hari ini: -- mAh · -- Wh · Cas: -- mnt · -- mWh/step · Est. Surya (20W): ~-- W (~-- Wh)</span>
+            </div>
+            <div class="ina-foot" style="margin-top:4px;padding-top:4px;border-top:1px dashed rgba(60,60,67,0.12)">
+              <span class="mono" id="inaChgTxt">Status Cas Aki: -- · Butuh penuh: --% (~-- Wh) · Terakhir cas: --</span>
+            </div>
+            <div class="ina-foot" style="margin-top:4px;padding-top:4px;border-top:1px dashed rgba(60,60,67,0.12)">
+              <span class="mono" id="upsEstTxt" data-tip="Estimasi software berbasis konsumsi ESP32 (~145 mA @ 5V, 2x18650 4400 mAh) — modul UPS QF-M6001-2 belum memiliki kabel sensor ke ADC ESP32">UPS 5V [EST]: --% (butuh --% penuh) · ~-- mA · Sisa ~-- jam · Terakhir penuh: --</span>
+              <button id="btnUpsFull" class="btn btn-secondary admin-only" style="padding:2px 8px;font-size:0.72rem" data-tip="Tandai baterai UPS 5V (2x18650) sudah dicas penuh 100% via USB-C">UPS 100%</button>
             </div>
           </div>
 

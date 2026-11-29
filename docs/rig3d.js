@@ -2341,7 +2341,8 @@ class SolarTrackerDigitalTwin {
     } else if (this.selectedHotspot === 'wattmeter') {
       metrics = `Tegangan Panel (Est.): ${e.panelVoltage.toFixed(2)} V · Arus (Est.): ${e.currentAmp.toFixed(2)} A · Daya: ${e.watts.toFixed(1)} W`;
     } else if (this.selectedHotspot === 'ina219') {
-      metrics = `Bus 12V: ${e.ina219BusV.toFixed(2)} V · Arus Input XL4015: ${e.ina219CurrentA.toFixed(2)} A · Daya: ${e.ina219PowerW.toFixed(2)} W · Shunt R100: ${e.ina219ShuntMv.toFixed(1)} mV (0x40)`;
+      const tag = e.inaLive ? '[LIVE 0x40]' : '[SIM]';
+      metrics = `${tag} Bus 12V: ${e.ina219BusV.toFixed(2)} V · Arus Input XL4015: ${e.ina219CurrentA.toFixed(2)} A · Daya: ${e.ina219PowerW.toFixed(2)} W · Shunt R100: ${e.ina219ShuntMv.toFixed(1)} mV`;
     } else if (this.selectedHotspot === 'breadboard') {
       if (s < 2) {
         titleText = 'Breadboard (Siap Common GND)';
@@ -2705,6 +2706,21 @@ class SolarTrackerDigitalTwin {
     }
 
     this.lastElec = computeElectricalEstimate(d, panelTiltRad, this.curLightPos, 1.48);
+    if (d?.ina?.ok) {
+      const ina = d.ina;
+      this.lastElec.inaLive = true;
+      this.lastElec.ina219BusV = Number(ina.busV || 0);
+      this.lastElec.ina219CurrentA = Math.abs(Number(ina.ma || 0)) / 1000;
+      this.lastElec.ina219PowerW = Number(ina.w || 0);
+      this.lastElec.ina219ShuntMv = Number(ina.shuntMv || 0);
+      if (this.lastElec.ina219BusV >= 5.0) {
+        this.lastElec.batteryVoltage = this.lastElec.ina219BusV;
+        this.lastElec.xl4015InV = this.lastElec.ina219BusV;
+      }
+      if (typeof ina.srv6Ma === 'number') {
+        this.lastElec.xl4015OutA = Math.max(0, ina.srv6Ma / 1000);
+      }
+    }
     this.rig.updateTelemetryVisuals(d, this.lastElec, dt);
 
     let hasFly = false;

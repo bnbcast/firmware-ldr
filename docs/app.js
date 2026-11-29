@@ -871,6 +871,10 @@ function renderStatus(d) {
       document.getElementById('inaSocBar').style.width = '0%';
       document.getElementById('inaRunH').textContent = 'Est. sisa: -- jam';
       document.getElementById('inaCumTxt').textContent = 'Total lewat: -- mAh · -- Wh · Menunggu sensor INA219 (0x40)...';
+      const elDaily = document.getElementById('inaDailyTxt');
+      if (elDaily) elDaily.textContent = 'Hari ini: -- mAh · -- Wh · Cas: -- mnt · -- mWh/step · Est. Surya (20W): ~-- W (~-- Wh)';
+      const elChg = document.getElementById('inaChgTxt');
+      if (elChg) elChg.textContent = 'Status Cas Aki: Menunggu INA219 · Butuh penuh: --% (~-- Wh) · Terakhir cas: --';
     } else {
       const stMap = {
         CHARGING: ['st-ok', 'CHARGING (ISI)'],
@@ -880,7 +884,9 @@ function renderStatus(d) {
         CRITICAL: ['st-err', 'AKI KRITIS!'],
         NO_12V:   ['st-warn', '12V MATI']
       };
-      const [iCls, iLbl] = stMap[ina.st] || ['st-neutral', ina.st || 'OK'];
+      let [iCls, iLbl] = stMap[ina.st] || ['st-neutral', ina.st || 'OK'];
+      if (ina.stall) { iCls = 'st-err'; iLbl = 'STALL PROTECT!'; }
+      else if (ina.bSave) { iCls = 'st-warn'; iLbl = 'LOW-BATT SAVE'; }
       setPill('inaStatePill', 'inaStateText', iCls, iLbl);
       document.getElementById('inaBusV').textContent = `${Number(ina.busV || 0).toFixed(2)} V`;
       document.getElementById('inaMinMaxV').textContent = `Min/Max: ${Number(ina.minV || 0).toFixed(2)} / ${Number(ina.maxV || 0).toFixed(2)} V`;
@@ -896,6 +902,25 @@ function renderStatus(d) {
       document.getElementById('inaRunH').textContent = `Est. sisa: ${Number(ina.runH || 0).toFixed(1)} jam`;
       document.getElementById('inaCumTxt').textContent =
         `Total lewat: ${Number(ina.mah || 0).toFixed(1)} mAh · ${Number(ina.wh || 0).toFixed(2)} Wh · Rata²: ${ina.avgMa ?? 0} mA · 12V Sag: ${ina.sagMv ?? 0} mV · Load+: ${Number(ina.loadV || 0).toFixed(2)} V`;
+      const elDaily = document.getElementById('inaDailyTxt');
+      if (elDaily) {
+        elDaily.textContent =
+          `Hari ini: ${Number(ina.tMah || 0).toFixed(1)} mAh · ${Number(ina.tWh || 0).toFixed(2)} Wh · Cas: ${ina.chgMin ?? 0} mnt · ${Number(ina.mwhMv || 0).toFixed(1)} mWh/step · Est. Surya (20W): ~${Number(ina.sunW || 0).toFixed(1)} W (~${Number(ina.sunWh || 0).toFixed(1)} Wh)`;
+      }
+      const elChg = document.getElementById('inaChgTxt');
+      if (elChg) {
+        const chgState = ina.isChg ? 'SEDANG CAS (YA)' : 'TIDAK CAS';
+        const needPct = ina.needPct ?? (100 - soc);
+        const needWh = Number(ina.needWh || 0).toFixed(1);
+        elChg.textContent =
+          `Status Cas Aki: ${chgState} · Butuh penuh: +${needPct}% (~${needWh} Wh) · Terakhir cas: ${ina.lastChg || '--'}`;
+      }
+    }
+    const elUps = document.getElementById('upsEstTxt');
+    if (elUps && d.ups) {
+      const u = d.ups;
+      elUps.textContent =
+        `UPS 5V [EST]: ${u.pct ?? 100}% (butuh +${u.needPct ?? 0}% penuh) · ~${u.ma ?? 145} mA @5V · Terpakai ~${u.usedMah ?? 0}/${u.capMah ?? 4400} mAh · Sisa ~${Number(u.remH || 0).toFixed(1)} jam · Terakhir penuh: ${u.lastFull || '--'}`;
     }
   }
   const elPubMov = document.getElementById('pubMoves');
@@ -1137,6 +1162,7 @@ function handleDirectTelem(j, transportLabel) {
     clk: j.clk || null,
     astro: j.astro || null,
     ina: j.ina || null,
+    ups: j.ups || null,
     rtc: {
       time: j.rtc?.t || '--',
       present: !!j.rtc?.p,
@@ -1488,6 +1514,15 @@ if (btnPingRtt) {
   btnPingRtt.addEventListener('click', () => {
     btnPingRtt.textContent = 'Ping...';
     sendSerialCmd('ping ' + Date.now());
+  });
+}
+const btnUpsFull = document.getElementById('btnUpsFull');
+if (btnUpsFull) {
+  btnUpsFull.addEventListener('click', () => {
+    if (!isAdmin) return;
+    if (confirm('Tandai baterai UPS 5V (2x18650) sudah dicas penuh 100%?')) {
+      sendSerialCmd('ups full');
+    }
   });
 }
 

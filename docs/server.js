@@ -87,7 +87,8 @@ const state = {
   park: { on: false, deg: 90, darkS: 0, thrS: 300 },
   clk: { deg: 90, day: false, pct: 0, sMin: 360, eMin: 1080, bias: 0, maxB: 15 },
   astro: { el: 0, az: 90, eot: 0, eff: 100, w: 0, logE: 0, lat: -6.2, lon: 106.82, tz: 7, step: 4 },
-  ina: { ok: false, st: 'OFFLINE', busV: 0, loadV: 0, shuntMv: 0, ma: 0, avgMa: 0, peakMa: 0, w: 0, peakW: 0, soc: 0, mah: 0, wh: 0, minV: 0, maxV: 0, sagMv: 0, srv6Ma: 0, runH: 0, ovf: false },
+  ina: { ok: false, st: 'OFFLINE', busV: 0, loadV: 0, shuntMv: 0, ma: 0, avgMa: 0, peakMa: 0, w: 0, peakW: 0, soc: 0, mah: 0, wh: 0, minV: 0, maxV: 0, sagMv: 0, srv6Ma: 0, runH: 0, ovf: false, tMah: 0, tWh: 0, chgMin: 0, mwhMv: 0, sunW: 0, sunWh: 0, stall: false, bSave: false, isChg: false, needPct: 100, needWh: 0, lastChg: '--' },
+  ups: { est: true, pct: 100, needPct: 0, ma: 145, usedMah: 0, capMah: 4400, remH: 19, lastFull: '--' },
   faults: [],
   faultHistory: {},
   events: [],
@@ -615,7 +616,19 @@ function parseEsp32SerialLine(line) {
           w: t.ina.w ?? 0, peakW: t.ina.peakW ?? 0,
           soc: t.ina.soc ?? 0, mah: t.ina.mah ?? 0, wh: t.ina.wh ?? 0,
           minV: t.ina.minV ?? 0, maxV: t.ina.maxV ?? 0, sagMv: t.ina.sagMv ?? 0,
-          srv6Ma: t.ina.srv6Ma ?? 0, runH: t.ina.runH ?? 0, ovf: !!t.ina.ovf
+          srv6Ma: t.ina.srv6Ma ?? 0, runH: t.ina.runH ?? 0, ovf: !!t.ina.ovf,
+          tMah: t.ina.tMah ?? 0, tWh: t.ina.tWh ?? 0, chgMin: t.ina.chgMin ?? 0,
+          mwhMv: t.ina.mwhMv ?? 0, sunW: t.ina.sunW ?? 0, sunWh: t.ina.sunWh ?? 0,
+          stall: !!t.ina.stall, bSave: !!t.ina.bSave,
+          isChg: !!t.ina.isChg, needPct: t.ina.needPct ?? 100,
+          needWh: t.ina.needWh ?? 0, lastChg: t.ina.lastChg || '--'
+        };
+      }
+      if (t.ups) {
+        state.ups = {
+          est: !!t.ups.est, pct: t.ups.pct ?? 100, needPct: t.ups.needPct ?? 0,
+          ma: t.ups.ma ?? 145, usedMah: t.ups.usedMah ?? 0, capMah: t.ups.capMah ?? 4400,
+          remH: t.ups.remH ?? 0, lastFull: t.ups.lastFull || '--'
         };
       }
       if (!state.espOnline) {
@@ -886,7 +899,7 @@ const server = http.createServer(async (req, res) => {
       rawDiff: state.rawDiff, i2cAddresses: state.i2cAddresses, calibrated: state.calibrated,
       cal: { dark1: state.dark1, bright1: state.bright1, bih1: state.bih1, dark2: state.dark2, bright2: state.bright2, bih2: state.bih2 },
       ldr1: { ...state.ldr1, bih: state.bih1 }, ldr2: { ...state.ldr2, bih: state.bih2 },
-      servo: state.servo, sun: state.sun, park: state.park, clk: state.clk, astro: state.astro, ina: state.ina, faults: state.faults, events: state.events.slice(-80),
+      servo: state.servo, sun: state.sun, park: state.park, clk: state.clk, astro: state.astro, ina: state.ina, ups: state.ups, faults: state.faults, events: state.events.slice(-80),
       sessionStats: state.sessionStats,
       delta: state.delta, deadband: DEADBAND_PCT, decision: state.decision,
       explain: buildExplain(), checklist: buildChecklist(),
