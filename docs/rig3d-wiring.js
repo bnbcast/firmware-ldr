@@ -183,7 +183,7 @@ export function getUpsPadPos(padName) {
     'USBC_IN': [-0.068, 0.0046, 0.0],
     '5V+':     [-0.043, 0.0022, -0.021],
     '5V-':     [-0.043, 0.0022,  0.021],
-    'B+':      [ 0.032, 0.0022,  0.004],
+    'B+':      [-0.0410, 0.0026, 0.0135], // Exact domed silver positive (+) solder lug of 18650 holder!
     'UPS+':    [ 0.045, 0.0022, -0.020],
     'UPS-':    [ 0.045, 0.0022,  0.020],
     'BAT1':    [ 0.0,   UPS_GEO.cellYOffset, UPS_GEO.cellZOffsets[0]],
@@ -1436,9 +1436,9 @@ export function buildAllStageWireSpecs() {
       highlightHex: 0x38bdf8,
       points: [
         upsBPlus,
-        [upsBPlus[0], upsBPlus[1] + 0.014, upsBPlus[2] + 0.016],
-        [0.440, 0.648, 0.178],
-        [0.340, 0.642, 0.180],
+        [upsBPlus[0] - 0.004, upsBPlus[1] + 0.012, upsBPlus[2] + 0.014],
+        [0.370, 0.648, 0.176],
+        [0.310, 0.642, 0.180],
         [divBPlus[0] + 0.012, divBPlus[1] + 0.004, divBPlus[2]],
         divBPlus
       ]
