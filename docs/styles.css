@@ -2654,6 +2654,200 @@ button.route-node:focus-visible,
   }
 }
 
+/* Battery Charge & UPS Visual Panels */
+.batt-duo-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.batt-panel {
+  background: rgba(242, 242, 247, 0.72);
+  border: 1px solid rgba(60, 60, 67, 0.1);
+  border-radius: 12px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.batt-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.batt-panel-title {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #6e6e73;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.batt-est-tag {
+  font-size: 0.6rem;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(0, 122, 255, 0.12);
+  color: #007aff;
+}
+
+.batt-badge {
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  letter-spacing: 0.02em;
+}
+
+.batt-badge-chg {
+  background: rgba(52, 199, 89, 0.16);
+  color: #1d8f3b;
+}
+
+.batt-badge-idle {
+  background: rgba(142, 142, 147, 0.16);
+  color: #636366;
+}
+
+.batt-need-row {
+  font-size: 0.76rem;
+  color: #1d1d1f;
+}
+
+.batt-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.batt-kv {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.72rem;
+  color: #6e6e73;
+  padding-top: 3px;
+  border-top: 1px dashed rgba(60, 60, 67, 0.1);
+}
+
+.batt-kv strong {
+  color: #1d1d1f;
+  font-weight: 600;
+  text-align: right;
+}
+
+.ups-hero-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ups-pct-big {
+  font-size: 1.32rem;
+  font-weight: 800;
+  color: #1d1d1f;
+  min-width: 56px;
+}
+
+.ups-bar-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+}
+
+.ups-bar-shell {
+  flex: 1;
+  height: 18px;
+  background: rgba(142, 142, 147, 0.18);
+  border: 1.5px solid rgba(60, 60, 67, 0.22);
+  border-radius: 6px;
+  padding: 2px;
+  overflow: hidden;
+}
+
+.ups-bar-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #34c759, #30d158);
+  transition: width 0.35s ease, background 0.35s ease;
+}
+
+.ups-bar-cap {
+  width: 3px;
+  height: 8px;
+  border-radius: 0 2px 2px 0;
+  background: rgba(60, 60, 67, 0.32);
+  margin-left: 1px;
+}
+
+.ups-mini-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.ups-stat-box {
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px solid rgba(60, 60, 67, 0.08);
+  border-radius: 8px;
+  padding: 5px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ups-stat-box span {
+  font-size: 0.62rem;
+  color: #86868b;
+}
+
+.ups-stat-box strong {
+  font-size: 0.75rem;
+  color: #1d1d1f;
+}
+
+.ups-chart-wrap {
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(60, 60, 67, 0.08);
+  border-radius: 9px;
+  padding: 5px 7px 4px;
+}
+
+.ups-chart-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.63rem;
+  color: #6e6e73;
+  margin-bottom: 3px;
+}
+
+.ups-spark-canvas {
+  width: 100%;
+  height: 54px;
+  display: block;
+}
+
+.ups-foot-note {
+  font-size: 0.69rem;
+  color: #6e6e73;
+}
+
+@media (max-width: 760px) {
+  .batt-duo-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 680px) {
   .rig3d-top-left-stack {
     max-width: calc(100vw - 28px);

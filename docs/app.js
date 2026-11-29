@@ -871,10 +871,15 @@ function renderStatus(d) {
       document.getElementById('inaSocBar').style.width = '0%';
       document.getElementById('inaRunH').textContent = 'Est. sisa: -- jam';
       document.getElementById('inaCumTxt').textContent = 'Total lewat: -- mAh · -- Wh · Menunggu sensor INA219 (0x40)...';
-      const elDaily = document.getElementById('inaDailyTxt');
-      if (elDaily) elDaily.textContent = 'Hari ini: -- mAh · -- Wh · Cas: -- mnt · -- mWh/step · Est. Surya (20W): ~-- W (~-- Wh)';
-      const elChg = document.getElementById('inaChgTxt');
-      if (elChg) elChg.textContent = 'Status Cas Aki: Menunggu INA219 · Butuh penuh: --% (~-- Wh) · Terakhir cas: --';
+      const chgBadge = document.getElementById('inaChgBadge');
+      if (chgBadge) { chgBadge.textContent = 'MENUNGGU'; chgBadge.className = 'batt-badge batt-badge-idle'; }
+      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      setTxt('inaNeedPctTxt', '--%');
+      setTxt('inaNeedWhTxt', '(~-- Wh)');
+      setTxt('inaLastChgVal', '--');
+      setTxt('inaDailyVal', '-- mAh · -- Wh');
+      setTxt('inaChgEffVal', '-- mnt · -- mWh/step');
+      setTxt('inaSunYieldVal', '~-- W (~-- Wh)');
     } else {
       const stMap = {
         CHARGING: ['st-ok', 'CHARGING (ISI)'],
@@ -902,25 +907,38 @@ function renderStatus(d) {
       document.getElementById('inaRunH').textContent = `Est. sisa: ${Number(ina.runH || 0).toFixed(1)} jam`;
       document.getElementById('inaCumTxt').textContent =
         `Total lewat: ${Number(ina.mah || 0).toFixed(1)} mAh · ${Number(ina.wh || 0).toFixed(2)} Wh · Rata²: ${ina.avgMa ?? 0} mA · 12V Sag: ${ina.sagMv ?? 0} mV · Load+: ${Number(ina.loadV || 0).toFixed(2)} V`;
-      const elDaily = document.getElementById('inaDailyTxt');
-      if (elDaily) {
-        elDaily.textContent =
-          `Hari ini: ${Number(ina.tMah || 0).toFixed(1)} mAh · ${Number(ina.tWh || 0).toFixed(2)} Wh · Cas: ${ina.chgMin ?? 0} mnt · ${Number(ina.mwhMv || 0).toFixed(1)} mWh/step · Est. Surya (20W): ~${Number(ina.sunW || 0).toFixed(1)} W (~${Number(ina.sunWh || 0).toFixed(1)} Wh)`;
+
+      const chgBadge = document.getElementById('inaChgBadge');
+      if (chgBadge) {
+        chgBadge.textContent = ina.isChg ? 'SEDANG CAS' : 'TIDAK CAS';
+        chgBadge.className = `batt-badge ${ina.isChg ? 'batt-badge-chg' : 'batt-badge-idle'}`;
       }
-      const elChg = document.getElementById('inaChgTxt');
-      if (elChg) {
-        const chgState = ina.isChg ? 'SEDANG CAS (YA)' : 'TIDAK CAS';
-        const needPct = ina.needPct ?? (100 - soc);
-        const needWh = Number(ina.needWh || 0).toFixed(1);
-        elChg.textContent =
-          `Status Cas Aki: ${chgState} · Butuh penuh: +${needPct}% (~${needWh} Wh) · Terakhir cas: ${ina.lastChg || '--'}`;
-      }
+      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      const needPct = ina.needPct ?? (100 - soc);
+      setTxt('inaNeedPctTxt', `+${needPct}%`);
+      setTxt('inaNeedWhTxt', `(~${Number(ina.needWh || 0).toFixed(1)} Wh)`);
+      setTxt('inaLastChgVal', ina.lastChg || '--');
+      setTxt('inaDailyVal', `${Number(ina.tMah || 0).toFixed(1)} mAh · ${Number(ina.tWh || 0).toFixed(2)} Wh`);
+      setTxt('inaChgEffVal', `${ina.chgMin ?? 0} mnt · ${Number(ina.mwhMv || 0).toFixed(1)} mWh/step`);
+      setTxt('inaSunYieldVal', `~${Number(ina.sunW || 0).toFixed(1)} W (~${Number(ina.sunWh || 0).toFixed(1)} Wh)`);
     }
-    const elUps = document.getElementById('upsEstTxt');
-    if (elUps && d.ups) {
+    if (d.ups) {
       const u = d.ups;
-      elUps.textContent =
-        `UPS 5V [EST]: ${u.pct ?? 100}% (butuh +${u.needPct ?? 0}% penuh) · ~${u.ma ?? 145} mA @5V · Terpakai ~${u.usedMah ?? 0}/${u.capMah ?? 4400} mAh · Sisa ~${Number(u.remH || 0).toFixed(1)} jam · Terakhir penuh: ${u.lastFull || '--'}`;
+      const uPct = Math.max(0, Math.min(100, u.pct ?? 100));
+      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      setTxt('upsPctBig', `${uPct}%`);
+      const uBar = document.getElementById('upsBarFill');
+      if (uBar) {
+        uBar.style.width = `${uPct}%`;
+        uBar.style.background = uPct < 25 ? '#ff3b30' : (uPct < 50 ? '#ff9f0a' : 'linear-gradient(90deg,#34c759,#30d158)');
+      }
+      setTxt('upsMaVal', `~${u.ma ?? 145} mA`);
+      setTxt('upsRemHVal', `~${Number(u.remH || 0).toFixed(1)} jam`);
+      setTxt('upsNeedVal', `+${u.needPct ?? (100 - uPct)}%`);
+      setTxt('upsUsedTxt', `${u.usedMah ?? 0} / ${u.capMah ?? 4400} mAh`);
+      setTxt('upsLastFullVal', u.lastFull || '--');
+      pushUpsPowerSample(uPct, Number(ina?.w || 0));
+      if (activeViewName === 'live') drawUpsPowerChart();
     }
   }
   const elPubMov = document.getElementById('pubMoves');
@@ -1516,6 +1534,93 @@ if (btnPingRtt) {
     sendSerialCmd('ping ' + Date.now());
   });
 }
+const upsPowerHistory = [];
+let lastUpsSampleAt = 0;
+function pushUpsPowerSample(upsPct, pwrW) {
+  const now = Date.now();
+  if (upsPowerHistory.length > 0 && (now - lastUpsSampleAt) < 1000) return;
+  lastUpsSampleAt = now;
+  upsPowerHistory.push({ ups: upsPct, w: pwrW });
+  if (upsPowerHistory.length > 90) upsPowerHistory.shift();
+}
+
+function drawUpsPowerChart() {
+  const c = document.getElementById('upsPowerChart');
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const wCss = Math.max(160, Math.floor(c.clientWidth || 300));
+  const hCss = 54;
+  if (c.width !== wCss * dpr || c.height !== hCss * dpr) {
+    c.width = wCss * dpr;
+    c.height = hCss * dpr;
+  }
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, wCss, hCss);
+
+  // Subtle horizontal grid (0%, 50%, 100%)
+  ctx.strokeStyle = 'rgba(60, 60, 67, 0.08)';
+  ctx.lineWidth = 1;
+  [8, hCss / 2, hCss - 8].forEach((y) => {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(wCss, y); ctx.stroke();
+  });
+
+  if (upsPowerHistory.length < 2) {
+    ctx.fillStyle = '#86868b';
+    ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('Mengumpulkan sampel live...', 6, hCss / 2 + 3);
+    ctx.restore();
+    return;
+  }
+
+  const n = upsPowerHistory.length;
+  const xAt = (i) => (i / Math.max(1, n - 1)) * (wCss - 6) + 3;
+  const yUps = (pct) => (hCss - 8) - (Math.max(0, Math.min(100, pct)) / 100) * (hCss - 16);
+  const maxW = Math.max(5, ...upsPowerHistory.map((p) => p.w));
+  const yW = (val) => (hCss - 8) - (Math.max(0, Math.min(maxW, val)) / maxW) * (hCss - 16);
+
+  // Area fill under UPS % curve
+  const grad = ctx.createLinearGradient(0, 4, 0, hCss - 6);
+  grad.addColorStop(0, 'rgba(52, 199, 89, 0.28)');
+  grad.addColorStop(1, 'rgba(52, 199, 89, 0.02)');
+  ctx.beginPath();
+  ctx.moveTo(xAt(0), hCss - 8);
+  upsPowerHistory.forEach((p, i) => ctx.lineTo(xAt(i), yUps(p.ups)));
+  ctx.lineTo(xAt(n - 1), hCss - 8);
+  ctx.closePath();
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // UPS % line (green)
+  ctx.beginPath();
+  upsPowerHistory.forEach((p, i) => {
+    const x = xAt(i), y = yUps(p.ups);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = '#34c759';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // 12V Power W line (amber)
+  ctx.beginPath();
+  upsPowerHistory.forEach((p, i) => {
+    const x = xAt(i), y = yW(p.w);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = '#ff9f0a';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Mini inline legend
+  ctx.font = '600 9px -apple-system, BlinkMacSystemFont, sans-serif';
+  ctx.fillStyle = '#1d8f3b';
+  ctx.fillText('● UPS %', 4, 10);
+  ctx.fillStyle = '#c96f00';
+  ctx.fillText(`● Daya 12V (maks ${maxW.toFixed(1)}W)`, 52, 10);
+  ctx.restore();
+}
+
 const btnUpsFull = document.getElementById('btnUpsFull');
 if (btnUpsFull) {
   btnUpsFull.addEventListener('click', () => {

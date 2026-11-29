@@ -148,19 +148,56 @@
                 <span class="ina-sub mono" id="inaRunH">Est. sisa: -- jam</span>
               </div>
             </div>
-            <div class="ina-foot">
+            <div class="batt-duo-grid">
+              <div class="batt-panel">
+                <div class="batt-panel-head">
+                  <span class="batt-panel-title">STATUS CAS AKI 12V</span>
+                  <span id="inaChgBadge" class="batt-badge batt-badge-idle">TIDAK CAS</span>
+                </div>
+                <div class="batt-need-row">
+                  <span>Butuh penuh: <strong class="mono" id="inaNeedPctTxt">--%</strong> <span class="muted-sm mono" id="inaNeedWhTxt">(~-- Wh)</span></span>
+                </div>
+                <div class="batt-kv-list">
+                  <div class="batt-kv"><span>Terakhir cas</span><strong class="mono" id="inaLastChgVal">--</strong></div>
+                  <div class="batt-kv"><span>Hari ini</span><strong class="mono" id="inaDailyVal">-- mAh · -- Wh</strong></div>
+                  <div class="batt-kv"><span>Durasi cas / Eff</span><strong class="mono" id="inaChgEffVal">-- mnt · -- mWh/step</strong></div>
+                  <div class="batt-kv"><span>Est. Panen Surya</span><strong class="mono" id="inaSunYieldVal">~-- W (~-- Wh)</strong></div>
+                </div>
+              </div>
+
+              <div class="batt-panel" data-tip="Estimasi software berbasis konsumsi ESP32 (~145 mA @ 5V, 2x18650 4400 mAh) — modul UPS QF-M6001-2 belum terhubung kabel sensor ke ADC ESP32">
+                <div class="batt-panel-head">
+                  <span class="batt-panel-title">BATERAI UPS 5V · 2×18650 <span class="batt-est-tag">EST</span></span>
+                  <button id="btnUpsFull" class="btn btn-secondary admin-only" style="padding:2px 8px;font-size:0.7rem" data-tip="Tandai baterai UPS 5V (2x18650) sudah dicas penuh 100% via USB-C">UPS 100%</button>
+                </div>
+                <div class="ups-hero-row">
+                  <div class="ups-pct-big mono" id="upsPctBig">100%</div>
+                  <div class="ups-bar-wrap">
+                    <div class="ups-bar-shell">
+                      <div id="upsBarFill" class="ups-bar-fill" style="width:100%"></div>
+                    </div>
+                    <div class="ups-bar-cap"></div>
+                  </div>
+                </div>
+                <div class="ups-mini-stats">
+                  <div class="ups-stat-box"><span>Arus ESP32</span><strong class="mono" id="upsMaVal">~145 mA</strong></div>
+                  <div class="ups-stat-box"><span>Sisa Waktu</span><strong class="mono" id="upsRemHVal">~19.0 jam</strong></div>
+                  <div class="ups-stat-box"><span>Butuh Penuh</span><strong class="mono" id="upsNeedVal">+0%</strong></div>
+                </div>
+                <div class="ups-chart-wrap">
+                  <div class="ups-chart-head">
+                    <span>Grafik Live · UPS (%) &amp; Daya 12V (W)</span>
+                    <span class="mono" id="upsUsedTxt">0 / 4400 mAh</span>
+                  </div>
+                  <canvas id="upsPowerChart" width="300" height="58" class="ups-spark-canvas"></canvas>
+                </div>
+                <div class="ups-foot-note">Terakhir penuh: <strong class="mono" id="upsLastFullVal">--</strong></div>
+              </div>
+            </div>
+
+            <div class="ina-foot" style="margin-top:8px">
               <span class="mono" id="inaCumTxt">Total lewat: -- mAh · -- Wh · Rata²: -- mA · 12V Sag: -- mV · Load+: -- V</span>
               <button id="btnResetEnergy" class="btn btn-secondary admin-only" style="padding:2px 8px;font-size:0.72rem" data-tip="Reset penghitung kumulatif & harian mAh, Wh, dan peak INA219 di NVS">Reset mAh/Wh</button>
-            </div>
-            <div class="ina-foot" style="margin-top:4px;padding-top:4px;border-top:1px dashed rgba(60,60,67,0.12)">
-              <span class="mono" id="inaDailyTxt">Hari ini: -- mAh · -- Wh · Cas: -- mnt · -- mWh/step · Est. Surya (20W): ~-- W (~-- Wh)</span>
-            </div>
-            <div class="ina-foot" style="margin-top:4px;padding-top:4px;border-top:1px dashed rgba(60,60,67,0.12)">
-              <span class="mono" id="inaChgTxt">Status Cas Aki: -- · Butuh penuh: --% (~-- Wh) · Terakhir cas: --</span>
-            </div>
-            <div class="ina-foot" style="margin-top:4px;padding-top:4px;border-top:1px dashed rgba(60,60,67,0.12)">
-              <span class="mono" id="upsEstTxt" data-tip="Estimasi software berbasis konsumsi ESP32 (~145 mA @ 5V, 2x18650 4400 mAh) — modul UPS QF-M6001-2 belum memiliki kabel sensor ke ADC ESP32">UPS 5V [EST]: --% (butuh --% penuh) · ~-- mA · Sisa ~-- jam · Terakhir penuh: --</span>
-              <button id="btnUpsFull" class="btn btn-secondary admin-only" style="padding:2px 8px;font-size:0.72rem" data-tip="Tandai baterai UPS 5V (2x18650) sudah dicas penuh 100% via USB-C">UPS 100%</button>
             </div>
           </div>
 
@@ -221,31 +258,9 @@
             </div>
           </div>
 
-          <div id="calCard" class="card admin-only">
-            <div class="card-head" style="margin-bottom:8px">
-              <span class="label">KALIBRASI CEPAT &amp; SUMBER DATA</span>
-              <select id="presetSelect" class="select-pill">
-                <option value="live">LIVE USB (COM4)</option>
-                <option value="normal">Sim: Normal</option>
-                <option value="ldr1_brighter">Sim: LDR1 Terang</option>
-                <option value="ldr2_brighter">Sim: LDR2 Terang</option>
-                <option value="saturated_high">Sim: Mentok 4095</option>
-                <option value="check_wiring">Sim: Cek Kabel</option>
-              </select>
-            </div>
-            <div class="btn-group">
-              <button class="btn btn-primary" data-cal="guide">Tes Terpandu (Senter/Tutup)</button>
-              <button class="btn btn-secondary" data-cal="dark">Gelap 0%</button>
-              <button class="btn btn-secondary" data-cal="bright">Terang 100%</button>
-              <button class="btn btn-secondary" data-cal="reset">Reset Cal</button>
-              <button id="btnRtc" class="btn btn-secondary">Sinkron RTC WIB</button>
-              <button id="btnReconnect" class="btn btn-secondary">Reconnect USB</button>
-            </div>
-          </div>
-
         </div>
 
-        <!-- Right Column: Servo MG996R Controller + Diagnosis + Event Log -->
+        <!-- Right Column: Servo MG996R Controller + Diagnosis + Quick Calibration -->
         <div class="col">
           <div class="card servo-card">
             <div class="card-head">
@@ -361,6 +376,28 @@
                 </div>
               </div>
               <div id="eventLogBox" class="event-log-list"><div class="event-empty">Belum ada event cahaya/error/warning/daya.</div></div>
+            </div>
+          </div>
+
+          <div id="calCard" class="card admin-only">
+            <div class="card-head" style="margin-bottom:8px">
+              <span class="label">KALIBRASI CEPAT &amp; SUMBER DATA</span>
+              <select id="presetSelect" class="select-pill">
+                <option value="live">LIVE USB (COM4)</option>
+                <option value="normal">Sim: Normal</option>
+                <option value="ldr1_brighter">Sim: LDR1 Terang</option>
+                <option value="ldr2_brighter">Sim: LDR2 Terang</option>
+                <option value="saturated_high">Sim: Mentok 4095</option>
+                <option value="check_wiring">Sim: Cek Kabel</option>
+              </select>
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-primary" data-cal="guide">Tes Terpandu (Senter/Tutup)</button>
+              <button class="btn btn-secondary" data-cal="dark">Gelap 0%</button>
+              <button class="btn btn-secondary" data-cal="bright">Terang 100%</button>
+              <button class="btn btn-secondary" data-cal="reset">Reset Cal</button>
+              <button id="btnRtc" class="btn btn-secondary">Sinkron RTC WIB</button>
+              <button id="btnReconnect" class="btn btn-secondary">Reconnect USB</button>
             </div>
           </div>
         </div>
