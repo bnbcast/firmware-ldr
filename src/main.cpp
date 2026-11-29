@@ -812,6 +812,9 @@ struct Ina219Monitor {
     float    maxBusV      = 0.0f;   // Highest 12V bus voltage seen
     float    idleBaseV      = 0.0f;   // Idle 12V baseline for 12V rail sag calculation
     float    vocEma         = 0.0f;   // I*R compensated open-circuit voltage EMA for stable VRLA SoC
+    float    prevTrendV     = 0.0f;   // 30-second resting voltage trend for dV/dt charge detection
+    uint32_t trendTickMs    = 0;
+    bool     dvRising       = false;
     int      sagMv          = 0;      // Worst 12V rail sag during load (mV)
     float    totalMah       = 0.0f;   // Cumulative charge passed through INA219 (mAh)
     float    totalWh        = 0.0f;   // Cumulative energy passed through INA219 (Wh)
@@ -961,10 +964,10 @@ struct Ina219Monitor {
         if (fabsf(currentMa) > peakMa) peakMa = fabsf(currentMa);
         if (powerW > peakW) peakW = powerW;
 
-        // 12V rail sag tracking (idle baseline vs active servo move)
-        if (!servoMoving && busV > 8.0f) {
-            idleBaseV = (idleBaseV <= 1.0f) ? busV : (idleBaseV * 0.9f + busV * 0.1f);
-        } else if (idleBaseV > 8.0f && busV > 1.0f) {
+        // 12V rail sag tracking (idle baseline vs active servo move; ignore unplugged cable < 8V!)
+        if (!servoMoving && busV >= 8.0f) {
+            idleBaseV = (idleBaseV < 8.0f) ? busV : (idleBaseV * 0.9f + busV * 0.1f);
+        } else if (servoMoving && idleBaseV >= 8.0f && busV >= 8.0f) {
             int dropMv = static_cast<int>(roundf((idleBaseV - busV) * 1000.0f));
             if (dropMv > sagMv) sagMv = dropMv;
         }
@@ -980,20 +983,35 @@ struct Ina219Monitor {
         }
         mwhPerMove = (moveCount > 0) ? ((todayWh * 1000.0f) / static_cast<float>(moveCount)) : 0.0f;
 
-        // 12V VRLA State of Charge (I*R compensated & EMA-smoothed Voc) & Charge/Discharge State
+        // 12V VRLA State of Charge (I*R compensated & EMA-smoothed Voc) & Smart Solar Charge Detection
+        // Note: INA219 sits on SCC LOAD+ (~0.10V below BAT due to SCC LOAD MOSFET).
+        // A 20W panel on a 22Ah VRLA charges at 12.2..12.8V in overcast/bulk conditions (SOLAR_CHG).
         if (!railOn) {
             vocEma = 0.0f;
+            prevTrendV = 0.0f;
+            dvRising = false;
             socPct = 0;
             battState = "NO_12V";
         } else {
             // Compensate ~0.15 ohm series path resistance (VRLA internal R + SCC MOSFET + wiring)
             float vocInst = busV + (fabsf(currentMa) / 1000.0f) * 0.15f;
             vocEma = (vocEma < 5.0f) ? vocInst : (vocEma * 0.90f + vocInst * 0.10f);
+            if (prevTrendV < 5.0f) {
+                prevTrendV = vocEma;
+                trendTickMs = now;
+            } else if ((now - trendTickMs) >= 30000UL) {
+                dvRising = ((vocEma - prevTrendV) >= 0.015f);
+                prevTrendV = vocEma;
+                trendTickMs = now;
+            }
             socPct = estimateVrlaSoc(vocEma);
-            if (busV >= 13.45f) {
+            bool outdoorDaySolar = (maxLux >= 600UL && (!rtcValid || gAstroElevDeg > 3.0f));
+            if (busV >= 13.10f) {
                 battState = "CHARGING";
-            } else if (busV >= 12.95f) {
+            } else if (busV >= 12.80f) {
                 battState = "FLOAT";
+            } else if (vocEma >= 12.05f && (outdoorDaySolar || dvRising)) {
+                battState = "SOLAR_CHG";
             } else if (vocEma >= 12.15f) {
                 battState = "NORMAL";
             } else if (vocEma >= 11.75f) {
@@ -1003,8 +1021,10 @@ struct Ina219Monitor {
             }
         }
 
-        // Accumulate daily charging duration (CHARGING or FLOAT state) & record last charge timestamp
-        isCharging = (strcmp(battState, "CHARGING") == 0 || strcmp(battState, "FLOAT") == 0);
+        // Accumulate daily charging duration (CHARGING / FLOAT / SOLAR_CHG) & record last charge timestamp
+        isCharging = (strcmp(battState, "CHARGING") == 0 ||
+                      strcmp(battState, "FLOAT") == 0 ||
+                      strcmp(battState, "SOLAR_CHG") == 0);
         needFullPct = (socPct < 100) ? (100 - socPct) : 0;
         needFullWh  = Config::BATT_USABLE_AH * 12.6f * (static_cast<float>(needFullPct) / 100.0f);
         if (isCharging) {
@@ -1231,14 +1251,40 @@ static void logf(LogLevel lvl, const char* tag, const char* fmt, ...) {
     }
 }
 
+static uint8_t  gLastWifiDiscReason = 0;
+static uint8_t  gWifiRetryCount     = 0;
+static uint32_t gLastSetupRetryMs   = 0;
+
+static const char* wifiReasonToString(uint8_t r) {
+    switch (r) {
+        case 0:   return "OK";
+        case 2:   return "AUTH_EXPIRE";
+        case 4:   return "ASSOC_EXPIRE";
+        case 8:   return "ASSOC_LEAVE";
+        case 15:  return "4WAY_HANDSHAKE_TIMEOUT (cek password)";
+        case 200: return "BEACON_TIMEOUT (sinyal lemah/jauh)";
+        case 201: return "NO_AP_FOUND (SSID tdk ada / 5GHz?)";
+        case 202: return "AUTH_FAIL (password salah)";
+        case 203: return "ASSOC_FAIL";
+        case 204: return "HANDSHAKE_TIMEOUT";
+        case 205: return "CONNECTION_FAIL";
+        default:  return "OTHER";
+    }
+}
+
 static void onWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
     if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
-        logf(LogLevel::INFO, "WIFI", "GOT_IP=%s RSSI=%d dBm CH=%ld",
-             WiFi.localIP().toString().c_str(), WiFi.RSSI(), static_cast<long>(WiFi.channel()));
+        gWifiRetryCount = 0;
+        gLastWifiDiscReason = 0;
+        logf(LogLevel::INFO, "WIFI", "GOT_IP=%s GW=%s RSSI=%d dBm CH=%ld",
+             WiFi.localIP().toString().c_str(), WiFi.gatewayIP().toString().c_str(),
+             WiFi.RSSI(), static_cast<long>(WiFi.channel()));
     } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
         ++gWifiDiscCount;
-        logf(LogLevel::WARN, "WIFI", "DISCONNECTED (reason=%u, total_disc=%lu)",
-             static_cast<unsigned>(info.wifi_sta_disconnected.reason),
+        gLastWifiDiscReason = info.wifi_sta_disconnected.reason;
+        logf(LogLevel::WARN, "WIFI", "DISCONNECTED (reason=%u %s, total_disc=%lu)",
+             static_cast<unsigned>(gLastWifiDiscReason),
+             wifiReasonToString(gLastWifiDiscReason),
              static_cast<unsigned long>(gWifiDiscCount));
     }
 }
@@ -1847,70 +1893,252 @@ scanWifi();loadSaved();
 </body></html>
 )rawliteral";
 
+static void configureWifiRadio(wifi_mode_t mode) {
+    WiFi.persistent(false);
+    WiFi.mode(mode);
+    WiFi.setAutoReconnect(true);
+    WiFi.setTxPower(WIFI_POWER_17dBm); // Strong stable outdoor range (safe on 5V UPS)
+    WiFi.setSleep(false);
+}
+
 static void stopSetupPortal() {
     if (!gSetupMode) return;
     gDns.stop();
     gPortalServer.stop();
     WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_STA);
-    WiFi.setTxPower(WIFI_POWER_11dBm);
-    WiFi.setSleep(false);
+    configureWifiRadio(WIFI_STA);
     gSetupMode = false;
     gPendingExitSetup = false;
     logf(LogLevel::INFO, "WIFI", "Mode Setup Hotspot ditutup -> beralih ke WIFI_STA + MQTT.");
 }
 
-static bool tryConnectSavedWifis() {
-    if (gSavedWifiCount == 0) return false;
-    WiFi.mode(WIFI_STA);
-    WiFi.setTxPower(WIFI_POWER_11dBm);
-    WiFi.setSleep(false);
+static char gActiveWifiSsid[33] = "";
+static char gActiveWifiPass[65] = "";
 
-    // Quick scan to pick strongest known SSID first
-    int n = WiFi.scanNetworks(false, false, false, 200);
-    int bestIdx = -1;
-    int32_t bestRssi = -999;
+static bool connectToWifi(const char* ssid, const char* pass, bool isOpen, uint32_t timeoutMs = Config::WIFI_CONNECT_MS) {
+    if (!ssid || strlen(ssid) == 0) return false;
+    logf(LogLevel::INFO, "WIFI", "Mencoba konek ke '%s' (%s)...", ssid, isOpen ? "OPEN/tanpa password" : "terenkripsi");
+    WiFi.disconnect(false);
+    delay(60);
+    if (isOpen || !pass || strlen(pass) == 0) {
+        WiFi.begin(ssid);
+    } else {
+        WiFi.begin(ssid, pass);
+    }
+    uint32_t t0 = millis();
+    while (WiFi.status() != WL_CONNECTED && (millis() - t0) < timeoutMs) {
+        delay(100);
+    }
+    if (WiFi.status() == WL_CONNECTED) {
+        gWifiRetryCount = 0;
+        strncpy(gActiveWifiSsid, ssid, sizeof(gActiveWifiSsid) - 1);
+        gActiveWifiSsid[sizeof(gActiveWifiSsid) - 1] = '\0';
+        strncpy(gActiveWifiPass, (pass && !isOpen) ? pass : "", sizeof(gActiveWifiPass) - 1);
+        gActiveWifiPass[sizeof(gActiveWifiPass) - 1] = '\0';
+        logf(LogLevel::INFO, "WIFI", "Terhubung ke '%s' | IP=%s | RSSI=%d dBm | CH=%ld",
+             ssid, WiFi.localIP().toString().c_str(), WiFi.RSSI(), static_cast<long>(WiFi.channel()));
+        return true;
+    }
+    logf(LogLevel::WARN, "WIFI", "Gagal terhubung ke '%s' (timeout, lastReason=%u %s).",
+         ssid, static_cast<unsigned>(gLastWifiDiscReason), wifiReasonToString(gLastWifiDiscReason));
+    return false;
+}
+
+static void wifiScanAndLog() {
+    logf(LogLevel::INFO, "WIFI", "=== SCAN WIFI 2.4GHz SEKITAR ===");
+    int n = WiFi.scanNetworks(false, false, false, 250);
+    if (n <= 0) {
+        logf(LogLevel::WARN, "WIFI", "Tidak ada jaringan WiFi 2.4GHz ditemukan (n=%d).", n);
+        WiFi.scanDelete();
+        return;
+    }
+    for (int i = 0; i < n && i < 20; ++i) {
+        String s = WiFi.SSID(i);
+        bool isOpen = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN);
+        bool isSaved = false;
+        for (size_t k = 0; k < gSavedWifiCount; ++k) {
+            if (s == gSavedWifis[k].ssid) { isSaved = true; break; }
+        }
+        logf(LogLevel::INFO, "WIFI", "  #%02d '%s' | %ld dBm | CH%ld | %s%s",
+             i + 1, s.c_str(), static_cast<long>(WiFi.RSSI(i)), static_cast<long>(WiFi.channel(i)),
+             isOpen ? "OPEN" : "WPA/LOCK", isSaved ? " [SAVED]" : "");
+    }
+    WiFi.scanDelete();
+}
+
+static constexpr const char* DEFAULT_WIFI_1 = "PVS5V";
+static constexpr const char* DEFAULT_WIFI_2 = "Power123";
+
+static const char* findSavedPass(const char* ssid) {
+    for (size_t k = 0; k < gSavedWifiCount; ++k) {
+        if (strcasecmp(gSavedWifis[k].ssid, ssid) == 0) return gSavedWifis[k].pass;
+    }
+    return "";
+}
+
+static bool tryConnectSavedWifis() {
+    configureWifiRadio(WIFI_STA);
+
+    // Full 2.4GHz scan: Priority 1) PVS5V, 2) Power123, 3) Visible Saved WiFis (strongest RSSI), 4) Other OPEN WiFis, 5) Hidden fallbacks
+    logf(LogLevel::INFO, "WIFI", "Memindai WiFi 2.4GHz (prioritas: %s -> %s -> tersimpan -> OPEN)...", DEFAULT_WIFI_1, DEFAULT_WIFI_2);
+    int n = WiFi.scanNetworks(false, false, false, 250);
+
+    struct ScanCand {
+        char    ssid[33];
+        int32_t rssi;
+        int     savedIdx;
+        bool    isOpen;
+    };
+    ScanCand savedVis[Config::MAX_SAVED_WIFI];
+    size_t savedVisCount = 0;
+    ScanCand openNets[12];
+    size_t openCount = 0;
+    bool foundDef1 = false, foundDef2 = false;
+    ScanCand def1Net = {"", -999, -1, true};
+    ScanCand def2Net = {"", -999, -1, true};
+
     for (int i = 0; i < n; ++i) {
         String s = WiFi.SSID(i);
+        if (s.length() == 0 || s == Config::SETUP_AP_SSID) continue;
         int32_t rssi = WiFi.RSSI(i);
+        bool isOpen = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN);
+        int matchedSaved = -1;
         for (size_t k = 0; k < gSavedWifiCount; ++k) {
-            if (s == gSavedWifis[k].ssid && rssi > bestRssi) {
-                bestRssi = rssi;
-                bestIdx = static_cast<int>(k);
+            if (s == gSavedWifis[k].ssid) { matchedSaved = static_cast<int>(k); break; }
+        }
+        logf(LogLevel::INFO, "WIFI", "  [%d] '%s' (%ld dBm, CH%ld) %s%s",
+             i + 1, s.c_str(), static_cast<long>(rssi), static_cast<long>(WiFi.channel(i)),
+             isOpen ? "[OPEN]" : "[LOCK]", matchedSaved >= 0 ? " [SAVED]" : "");
+
+        if (strcasecmp(s.c_str(), DEFAULT_WIFI_1) == 0) {
+            if (!foundDef1 || rssi > def1Net.rssi) {
+                foundDef1 = true;
+                strncpy(def1Net.ssid, s.c_str(), sizeof(def1Net.ssid) - 1);
+                def1Net.ssid[sizeof(def1Net.ssid) - 1] = '\0';
+                def1Net.rssi = rssi;
+                def1Net.isOpen = isOpen;
+                def1Net.savedIdx = matchedSaved;
+            }
+        }
+        if (strcasecmp(s.c_str(), DEFAULT_WIFI_2) == 0) {
+            if (!foundDef2 || rssi > def2Net.rssi) {
+                foundDef2 = true;
+                strncpy(def2Net.ssid, s.c_str(), sizeof(def2Net.ssid) - 1);
+                def2Net.ssid[sizeof(def2Net.ssid) - 1] = '\0';
+                def2Net.rssi = rssi;
+                def2Net.isOpen = isOpen;
+                def2Net.savedIdx = matchedSaved;
+            }
+        }
+
+        if (matchedSaved >= 0 && savedVisCount < Config::MAX_SAVED_WIFI) {
+            bool dup = false;
+            for (size_t j = 0; j < savedVisCount; ++j) {
+                if (savedVis[j].savedIdx == matchedSaved) {
+                    if (rssi > savedVis[j].rssi) savedVis[j].rssi = rssi;
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                strncpy(savedVis[savedVisCount].ssid, s.c_str(), sizeof(savedVis[0].ssid) - 1);
+                savedVis[savedVisCount].ssid[sizeof(savedVis[0].ssid) - 1] = '\0';
+                savedVis[savedVisCount].rssi = rssi;
+                savedVis[savedVisCount].savedIdx = matchedSaved;
+                savedVis[savedVisCount].isOpen = isOpen;
+                ++savedVisCount;
+            }
+        }
+
+        if (isOpen && openCount < 12) {
+            bool dup = false;
+            for (size_t j = 0; j < openCount; ++j) {
+                if (strcmp(openNets[j].ssid, s.c_str()) == 0) {
+                    if (rssi > openNets[j].rssi) openNets[j].rssi = rssi;
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                strncpy(openNets[openCount].ssid, s.c_str(), sizeof(openNets[0].ssid) - 1);
+                openNets[openCount].ssid[sizeof(openNets[0].ssid) - 1] = '\0';
+                openNets[openCount].rssi = rssi;
+                openNets[openCount].savedIdx = matchedSaved;
+                openNets[openCount].isOpen = true;
+                ++openCount;
             }
         }
     }
     WiFi.scanDelete();
 
-    // Try strongest match first, then remaining saved networks
-    for (size_t pass = 0; pass < gSavedWifiCount; ++pass) {
-        size_t idx = (pass == 0 && bestIdx >= 0) ? static_cast<size_t>(bestIdx) : pass;
-        if (pass > 0 && bestIdx >= 0 && idx == static_cast<size_t>(bestIdx)) continue;
-        logf(LogLevel::INFO, "WIFI", "Menghubungkan ke WiFi tersimpan: '%s'...", gSavedWifis[idx].ssid);
-        WiFi.disconnect(true);
-        delay(80);
-        WiFi.begin(gSavedWifis[idx].ssid, gSavedWifis[idx].pass);
-        uint32_t t0 = millis();
-        while (WiFi.status() != WL_CONNECTED && (millis() - t0) < Config::WIFI_CONNECT_MS) {
-            delay(100);
+    auto sortByRssi = [](ScanCand* arr, size_t cnt) {
+        for (size_t i = 0; i < cnt; ++i) {
+            for (size_t j = i + 1; j < cnt; ++j) {
+                if (arr[j].rssi > arr[i].rssi) {
+                    ScanCand tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
+                }
+            }
         }
-        if (WiFi.status() == WL_CONNECTED) {
-            logf(LogLevel::INFO, "WIFI", "Terhubung ke '%s' | IP=%s | RSSI=%d dBm",
-                 gSavedWifis[idx].ssid, WiFi.localIP().toString().c_str(), WiFi.RSSI());
-            return true;
+    };
+    sortByRssi(savedVis, savedVisCount);
+    sortByRssi(openNets, openCount);
+
+    // 1. Default #1: "PVS5V"
+    if (foundDef1) {
+        const char* p = def1Net.isOpen ? "" : findSavedPass(def1Net.ssid);
+        if (connectToWifi(def1Net.ssid, p, def1Net.isOpen || strlen(p) == 0)) return true;
+    }
+
+    // 2. Default #2: "Power123"
+    if (foundDef2) {
+        const char* p = def2Net.isOpen ? "" : findSavedPass(def2Net.ssid);
+        if (connectToWifi(def2Net.ssid, p, def2Net.isOpen || strlen(p) == 0)) return true;
+    }
+
+    // 3. Try visible SAVED WiFis sorted by strongest RSSI
+    for (size_t i = 0; i < savedVisCount; ++i) {
+        int idx = savedVis[i].savedIdx;
+        if (foundDef1 && strcasecmp(gSavedWifis[idx].ssid, def1Net.ssid) == 0) continue;
+        if (foundDef2 && strcasecmp(gSavedWifis[idx].ssid, def2Net.ssid) == 0) continue;
+        bool openSaved = (savedVis[i].isOpen || strlen(gSavedWifis[idx].pass) == 0);
+        if (connectToWifi(gSavedWifis[idx].ssid, gSavedWifis[idx].pass, openSaved)) return true;
+    }
+
+    // 4. Try other visible OPEN (non-passworded) WiFis sorted by strongest RSSI
+    for (size_t i = 0; i < openCount; ++i) {
+        if (foundDef1 && strcasecmp(openNets[i].ssid, def1Net.ssid) == 0) continue;
+        if (foundDef2 && strcasecmp(openNets[i].ssid, def2Net.ssid) == 0) continue;
+        if (connectToWifi(openNets[i].ssid, "", true)) return true;
+    }
+
+    // 5. Quick hidden/missed-beacon fallback: try PVS5V -> Power123 -> unseen saved WiFis
+    if (!foundDef1) {
+        const char* p = findSavedPass(DEFAULT_WIFI_1);
+        if (connectToWifi(DEFAULT_WIFI_1, p, strlen(p) == 0, 4000)) return true;
+    }
+    if (!foundDef2) {
+        const char* p = findSavedPass(DEFAULT_WIFI_2);
+        if (connectToWifi(DEFAULT_WIFI_2, p, strlen(p) == 0, 4000)) return true;
+    }
+    for (size_t k = 0; k < gSavedWifiCount; ++k) {
+        bool alreadyTried = false;
+        for (size_t j = 0; j < savedVisCount; ++j) {
+            if (savedVis[j].savedIdx == static_cast<int>(k)) { alreadyTried = true; break; }
         }
-        logf(LogLevel::WARN, "WIFI", "Gagal terhubung ke '%s' (timeout).", gSavedWifis[idx].ssid);
+        if (alreadyTried) continue;
+        bool openSaved = (strlen(gSavedWifis[k].pass) == 0);
+        if (connectToWifi(gSavedWifis[k].ssid, gSavedWifis[k].pass, openSaved, 4500)) return true;
     }
     return false;
 }
 
 static void startSetupPortal() {
-    gServo.releasePwm(); // Keep SG90 idle during WiFi setup
+    gServo.releasePwm(); // Keep servo idle during WiFi setup
     if (gMqtt.connected()) gMqtt.disconnect();
     WiFi.disconnect(true);
-    WiFi.mode(WIFI_AP_STA);
-    WiFi.setTxPower(WIFI_POWER_11dBm);
+    configureWifiRadio(WIFI_AP_STA);
     WiFi.softAP(Config::SETUP_AP_SSID);
+    gLastSetupRetryMs = millis();
     IPAddress ip = WiFi.softAPIP();
     gDns.start(53, "*", ip);
 
@@ -2035,12 +2263,23 @@ static void ensureNetworkAndMqtt() {
     gLastNetCheckMs = now;
 
     if (WiFi.status() != WL_CONNECTED) {
-        if (gSavedWifiCount > 0) {
-            logf(LogLevel::WARN, "WIFI", "WiFi terputus, mencoba sambung ulang ke '%s'...", gSavedWifis[0].ssid);
-            WiFi.begin(gSavedWifis[0].ssid, gSavedWifis[0].pass);
+        ++gWifiRetryCount;
+        if (strlen(gActiveWifiSsid) > 0 && gWifiRetryCount <= 3) {
+            logf(LogLevel::WARN, "WIFI", "WiFi terputus (retry %u/3) -> sambung ulang ke '%s' (last=%u %s)...",
+                 static_cast<unsigned>(gWifiRetryCount), gActiveWifiSsid,
+                 static_cast<unsigned>(gLastWifiDiscReason), wifiReasonToString(gLastWifiDiscReason));
+            if (strlen(gActiveWifiPass) == 0) WiFi.begin(gActiveWifiSsid);
+            else WiFi.begin(gActiveWifiSsid, gActiveWifiPass);
+        } else {
+            gWifiRetryCount = 0;
+            logf(LogLevel::WARN, "WIFI", "Retry habis -> scan ulang & failover ke WiFi terbaik...");
+            if (!tryConnectSavedWifis()) {
+                logf(LogLevel::WARN, "WIFI", "Belum ada WiFi tersedia, akan coba lagi 5 dtk (atau ketik 'wifi setup').");
+            }
         }
         return;
     }
+    gWifiRetryCount = 0;
 
     if (strlen(gMqttCfg.host) == 0) return;
     if (!gMqtt.connected()) {
@@ -2770,6 +3009,7 @@ static void publishStructuredTelemetry() {
     jw["rssi"]  = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0;
     jw["ch"]    = (WiFi.status() == WL_CONNECTED) ? WiFi.channel() : 0;
     jw["disc"]  = gWifiDiscCount;
+    jw["rsn"]   = gLastWifiDiscReason;
     jw["setup"] = gSetupMode;
 
     JsonObject jm = doc["mqtt"].to<JsonObject>();
@@ -3068,11 +3308,63 @@ static void handleSerialCommand(char* line) {
     } else if (strcmp(line, "wifi setup") == 0) {
         startSetupPortal();
     } else if (strcmp(line, "wifi status") == 0) {
-        logf(LogLevel::INFO, "WIFI", "connected=%s ssid='%s' rssi=%d dBm saved=%u setup=%s",
-             WiFi.status() == WL_CONNECTED ? "yes" : "no",
-             WiFi.status() == WL_CONNECTED ? WiFi.SSID().c_str() : "",
-             WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0,
-             static_cast<unsigned>(gSavedWifiCount), gSetupMode ? "yes" : "no");
+        bool ok = (WiFi.status() == WL_CONNECTED);
+        logf(LogLevel::INFO, "WIFI", "connected=%s ssid='%s' ip=%s gw=%s rssi=%d dBm ch=%ld saved=%u disc=%lu lastRsn=%u(%s) setup=%s",
+             ok ? "yes" : "no",
+             ok ? WiFi.SSID().c_str() : gActiveWifiSsid,
+             ok ? WiFi.localIP().toString().c_str() : "-",
+             ok ? WiFi.gatewayIP().toString().c_str() : "-",
+             ok ? WiFi.RSSI() : 0,
+             ok ? static_cast<long>(WiFi.channel()) : 0L,
+             static_cast<unsigned>(gSavedWifiCount),
+             static_cast<unsigned long>(gWifiDiscCount),
+             static_cast<unsigned>(gLastWifiDiscReason),
+             wifiReasonToString(gLastWifiDiscReason),
+             gSetupMode ? "yes" : "no");
+    } else if (strcmp(line, "wifi scan") == 0) {
+        wifiScanAndLog();
+    } else if (strcmp(line, "wifi list") == 0) {
+        logf(LogLevel::INFO, "WIFI", "=== SAVED WIFI (%u/%u) | default: #1 '%s', #2 '%s' ===",
+             static_cast<unsigned>(gSavedWifiCount), static_cast<unsigned>(Config::MAX_SAVED_WIFI),
+             DEFAULT_WIFI_1, DEFAULT_WIFI_2);
+        for (size_t i = 0; i < gSavedWifiCount; ++i) {
+            logf(LogLevel::INFO, "WIFI", "  #%u '%s' (%s)",
+                 static_cast<unsigned>(i + 1), gSavedWifis[i].ssid,
+                 strlen(gSavedWifis[i].pass) > 0 ? "WPA" : "OPEN");
+        }
+    } else if (strncmp(line, "wifi add ", 9) == 0) {
+        char tmp[120];
+        strncpy(tmp, line + 9, sizeof(tmp) - 1);
+        tmp[sizeof(tmp) - 1] = '\0';
+        char* sep = strchr(tmp, '|');
+        if (!sep) sep = strchr(tmp, ' ');
+        const char* ssid = tmp;
+        const char* pass = "";
+        if (sep) {
+            *sep = '\0';
+            pass = sep + 1;
+            while (*pass == ' ') ++pass;
+        }
+        if (strlen(ssid) > 0) {
+            addOrUpdateSavedWifi(ssid, pass);
+            if (gSetupMode) stopSetupPortal();
+            connectToWifi(ssid, pass, strlen(pass) == 0);
+        } else {
+            logf(LogLevel::WARN, "WIFI", "Format: wifi add <SSID> [password] atau wifi add <SSID>|<password>");
+        }
+    } else if (strncmp(line, "wifi connect ", 13) == 0) {
+        const char* target = line + 13;
+        while (*target == ' ') ++target;
+        const char* pass = "";
+        for (size_t i = 0; i < gSavedWifiCount; ++i) {
+            if (strcasecmp(gSavedWifis[i].ssid, target) == 0) { pass = gSavedWifis[i].pass; break; }
+        }
+        if (gSetupMode) stopSetupPortal();
+        connectToWifi(target, pass, strlen(pass) == 0);
+    } else if (strcmp(line, "wifi reconnect") == 0) {
+        if (gSetupMode) stopSetupPortal();
+        gWifiRetryCount = 0;
+        if (!tryConnectSavedWifis()) startSetupPortal();
     } else if (strcmp(line, "wifi reset") == 0) {
         gSavedWifiCount = 0;
         saveNetConfig();
@@ -3386,6 +3678,18 @@ void loop() {
             stopSetupPortal();
             gLastNetCheckMs = 0;
             ensureNetworkAndMqtt();
+        } else if (!gPendingExitSetup && WiFi.softAPgetStationNum() == 0 && (now - gLastSetupRetryMs) >= 60000UL) {
+            // Auto-recover out of Setup Mode every 60s if nobody is using the AP and a known/open WiFi is back
+            gLastSetupRetryMs = now;
+            logf(LogLevel::INFO, "WIFI", "Setup Mode idle 60 dtk -> cek apakah '%s'/'%s'/WiFi tersimpan sudah aktif...",
+                 DEFAULT_WIFI_1, DEFAULT_WIFI_2);
+            stopSetupPortal();
+            if (!tryConnectSavedWifis()) {
+                startSetupPortal();
+            } else {
+                gLastNetCheckMs = 0;
+                ensureNetworkAndMqtt();
+            }
         }
     } else {
         ensureNetworkAndMqtt();

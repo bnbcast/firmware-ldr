@@ -902,12 +902,13 @@ function renderStatus(d) {
     } else {
       const no12v = (ina.st === 'NO_12V' || Number(ina.busV || 0) < 5.0);
       const stMap = {
-        CHARGING: ['st-ok', 'CHARGING (ISI)'],
-        FLOAT:    ['st-ok', 'FLOAT (PENUH)'],
-        NORMAL:   ['st-ok', 'DISCHARGING'],
-        LOW:      ['st-warn', 'AKI LEMAH'],
-        CRITICAL: ['st-err', 'AKI KRITIS!'],
-        NO_12V:   ['st-warn', 'AKI 12V OFF / BELUM COLOK']
+        CHARGING:  ['st-ok', 'CHARGING (BULK)'],
+        FLOAT:     ['st-ok', 'FLOAT (PENUH)'],
+        SOLAR_CHG: ['st-ok', 'CAS SURYA (SOLAR)'],
+        NORMAL:    ['st-ok', 'DISCHARGING'],
+        LOW:       ['st-warn', 'AKI LEMAH'],
+        CRITICAL:  ['st-err', 'AKI KRITIS!'],
+        NO_12V:    ['st-warn', 'AKI 12V OFF / BELUM COLOK']
       };
       let [iCls, iLbl] = stMap[ina.st] || ['st-neutral', ina.st || 'OK'];
       if (!no12v && ina.stall) { iCls = 'st-err'; iLbl = 'STALL PROTECT!'; }
@@ -920,7 +921,7 @@ function renderStatus(d) {
       document.getElementById('inaMa').textContent = no12v ? '0 mA' : `${ina.ma ?? 0} mA`;
       document.getElementById('inaPeakMa').textContent = no12v
         ? 'Rail 12V belum aktif (< 5V)'
-        : `Peak: ${ina.peakMa ?? 0} mA · Shunt ${Number(ina.shuntMv || 0).toFixed(1)} mV`;
+        : `Peak ${ina.peakMa ?? 0} mA · ${Number(ina.shuntMv || 0).toFixed(1)} mV`;
       document.getElementById('inaW').textContent = no12v ? '0.00 W' : `${Number(ina.w || 0).toFixed(2)} W`;
       document.getElementById('inaSrv6Ma').textContent = no12v
         ? 'XL4015 6V belum aktif'
@@ -1591,35 +1592,39 @@ function drawUpsPowerChart() {
   ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, wCss, hCss);
 
-  // Subtle horizontal grid (0%, 50%, 100%)
+  const topPad = 16;
+  const botPad = 5;
+  const plotH = Math.max(12, hCss - topPad - botPad);
+
+  // Subtle horizontal grid (0%, 50%, 100%) below legend
   ctx.strokeStyle = 'rgba(60, 60, 67, 0.08)';
   ctx.lineWidth = 1;
-  [8, hCss / 2, hCss - 8].forEach((y) => {
+  [topPad, topPad + plotH / 2, hCss - botPad].forEach((y) => {
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(wCss, y); ctx.stroke();
   });
 
   if (upsPowerHistory.length < 2) {
     ctx.fillStyle = '#86868b';
     ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.fillText('Mengumpulkan sampel live...', 6, hCss / 2 + 3);
+    ctx.fillText('Mengumpulkan sampel live...', 6, topPad + plotH / 2 + 3);
     ctx.restore();
     return;
   }
 
   const n = upsPowerHistory.length;
   const xAt = (i) => (i / Math.max(1, n - 1)) * (wCss - 6) + 3;
-  const yUps = (pct) => (hCss - 8) - (Math.max(0, Math.min(100, pct)) / 100) * (hCss - 16);
+  const yUps = (pct) => (hCss - botPad) - (Math.max(0, Math.min(100, pct)) / 100) * plotH;
   const maxW = Math.max(5, ...upsPowerHistory.map((p) => p.w));
-  const yW = (val) => (hCss - 8) - (Math.max(0, Math.min(maxW, val)) / maxW) * (hCss - 16);
+  const yW = (val) => (hCss - botPad) - (Math.max(0, Math.min(maxW, val)) / maxW) * plotH;
 
   // Area fill under UPS % curve
-  const grad = ctx.createLinearGradient(0, 4, 0, hCss - 6);
-  grad.addColorStop(0, 'rgba(52, 199, 89, 0.28)');
+  const grad = ctx.createLinearGradient(0, topPad, 0, hCss - botPad);
+  grad.addColorStop(0, 'rgba(52, 199, 89, 0.24)');
   grad.addColorStop(1, 'rgba(52, 199, 89, 0.02)');
   ctx.beginPath();
-  ctx.moveTo(xAt(0), hCss - 8);
+  ctx.moveTo(xAt(0), hCss - botPad);
   upsPowerHistory.forEach((p, i) => ctx.lineTo(xAt(i), yUps(p.ups)));
-  ctx.lineTo(xAt(n - 1), hCss - 8);
+  ctx.lineTo(xAt(n - 1), hCss - botPad);
   ctx.closePath();
   ctx.fillStyle = grad;
   ctx.fill();
@@ -1644,7 +1649,7 @@ function drawUpsPowerChart() {
   ctx.lineWidth = 1.4;
   ctx.stroke();
 
-  // Mini inline legend
+  // Mini inline legend cleanly above the plot area
   ctx.font = '600 9px -apple-system, BlinkMacSystemFont, sans-serif';
   ctx.fillStyle = '#1d8f3b';
   ctx.fillText('● UPS %', 4, 10);
