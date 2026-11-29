@@ -7,7 +7,7 @@
  */
 
 export const MIN_BUILD_STAGE = 1;
-export const FULL_BUILD_STAGE = 5;
+export const FULL_BUILD_STAGE = 6;
 
 export const BUILD_STAGES = [
   {
@@ -117,12 +117,12 @@ export const BUILD_STAGES = [
     index: 5,
     code: 'c5',
     id: 'ups_switch',
-    title: 'Switch 5V KCD11 (Pengaman Flash · Rig Lengkap)',
-    shortLabel: 'Switch 5V (HEAD)',
+    title: 'Switch 5V KCD11 (Pengaman Flash)',
+    shortLabel: 'Switch 5V',
     modulesLabel: '+ Saklar Rocker KCD11 (I/O) seri UPS+ → ESP32 5V',
     wireDeltaLabel: '+1 bersih (pecah 2 segmen · 32 kabel)',
     focusPreset: 'ups_switch',
-    summary: 'Rig lengkap (HEAD): memutus kabel merah UPS+ → ESP32 5V dan menyisipkan saklar KCD11 (I/O) agar rel 5V UPS dapat dimatikan aman saat flash ESP32 lewat USB laptop.',
+    summary: 'Memutus kabel merah UPS+ → ESP32 5V dan menyisipkan saklar KCD11 (I/O) agar rel 5V UPS dapat dimatikan aman saat flash ESP32 lewat USB laptop.',
     wiringRows: [
       { from: 'UPS+ (5V)', to: 'Switch 5V Terminal IN' },
       { from: 'Switch 5V Terminal OUT', to: 'ESP32 GOOUUU V4 5V' },
@@ -133,6 +133,30 @@ export const BUILD_STAGES = [
     safetySteps: [
       'Posisi I (ON): UPS 5V menyuplai ESP32 untuk operasi mandiri.',
       'Posisi O (OFF): Jalur 5V UPS terputus aman sehingga ESP32 bisa di-flash via USB laptop.'
+    ]
+  },
+  {
+    index: 6,
+    code: 'c6',
+    id: 'ups_sense',
+    title: 'Sensor Baterai & Status Cas UPS (4× Resistor 10kΩ → GPIO32/33)',
+    shortLabel: 'Sensor UPS (HEAD)',
+    modulesLabel: '+ 4× Resistor 10kΩ Inline (Cokelat-Hitam-Oranye-Emas) · B+→GPIO32 · 5V IN→GPIO33',
+    wireDeltaLabel: '+6 kabel sensor (38 kabel total · HEAD)',
+    focusPreset: 'ups',
+    summary: 'Rig lengkap (HEAD): menambahkan 2 pembagi tegangan 1:1 (masing-masing 2× resistor 10kΩ, arus bocor hanya 0.21mA & impedansi ADC 5kΩ ideal) langsung inline tanpa breadboard agar ESP32 membaca % pack 2×18650 (GPIO32) dan status CHARGING USB-C (GPIO33) secara real.',
+    wiringRows: [
+      { from: 'UPS B+ (18650 3.0–4.2V)', to: 'R1/R2 10kΩ → ESP32 GPIO32 (1.5–2.1V) & GND P32' },
+      { from: 'UPS 5V+ IN (Charger USB-C)', to: 'R3/R4 10kΩ → ESP32 GPIO33 (~2.5V saat cas) & GND P33' },
+      { from: 'R2 & R4 kaki bawah (10kΩ)', to: 'Pin G (GND) persis di sebelah GPIO32 & GPIO33' }
+    ],
+    safetyTitle: 'Wajib Cek Multimeter Sebelum Colok GPIO32 & GPIO33',
+    safetyWarning: 'JANGAN pernah colok B+ (4.2V) atau 5V+ IN (5.0V) langsung ke pin GPIO ESP32 tanpa 2× resistor 10kΩ! Batas aman pin ADC ESP32 maksimal 3.3V.',
+    safetySteps: [
+      '1. Cek continuity (UPS mati): pastikan B− 18650 nyambung 0Ω ke UPS− / GND ESP32.',
+      '2. Pasang R1 (10kΩ) dari B+ ke titik tengah, dan R2 (10kΩ) dari titik tengah ke GND P32.',
+      '3. Ukur titik tengah R1–R2 dengan multimeter: wajib ~1.5–2.1V (setengah tegangan 18650), baru colok ke GPIO32.',
+      '4. Pasang R3 (10kΩ) dari 5V+ IN ke titik tengah, dan R4 (10kΩ) ke GND P33; ukur wajib ~2.5V saat kabel cas dicolok, baru colok ke GPIO33.'
     ]
   }
 ];
@@ -179,7 +203,8 @@ export const WIRE_NET_MIN_STAGE = {
   gnd: 2,
   pwm: 2,
   ina219: 3,
-  usb: 4
+  usb: 4,
+  ups_sense: 6
 };
 
 export function clampBuildStage(stage) {

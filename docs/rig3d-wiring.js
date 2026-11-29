@@ -183,6 +183,7 @@ export function getUpsPadPos(padName) {
     'USBC_IN': [-0.068, 0.0046, 0.0],
     '5V+':     [-0.043, 0.0022, -0.021],
     '5V-':     [-0.043, 0.0022,  0.021],
+    'B+':      [ 0.032, 0.0022,  0.004],
     'UPS+':    [ 0.045, 0.0022, -0.020],
     'UPS-':    [ 0.045, 0.0022,  0.020],
     'BAT1':    [ 0.0,   UPS_GEO.cellYOffset, UPS_GEO.cellZOffsets[0]],
@@ -197,6 +198,19 @@ export function getUpsPadPos(padName) {
       BOARD_ORIGINS.ups.z + local[2]
     ]
   };
+}
+
+/**
+ * Inline 1:1 voltage divider nodes (2x 10k ohm resistors each, no breadboard needed)
+ * placed cleanly along the front deck edge between ESP32 and UPS QF-M6001-2 (Stage c6).
+ */
+export function getUpsDividerPos(kind) {
+  const map = {
+    'BPLUS': [0.258, RIG_DIMS.deckY + 0.024, RIG_DIMS.deckZ + 0.062],
+    '5VIN':  [0.312, RIG_DIMS.deckY + 0.024, RIG_DIMS.deckZ + 0.062]
+  };
+  const world = map[kind] || map['BPLUS'];
+  return { world };
 }
 
 /**
@@ -365,6 +379,10 @@ export const ACTIVE_DUPONT_PLUGS = {
     { side: 'front', index: 5, row: 'S', label: 'GPIO35 (LDR2 AO)', wireColor: 0xa855f7, minStage: 1 },
     { side: 'front', index: 5, row: 'V', label: '3.3V (LDR2 VCC)',  wireColor: 0xef4444, minStage: 1 },
     { side: 'front', index: 5, row: 'G', label: 'GND (LDR2 GND)',   wireColor: 0x1e2229, minStage: 1 },
+    { side: 'front', index: 6, row: 'S', label: 'GPIO32 (UPS B+ ÷2)', wireColor: 0x38bdf8, minStage: 6 },
+    { side: 'front', index: 6, row: 'G', label: 'GND (R2 10kΩ B+)',   wireColor: 0x1e2229, minStage: 6 },
+    { side: 'front', index: 7, row: 'S', label: 'GPIO33 (UPS 5V IN ÷2)', wireColor: 0x10b981, minStage: 6 },
+    { side: 'front', index: 7, row: 'G', label: 'GND (R4 10kΩ 5V IN)',   wireColor: 0x1e2229, minStage: 6 },
     { side: 'front', index: 0, row: 'G', label: 'ESP32 GND → Common GND', wireColor: 0x1e2229, minStage: 2 },
     // Rear (-Z): Tiny RTC I2C (SCL 22, SDA 21, 3.3V, GND) & Servo PWM (GPIO18)
     { side: 'rear',  index: 2, row: 'S', label: 'GPIO22 (RTC SCL)', wireColor: 0x0ea5e9, minStage: 1 },
@@ -482,6 +500,13 @@ export const WIRE_NET_META = {
     preset: 'ups',
     summary: 'Adaptor USB-C 5V masuk ke UPS QF-M6001-2 (isi 2×18650 paralel 4.2V), lalu UPS+ melewati Switch I/O (aman diputus saat flash USB) menuju GOOUUU V4 5V & UPS− ke GND.',
     pins: 'USB-C 5V IN → QF-M6001-2 → UPS+ → Switch 5V (I/O) → GOOUUU 5V · UPS− → GND'
+  },
+  ups_sense: {
+    label: 'Sensor UPS (4× 10kΩ → GPIO32/33)',
+    colorHex: '#38bdf8',
+    preset: 'ups',
+    summary: '2 pembagi tegangan 1:1 inline (masing-masing 2× resistor 10kΩ, tanpa breadboard) dari UPS B+ ke GPIO32 (baca % 18650 real 1.5–2.1V) dan dari UPS 5V+ IN ke GPIO33 (deteksi CHARGING ~2.5V).',
+    pins: 'UPS B+ → 2×10kΩ → GPIO32 & GND P32  |  UPS 5V+ IN → 2×10kΩ → GPIO33 & GND P33'
   }
 };
 
@@ -535,6 +560,10 @@ export function buildAllStageWireSpecs() {
   const esp35S = getGoouuuPinPos('front', 5, 'S').world;
   const esp35V = getGoouuuPinPos('front', 5, 'V').world;
   const esp35G = getGoouuuPinPos('front', 5, 'G').world;
+  const esp32S = getGoouuuPinPos('front', 6, 'S').world;
+  const esp32G = getGoouuuPinPos('front', 6, 'G').world;
+  const esp33S = getGoouuuPinPos('front', 7, 'S').world;
+  const esp33G = getGoouuuPinPos('front', 7, 'G').world;
   const espGndBb = getGoouuuPinPos('front', 0, 'G').world;
 
   const esp22S = getGoouuuPinPos('rear', 2, 'S').world;
@@ -550,8 +579,12 @@ export function buildAllStageWireSpecs() {
   const espPwrGnd = getGoouuuPwrPinPos('GND').world;
 
   const upsUsbIn = getUpsPadPos('USBC_IN').world;
+  const ups5vIn  = getUpsPadPos('5V+').world;
+  const upsBPlus = getUpsPadPos('B+').world;
   const upsOutP  = getUpsPadPos('UPS+').world;
   const upsOutN  = getUpsPadPos('UPS-').world;
+  const divBPlus = getUpsDividerPos('BPLUS').world;
+  const div5vIn  = getUpsDividerPos('5VIN').world;
   const swUpsIn  = getUpsSwitchPinPos('IN').world;
   const swUpsOut = getUpsSwitchPinPos('OUT').world;
 
@@ -1385,6 +1418,136 @@ export function buildAllStageWireSpecs() {
         [espPwrGnd[0], espPwrGnd[1] + 0.013, espPwrGnd[2] + 0.004],
         espPwrGnd
       ]
+    },
+
+    // --- J. STAGE c6: UPS BATTERY % (B+ -> 2x10k -> GPIO32) & CHARGING DETECT (5V+ IN -> 2x10k -> GPIO33) ---
+    {
+      id: 'ups-bplus-div',
+      minStage: 6,
+      fromPin: 'UPS B+ (18650 3.0–4.2V)',
+      toPin: 'Divider R1/R2 10kΩ (B+)',
+      fromPinId: 'ups-bat-plus',
+      toPinId: 'ups-div-bplus',
+      voltage: '3.0–4.2V Li-Ion (In R1)',
+      description: 'Kabel dari pad B+ baterai 18650 (paralel 1S2P) masuk ke kaki atas resistor R1 (10kΩ) untuk menurunkan tegangan jadi setengahnya (1.5–2.1V) sebelum ke GPIO32.',
+      category: 'ups_sense',
+      radius: 0.0018,
+      baseColor: 0x0284c7,
+      highlightHex: 0x38bdf8,
+      points: [
+        upsBPlus,
+        [upsBPlus[0], upsBPlus[1] + 0.014, upsBPlus[2] + 0.016],
+        [0.440, 0.648, 0.178],
+        [0.340, 0.642, 0.180],
+        [divBPlus[0] + 0.012, divBPlus[1] + 0.004, divBPlus[2]],
+        divBPlus
+      ]
+    },
+    {
+      id: 'div-bplus-g32',
+      minStage: 6,
+      fromPin: 'Divider R1/R2 10kΩ (Mid B+)',
+      toPin: 'ESP32 GPIO32 (S)',
+      fromPinId: 'ups-div-bplus',
+      toPinId: 'esp-32',
+      voltage: '1.5–2.1V ADC (Aman)',
+      description: 'Titik tengah antara R1 (10kΩ) dan R2 (10kΩ) menuju GPIO32 ESP32 untuk membaca % baterai pack 2×18650 secara real.',
+      category: 'ups_sense',
+      radius: 0.0018,
+      baseColor: 0x38bdf8,
+      highlightHex: 0x7dd3fc,
+      points: [
+        divBPlus,
+        [divBPlus[0] - 0.012, divBPlus[1] + 0.006, divBPlus[2]],
+        [0.165, 0.645, 0.176],
+        lift(esp32S, 0.014, 0.008),
+        esp32S
+      ]
+    },
+    {
+      id: 'div-bplus-gnd',
+      minStage: 6,
+      fromPin: 'Divider R2 10kΩ (GND B+)',
+      toPin: 'ESP32 GND (P32)',
+      fromPinId: 'ups-div-bplus',
+      toPinId: 'esp-gnd-32',
+      voltage: '0V GND (R2 10kΩ)',
+      description: 'Kaki bawah resistor R2 (10kΩ) pembagi B+ langsung ke pin G (GND) persis di sebelah GPIO32 pada board ungu ESP32 (tanpa breadboard).',
+      category: 'ups_sense',
+      radius: 0.0016,
+      baseColor: 0x262a33,
+      highlightHex: 0x94a3b8,
+      points: [
+        divBPlus,
+        [divBPlus[0] - 0.010, divBPlus[1] + 0.002, divBPlus[2] - 0.008],
+        [0.165, 0.639, 0.165],
+        lift(esp32G, 0.012, 0.005),
+        esp32G
+      ]
+    },
+    {
+      id: 'ups-5vin-div',
+      minStage: 6,
+      fromPin: 'UPS Pad 5V+ (USB-C IN)',
+      toPin: 'Divider R3/R4 10kΩ (5V IN)',
+      fromPinId: 'ups-in-5vp',
+      toPinId: 'ups-div-5vin',
+      voltage: '5.0V USB-C Charger In',
+      description: 'Kabel dari pad solder 5V+ (paralel input USB-C charger UPS) masuk ke kaki atas resistor R3 (10kΩ) untuk deteksi otomatis status CHARGING.',
+      category: 'ups_sense',
+      radius: 0.0018,
+      baseColor: 0xd97706,
+      highlightHex: 0xfbbf24,
+      points: [
+        ups5vIn,
+        [ups5vIn[0] - 0.004, ups5vIn[1] + 0.014, ups5vIn[2] + 0.010],
+        [0.376, 0.652, 0.145],
+        [0.348, 0.646, 0.175],
+        [div5vIn[0] + 0.012, div5vIn[1] + 0.004, div5vIn[2]],
+        div5vIn
+      ]
+    },
+    {
+      id: 'div-5vin-g33',
+      minStage: 6,
+      fromPin: 'Divider R3/R4 10kΩ (Mid 5V IN)',
+      toPin: 'ESP32 GPIO33 (S)',
+      fromPinId: 'ups-div-5vin',
+      toPinId: 'esp-33',
+      voltage: '~2.5V saat Cas / 0V',
+      description: 'Titik tengah antara R3 (10kΩ) dan R4 (10kΩ) menuju GPIO33 ESP32: terbaca ~2.5V (HIGH) saat kabel cas USB SCC dicolok, dan 0V (LOW) saat dicabut.',
+      category: 'ups_sense',
+      radius: 0.0018,
+      baseColor: 0x10b981,
+      highlightHex: 0x34d399,
+      points: [
+        div5vIn,
+        [div5vIn[0] - 0.012, div5vIn[1] + 0.010, div5vIn[2] + 0.006],
+        [0.180, 0.651, 0.182],
+        lift(esp33S, 0.017, 0.009),
+        esp33S
+      ]
+    },
+    {
+      id: 'div-5vin-gnd',
+      minStage: 6,
+      fromPin: 'Divider R4 10kΩ (GND 5V IN)',
+      toPin: 'ESP32 GND (P33)',
+      fromPinId: 'ups-div-5vin',
+      toPinId: 'esp-gnd-33',
+      voltage: '0V GND (R4 10kΩ)',
+      description: 'Kaki bawah resistor R4 (10kΩ) pembagi 5V IN langsung ke pin G (GND) persis di sebelah GPIO33 pada board ungu ESP32 (tanpa breadboard).',
+      category: 'ups_sense',
+      radius: 0.0016,
+      baseColor: 0x262a33,
+      highlightHex: 0x94a3b8,
+      points: [
+        div5vIn,
+        [div5vIn[0] - 0.010, div5vIn[1] + 0.004, div5vIn[2] - 0.006],
+        [0.180, 0.642, 0.168],
+        lift(esp33G, 0.014, 0.006),
+        esp33G
+      ]
     }
   ];
 }
@@ -1457,6 +1620,11 @@ export function resolvePinForStage(basePin, stage = FULL_BUILD_STAGE) {
     case 'esp-pwr-gnd':
       if (s < 4) {
         return { ...out, status: 'KOSONG', wireIds: [], connectedTo: ['Kosong (UPS di Tahap c4)'], detail: 'Akan menerima jalur balik GND dari UPS QF-M6001-2 pada Tahap c4.' };
+      }
+      return out;
+    case 'ups-in-5vp':
+      if (s < 6) {
+        return { ...out, status: 'KOSONG', wireIds: [], connectedTo: ['Paralel dengan USB-C 5V IN (dipakai di Tahap c6)'], detail: 'Pad solder alternatif input 5V+ (paralel dengan port USB Type-C di sisi kiri PCB QF-M6001-2; disambung ke divider 10kΩ → GPIO33 di Tahap c6).' };
       }
       return out;
     case 'ups-out-p':
@@ -1565,6 +1733,34 @@ export function buildClickablePinRegistry(stage = FULL_BUILD_STAGE) {
       voltage: '0V GND', wireIds: ['ldr2-gnd-esp'],
       connectedTo: ['LDR 2 (Kanan) GND'],
       detail: 'Nyambung langsung ke pin GND LDR 2.'
+    },
+    {
+      id: 'esp-32', board: 'ESP32', pinName: 'GPIO32 (UPS B+ ÷2)', minStage: 6,
+      pos: getGoouuuPinPos('front', 6, 'S').world, color: '#38bdf8', status: 'AKTIF',
+      voltage: '1.5–2.1V Analog (÷2)', wireIds: ['div-bplus-g32'],
+      connectedTo: ['Divider R1/R2 10kΩ (dari UPS B+)'],
+      detail: 'Membaca tegangan setengah dari pack 2×18650 (3.0–4.2V → 1.5–2.1V) lewat 2× resistor 10kΩ untuk % baterai UPS real.'
+    },
+    {
+      id: 'esp-gnd-32', board: 'ESP32', pinName: 'GND (P32 · R2 10kΩ)', minStage: 6,
+      pos: getGoouuuPinPos('front', 6, 'G').world, color: '#94a3b8', status: 'AKTIF',
+      voltage: '0V GND', wireIds: ['div-bplus-gnd'],
+      connectedTo: ['Kaki bawah R2 10kΩ (Divider B+)'],
+      detail: 'Pin GND tepat di sebelah GPIO32 — menjadi referensi kaki bawah resistor R2 (10kΩ) tanpa butuh breadboard.'
+    },
+    {
+      id: 'esp-33', board: 'ESP32', pinName: 'GPIO33 (UPS 5V IN ÷2)', minStage: 6,
+      pos: getGoouuuPinPos('front', 7, 'S').world, color: '#10b981', status: 'AKTIF',
+      voltage: '~2.5V Cas / 0V', wireIds: ['div-5vin-g33'],
+      connectedTo: ['Divider R3/R4 10kΩ (dari UPS 5V+ IN)'],
+      detail: 'Mendeteksi kabel cas USB-C 5V masuk ke UPS (~2.5V saat sedang cas, 0V saat tidak dicas) lewat 2× resistor 10kΩ.'
+    },
+    {
+      id: 'esp-gnd-33', board: 'ESP32', pinName: 'GND (P33 · R4 10kΩ)', minStage: 6,
+      pos: getGoouuuPinPos('front', 7, 'G').world, color: '#94a3b8', status: 'AKTIF',
+      voltage: '0V GND', wireIds: ['div-5vin-gnd'],
+      connectedTo: ['Kaki bawah R4 10kΩ (Divider 5V IN)'],
+      detail: 'Pin GND tepat di sebelah GPIO33 — menjadi referensi kaki bawah resistor R4 (10kΩ) tanpa butuh breadboard.'
     },
     {
       id: 'esp-gnd-bb', board: 'ESP32', pinName: 'GND (Common)',
@@ -1702,11 +1898,32 @@ export function buildClickablePinRegistry(stage = FULL_BUILD_STAGE) {
       detail: 'Input USB Type-C 5V pada modul UPS QF-M6001-2 untuk mengisi 2 baterai 18650 paralel (4.2V) sekaligus menyuplai konverter boost 5V.'
     },
     {
-      id: 'ups-in-5vp', board: 'UPS QF-M6001-2', pinName: 'Pad Solder 5V+', minStage: 4,
-      pos: getUpsPadPos('5V+').world, color: '#eab308', status: 'KOSONG',
-      voltage: '5V Input (Paralel USB-C)', wireIds: [],
-      connectedTo: ['Paralel dengan USB-C 5V IN'],
-      detail: 'Pad solder alternatif input 5V+ (paralel dengan port USB Type-C di sisi kiri PCB QF-M6001-2).'
+      id: 'ups-in-5vp', board: 'UPS QF-M6001-2', pinName: 'Pad Solder 5V+ (Charger IN)', minStage: 4,
+      pos: getUpsPadPos('5V+').world, color: '#f59e0b', status: 'AKTIF',
+      voltage: '5.0V USB-C Charger In', wireIds: ['ups-5vin-div'],
+      connectedTo: ['Divider R3/R4 10kΩ → ESP32 GPIO33'],
+      detail: 'Pad input 5V+ (paralel USB-C charger): disambung ke divider 2×10kΩ → GPIO33 agar ESP32 tahu otomatis kapan UPS sedang dicas.'
+    },
+    {
+      id: 'ups-bat-plus', board: 'UPS QF-M6001-2', pinName: 'Pad B+ (Pack 2×18650)', minStage: 6,
+      pos: getUpsPadPos('B+').world, color: '#0284c7', status: 'AKTIF',
+      voltage: '3.0–4.2V Li-Ion (1S2P)', wireIds: ['ups-bplus-div'],
+      connectedTo: ['Divider R1/R2 10kΩ → ESP32 GPIO32'],
+      detail: 'Kutub positif B+ gabungan 2 baterai 18650 paralel: masuk ke divider 2×10kΩ (turun jadi 1.5–2.1V) → GPIO32 untuk baca % baterai real.'
+    },
+    {
+      id: 'ups-div-bplus', board: 'Divider 10kΩ #1 (B+)', pinName: 'R1 + R2 (2× 10kΩ Inline)', minStage: 6,
+      pos: getUpsDividerPos('BPLUS').world, color: '#38bdf8', status: 'AKTIF',
+      voltage: '4.2V → 2.1V (÷2 · 5kΩ)', wireIds: ['ups-bplus-div', 'div-bplus-g32', 'div-bplus-gnd'],
+      connectedTo: ['UPS B+', 'ESP32 GPIO32', 'ESP32 GND (P32)'],
+      detail: 'Pembagi tegangan 1:1 inline (2× resistor 10kΩ Cokelat-Hitam-Oranye-Emas): membagi 3.0–4.2V menjadi 1.5–2.1V aman untuk ADC ESP32.'
+    },
+    {
+      id: 'ups-div-5vin', board: 'Divider 10kΩ #2 (5V IN)', pinName: 'R3 + R4 (2× 10kΩ Inline)', minStage: 6,
+      pos: getUpsDividerPos('5VIN').world, color: '#10b981', status: 'AKTIF',
+      voltage: '5.0V → 2.5V (÷2 · Cas)', wireIds: ['ups-5vin-div', 'div-5vin-g33', 'div-5vin-gnd'],
+      connectedTo: ['UPS 5V+ IN', 'ESP32 GPIO33', 'ESP32 GND (P33)'],
+      detail: 'Pembagi tegangan 1:1 inline (2× resistor 10kΩ Cokelat-Hitam-Oranye-Emas): membagi 5.0V USB-C charger menjadi ~2.5V aman untuk deteksi CHARGING di GPIO33.'
     },
     {
       id: 'ups-in-5vn', board: 'UPS QF-M6001-2', pinName: 'Pad Solder 5V−', minStage: 4,
@@ -2106,6 +2323,7 @@ export function buildMacroPinCallouts(stage = FULL_BUILD_STAGE) {
     { id: 'pin-ups-sw',  minStage: 5, label: 'Switch 5V (I/O): Putus UPS+ saat Flash USB', pos: [BOARD_ORIGINS.upsSwitch.x - 0.024, BOARD_ORIGINS.upsSwitch.y + 0.034, BOARD_ORIGINS.upsSwitch.z - 0.012], color: '#ef4444', group: 'ups' },
     { id: 'pin-ups-out', minStage: 4, label: s === 4 ? 'UPS+ → ESP32 5V · UPS− → GND' : 'UPS+ → Switch → ESP32 5V · UPS− → GND', pos: [pUpsOut[0] - 0.034, pUpsOut[1] + 0.016, pUpsOut[2] + 0.008], color: '#ef4444', group: 'ups' },
     { id: 'pin-ups-bat', minStage: 4, label: '2× Baterai 18650 (4.2V Paralel)',     pos: [pUpsBat[0], pUpsBat[1] - 0.008, pUpsBat[2] + 0.022], color: '#0ea5e9', group: 'ups' },
+    { id: 'pin-ups-sense', minStage: 6, label: '4× Resistor 10kΩ: B+→GPIO32 (2.1V) · 5V IN→GPIO33 (2.5V)', pos: [0.285, RIG_DIMS.deckY + 0.044, RIG_DIMS.deckZ + 0.068], color: '#38bdf8', group: 'ups' },
     { id: 'pin-ina-vin', minStage: 3, label: 'VIN+ ← SCC LOAD+ · VIN− → XL4015 IN+', pos: [pInaVin[0] + 0.007, pInaVin[1] + 0.025, pInaVin[2] - 0.015], color: '#ff5722', group: 'ina219' },
     { id: 'pin-ina-ic',  minStage: 3, label: 'IC INA219A (0x40) · Shunt R100 (0.1Ω)', pos: [BOARD_ORIGINS.ina219.x - 0.026, BOARD_ORIGINS.ina219.y + 0.018, BOARD_ORIGINS.ina219.z + 0.003], color: '#06b6d4', group: 'ina219' },
     { id: 'pin-ina-hdr', minStage: 3, label: 'VCC(3.3V) · GND · SCL(22) · SDA(21)', pos: [pInaHdr[0], pInaHdr[1] - 0.006, pInaHdr[2] + 0.018], color: '#2ecc71', group: 'ina219' },
@@ -2127,10 +2345,10 @@ export const HOTSPOT_WIRE_NET_MAP = {
   ina219:     ['buck12v', 'ina219', 'gnd'],
   xl4015:     ['buck12v', 'servo6v', 'gnd'],
   breadboard: ['gnd'],
-  esp32:      ['usb', 'i2c', 'ldr', 'pwm', 'gnd'],
+  esp32:      ['usb', 'ups_sense', 'i2c', 'ldr', 'pwm', 'gnd'],
   rtc:        ['i2c'],
   ups_switch: ['usb'],
-  ups:        ['usb'],
+  ups:        ['usb', 'ups_sense'],
   ldr:        ['ldr'],
   servo:      ['servo6v', 'pwm', 'gnd'],
   battery:    ['bat']

@@ -55,6 +55,7 @@ import {
   getGoouuuAuxPinPos,
   getGoouuuPwrPinPos,
   getUpsPadPos,
+  getUpsDividerPos,
   getUpsSwitchPinPos,
   getBreadboardGndPinPos,
   getIna219PinPos,
@@ -2247,6 +2248,70 @@ export function buildSolarTrackerRig(renderer, isSoftwareGl) {
   hotspotProxies.push(addHotspotProxy(swGroup, 'ups_switch', [0.044, 0.028, 0.030], [0, 0.007, 0]));
 
   // ==========================================================================
+  // 6f. STAGE c6: 2× INLINE 1:1 VOLTAGE DIVIDERS (4× 10kΩ RESISTORS, NO BREADBOARD)
+  //     Divider #1 (B+ -> GPIO32) & Divider #2 (5V+ IN -> GPIO33)
+  // ==========================================================================
+  const upsSenseGroup = new THREE.Group();
+  upsSenseGroup.name = 'UpsSenseDividers_c6';
+  root.add(upsSenseGroup);
+
+  const resBodyMat  = new THREE.MeshStandardMaterial({ color: 0xe6c896, roughness: 0.45, metalness: 0.05 });
+  const resLeadMat  = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.25, metalness: 0.88 });
+  const shrinkMat   = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6,  metalness: 0.08 });
+  const bandBrown   = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.4 });
+  const bandBlack   = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.4 });
+  const bandOrange  = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.35 });
+  const bandGold    = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.25, metalness: 0.65 });
+
+  function makeAxial10kResistor(x, y, z, rotY = 0) {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    g.rotation.y = rotY;
+    // Axial ceramic body along X (length 0.011m, radius 0.0022m)
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.0021, 0.0021, 0.0105, 12), resBodyMat);
+    body.rotation.z = Math.PI / 2;
+    g.add(body);
+    // 10 kOhm 4-band code: Brown (1) - Black (0) - Orange (x1k) - Gold (5%)
+    const bands = [
+      [-0.0032, bandBrown],
+      [-0.0012, bandBlack],
+      [ 0.0008, bandOrange],
+      [ 0.0032, bandGold]
+    ];
+    for (const [bx, bMat] of bands) {
+      const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.00222, 0.00222, 0.0010, 12), bMat);
+      ring.rotation.z = Math.PI / 2;
+      ring.position.x = bx;
+      g.add(ring);
+    }
+    // Silver axial leads
+    const lead = new THREE.Mesh(new THREE.CylinderGeometry(0.00055, 0.00055, 0.020, 8), resLeadMat);
+    lead.rotation.z = Math.PI / 2;
+    g.add(lead);
+    return g;
+  }
+
+  for (const [kind, accentHex] of [['BPLUS', 0x38bdf8], ['5VIN', 0x10b981]]) {
+    const [dx, dy, dz] = getUpsDividerPos(kind).world;
+    // Central Y-junction heat-shrink node
+    const node = new THREE.Mesh(new THREE.CylinderGeometry(0.0026, 0.0026, 0.0085, 12), shrinkMat);
+    node.rotation.z = Math.PI / 2;
+    node.position.set(dx, dy, dz);
+    upsSenseGroup.add(node);
+    // Accent ring showing channel (Blue = B+ GPIO32, Emerald = 5V IN GPIO33)
+    const accent = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.00285, 0.00285, 0.0022, 12),
+      new THREE.MeshStandardMaterial({ color: accentHex, emissive: accentHex, emissiveIntensity: 0.45, roughness: 0.35 })
+    );
+    accent.rotation.z = Math.PI / 2;
+    accent.position.set(dx, dy, dz);
+    upsSenseGroup.add(accent);
+    // R_top (10kΩ, input side +X) & R_bot (10kΩ, GND side -X/-Z)
+    upsSenseGroup.add(makeAxial10kResistor(dx + 0.0095, dy + 0.0025, dz + 0.001, 0.05));
+    upsSenseGroup.add(makeAxial10kResistor(dx - 0.0090, dy + 0.0010, dz - 0.0045, -0.35));
+  }
+
+  // ==========================================================================
   // 7. OVERHEAD SOLAR PANEL (FRONT CELLS PITCHED TOWARD +Z, SAME SIDE AS WATT METER & SCC!)
   // ==========================================================================
   const panelPivot = new THREE.Group();
@@ -2643,6 +2708,7 @@ export function buildSolarTrackerRig(renderer, isSoftwareGl) {
     inaGroup.visible = s >= 3;
     upsGroup.visible = s >= 4;
     swGroup.visible = s >= 5;
+    upsSenseGroup.visible = s >= 6;
 
     for (const inst of batches) {
       if (!inst) continue;
