@@ -712,16 +712,23 @@ function renderStatus(d) {
   document.getElementById('win2').textContent = `${d.ldr2.min} / ${d.ldr2.max} (SD ${d.ldr2.sd})`;
   document.getElementById('bih2').textContent = d.ldr2.bih ? 'Normal (ADC naik saat terang)' : 'Inverted (ADC turun saat terang)';
 
-  // Servo MG996R (Metal Gear)
+  // Servo MG996R (Metal Gear) — hold optimistic mode briefly so in-flight stale packets never flicker back!
   const srv = d.servo || { mode: 'AUTO', deg: 90, target: 90, trim: 0, min: 15, max: 165, ctr: 90, invert: false, pwm: false, locked: false, softStart: false };
   const sMin = srv.min ?? 15;
   const sMax = srv.max ?? 165;
   const sCtr = srv.ctr ?? Math.round((sMin + sMax) / 2);
-  const sCls = srv.locked ? 'st-err' : ((srv.mode === 'AUTO' || srv.mode === 'CLOCK' || srv.mode === 'HYBRID') ? 'st-ok' : 'st-warn');
-  setPill('servoModePill', 'servoModeText', sCls, srv.locked ? 'SAFE-LOCK' : srv.mode);
-  const curModeUpper = String(srv.mode || 'AUTO').toUpperCase();
+  let displayMode = String(srv.mode || 'AUTO').toUpperCase();
+  if (window._pendingServoMode) {
+    if (displayMode === window._pendingServoMode.mode || Date.now() > window._pendingServoMode.until) {
+      window._pendingServoMode = null;
+    } else {
+      displayMode = window._pendingServoMode.mode;
+    }
+  }
+  const sCls = srv.locked ? 'st-err' : ((displayMode === 'AUTO' || displayMode === 'CLOCK' || displayMode === 'HYBRID') ? 'st-ok' : 'st-warn');
+  setPill('servoModePill', 'servoModeText', sCls, srv.locked ? 'SAFE-LOCK' : displayMode);
   document.querySelectorAll('.mac-segmented .seg-btn[data-mode]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.mode === curModeUpper);
+    b.classList.toggle('active', b.dataset.mode === displayMode);
   });
   document.getElementById('servoDegBig').textContent = `${srv.deg}°`;
   document.getElementById('servoTargetTxt').textContent = `${srv.target}°`;
@@ -1363,6 +1370,10 @@ function postServo(payload) {
 document.querySelectorAll('button[data-srv]').forEach((btn) => {
   btn.addEventListener('click', () => {
     if (btn.dataset.mode) {
+      const m = btn.dataset.mode.toUpperCase();
+      window._pendingServoMode = { mode: m, until: Date.now() + 2800 };
+      const sCls = (m === 'AUTO' || m === 'CLOCK' || m === 'HYBRID') ? 'st-ok' : 'st-warn';
+      setPill('servoModePill', 'servoModeText', sCls, m);
       document.querySelectorAll('.mac-segmented .seg-btn[data-mode]').forEach((b) => {
         b.classList.toggle('active', b === btn);
       });
@@ -1412,6 +1423,11 @@ slider.addEventListener('input', () => {
 });
 slider.addEventListener('change', () => {
   sliderDragging = false;
+  window._pendingServoMode = { mode: 'MANUAL', until: Date.now() + 2800 };
+  setPill('servoModePill', 'servoModeText', 'st-warn', 'MANUAL');
+  document.querySelectorAll('.mac-segmented .seg-btn[data-mode]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.mode === 'MANUAL');
+  });
   postServo({ mode: 'manual', deg: Number(slider.value) });
 });
 

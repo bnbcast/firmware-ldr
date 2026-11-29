@@ -2136,14 +2136,11 @@ static void startSetupPortal() {
     WiFi.setAutoReconnect(false);
     WiFi.disconnect(false, true);
     delay(100);
-    // Pure WIFI_AP mode prevents STA background scanning from channel-hopping and breaking AP beacons!
+    // Pure WIFI_AP mode with built-in default 192.168.4.1 DHCP (100% compatible with Android/iOS on Arduino-ESP32 3.x)
     configureWifiRadio(WIFI_AP);
     delay(150);
-    IPAddress apIp(192, 168, 4, 1);
-    IPAddress apMask(255, 255, 255, 0);
-    WiFi.softAPConfig(apIp, apIp, apMask);
-    bool apOk = WiFi.softAP(Config::SETUP_AP_SSID, Config::SETUP_AP_PASS, 6, 0, 4);
-    delay(100);
+    bool apOk = WiFi.softAP(Config::SETUP_AP_SSID, Config::SETUP_AP_PASS);
+    delay(150);
     gLastSetupRetryMs = millis();
     IPAddress ip = WiFi.softAPIP();
     gDns.start(53, "*", ip);
@@ -3270,6 +3267,8 @@ static void handleSerialCommand(char* line) {
              servoModeToString(gServo.mode), gServo.targetDeg, gServo.currentDeg,
              gServo.minDeg, gServo.maxDeg, gServo.centerDeg(),
              gServo.trimDeg, gServo.physicalDeg(), gServo.invert ? "yes" : "no", gServo.safeLock ? "yes" : "no");
+        // Push immediate telemetry snapshot so Web UI confirms mode/angle change in ~150ms instead of waiting 1s
+        publishStructuredTelemetry();
     } else if (strncmp(line, "clock ", 6) == 0) {
         const char* arg = line + 6;
         unsigned sh = 0, sm = 0, eh = 0, em = 0;
@@ -3661,14 +3660,12 @@ void setup() {
          resetReasonToString(gResetReason), static_cast<unsigned long>(ESP.getFreeHeap()),
          static_cast<unsigned long>(ESP.getMaxAllocHeap()));
 
-    // Pas aktif langsung hidupkan hotspot SolarTracker-Setup (pass: solar12345), lalu coba konek WiFi tersimpan/default
-    startSetupPortal();
-    if (tryConnectSavedWifis(true)) {
-        stopSetupPortal();
+    // Coba konek WiFi dulu (PVS5V -> Power123 -> tersimpan); jika tidak ada yang konek, buka hotspot SolarTracker-Setup (stabil, tidak kedip)
+    if (!tryConnectSavedWifis()) {
+        startSetupPortal();
+    } else {
         gLastNetCheckMs = 0;
         ensureNetworkAndMqtt();
-    } else {
-        startSetupPortal(); // Kembali ke pure WIFI_AP (Ch 6) supaya stabil & selalu terlihat di HP
     }
 
     runSelfTest();
@@ -3699,10 +3696,10 @@ void loop() {
             stopSetupPortal();
             gLastNetCheckMs = 0;
             ensureNetworkAndMqtt();
-        } else if (!gPendingExitSetup && WiFi.softAPgetStationNum() == 0 && (now - gLastSetupRetryMs) >= 30000UL) {
-            // Auto-cek balik setiap 30 dtk jika tidak ada HP yang sedang konek ke SolarTracker-Setup
+        } else if (!gPendingExitSetup && WiFi.softAPgetStationNum() == 0 && (now - gLastSetupRetryMs) >= 300000UL) {
+            // Auto-cek balik setiap 5 menit (300 dtk) jika tidak ada HP konek — tidak mengganggu saat mengetik password!
             gLastSetupRetryMs = now;
-            logf(LogLevel::INFO, "WIFI", "Hotspot idle 30 dtk -> cek apakah '%s'/'%s'/WiFi tersimpan sudah aktif...",
+            logf(LogLevel::INFO, "WIFI", "Hotspot idle 5 mnt -> cek apakah '%s'/'%s'/WiFi tersimpan sudah aktif...",
                  DEFAULT_WIFI_1, DEFAULT_WIFI_2);
             stopSetupPortal();
             if (!tryConnectSavedWifis()) {
