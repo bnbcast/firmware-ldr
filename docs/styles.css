@@ -575,6 +575,41 @@ html, body {
 .log-line.lvl-0 { background: var(--st-err-bg); color: var(--st-err-fg); }
 .log-line.lvl-1 { background: var(--st-warn-bg); color: var(--st-warn-fg); }
 
+.ina-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.ina-cell {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(246, 247, 250, 0.92) 100%);
+  border: 1px solid rgba(0, 0, 0, 0.065);
+  border-radius: 12px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ina-lbl { font-size: 0.7rem; font-weight: 700; color: var(--text-muted); letter-spacing: 0.03em; }
+.ina-val { font-size: 1.15rem; font-weight: 700; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.ina-sub { font-size: 0.7rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ina-bar-track { width: 100%; height: 5px; background: rgba(118, 118, 128, 0.16); border-radius: 99px; overflow: hidden; margin-top: 2px; }
+.ina-bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #34c759, #30d158); border-radius: 99px; transition: width 0.25s ease; }
+.ina-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid var(--hairline);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+@media (max-width: 720px) {
+  .ina-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 /* macOS Segmented Mode Control, Grouped Servo Sections & Frosted Tooltips */
 .mode-seg-row {
   display: flex;

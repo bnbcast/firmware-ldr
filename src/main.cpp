@@ -67,8 +67,8 @@
 // 1. Hardware Pins & Configuration Constants
 // ============================================================================
 namespace Config {
-constexpr const char* FIRMWARE_VERSION = "0.5.5-astro-physics";
-constexpr const char* PROJECT_NAME     = "Solar Tracker ESP32 + Astro Physics";
+constexpr const char* FIRMWARE_VERSION = "0.5.6-ina219-power";
+constexpr const char* PROJECT_NAME     = "Solar Tracker ESP32 + INA219 Power";
 
 constexpr uint8_t PIN_LDR1_AO   = 34; // ADC1_CH6 (input-only, WiFi-safe)
 constexpr uint8_t PIN_LDR2_AO   = 35; // ADC1_CH7 (input-only, WiFi-safe)
@@ -93,6 +93,8 @@ static_assert(!isForbiddenPin(PIN_SERVO_PWM), "PIN_SERVO_PWM dilarang menggunaka
 
 constexpr uint8_t  I2C_ADDR_DS1307   = 0x68;
 constexpr uint8_t  I2C_ADDR_AT24C32  = 0x50;
+constexpr uint8_t  I2C_ADDR_INA219   = 0x40; // INA219 High-Side 12V Shunt (SCC LOAD+ -> XL4015 IN+)
+constexpr float    BATT_USABLE_AH    = 11.0f; // INCOE SA-20 22Ah VRLA @ 50% safe DoD
 constexpr uint32_t I2C_CLOCK_HZ      = 100000;
 constexpr uint16_t RTC_MIN_YEAR      = 2024;
 constexpr uint16_t RTC_MAX_YEAR      = 2099;
@@ -785,6 +787,189 @@ static uint16_t gRtcY = 2000;
 static uint8_t gRtcMo = 1, gRtcD = 1, gRtcH = 0, gRtcMi = 0, gRtcS = 0;
 static uint32_t gRtcFails = 0;
 
+// ============================================================================
+// 4c. INA219 High-Side 12V Shunt Power & 12V VRLA Battery Analytics (0x40)
+// ============================================================================
+struct Ina219Monitor {
+    bool     present      = false;
+    bool     ovf          = false;
+    bool     overCurrent  = false;
+    bool     overVolt     = false;
+    bool     battLow      = false;
+    bool     battCrit     = false;
+    float    busV         = 0.0f;   // 12V bus voltage at VIN- (XL4015 IN+)
+    float    shuntMv      = 0.0f;   // Voltage drop across R100 (0.1 ohm) shunt
+    float    loadV        = 0.0f;   // Upstream SCC LOAD+ voltage (busV + shuntMv/1000)
+    float    currentMa    = 0.0f;   // Live current (+ = discharge/load, - = reverse)
+    float    avgMa        = 0.0f;   // Smoothed EMA current (mA)
+    float    powerW       = 0.0f;   // Live power (W)
+    float    peakMa       = 0.0f;   // Peak current spike captured (mA)
+    float    peakW        = 0.0f;   // Peak power spike captured (W)
+    float    minBusV      = 0.0f;   // Lowest 12V bus voltage seen
+    float    maxBusV      = 0.0f;   // Highest 12V bus voltage seen
+    float    idleBaseV    = 0.0f;   // Idle 12V baseline for 12V rail sag calculation
+    int      sagMv        = 0;      // Worst 12V rail sag during load (mV)
+    float    totalMah     = 0.0f;   // Cumulative charge passed through INA219 (mAh)
+    float    totalWh      = 0.0f;   // Cumulative energy passed through INA219 (Wh)
+    int      socPct       = 0;      // 12V VRLA (INCOE SA-20) State of Charge (%)
+    int      estServo6vMa = 0;      // Estimated 6V-side MG996R current (mA)
+    float    estRunH      = 0.0f;   // Estimated remaining runtime (hours @ 50% DoD = 11Ah)
+    uint32_t sampleCount  = 0;
+    uint32_t lastSampleMs = 0;
+    uint32_t lastSaveMs   = 0;
+    uint32_t lastWarnMs   = 0;
+    const char* battState = "OFFLINE"; // CHARGING | FLOAT | NORMAL | LOW | CRITICAL | OFFLINE
+
+    static bool writeReg16(uint8_t reg, uint16_t val) {
+        Wire.beginTransmission(Config::I2C_ADDR_INA219);
+        Wire.write(reg);
+        Wire.write(static_cast<uint8_t>((val >> 8) & 0xFF));
+        Wire.write(static_cast<uint8_t>(val & 0xFF));
+        return (Wire.endTransmission() == 0);
+    }
+
+    static bool readReg16(uint8_t reg, uint16_t* out) {
+        Wire.beginTransmission(Config::I2C_ADDR_INA219);
+        Wire.write(reg);
+        if (Wire.endTransmission() != 0) return false;
+        if (Wire.requestFrom(static_cast<int>(Config::I2C_ADDR_INA219), 2) != 2) return false;
+        uint16_t hi = static_cast<uint16_t>(Wire.read());
+        uint16_t lo = static_cast<uint16_t>(Wire.read());
+        *out = static_cast<uint16_t>((hi << 8) | lo);
+        return true;
+    }
+
+    bool begin() {
+        // 32V bus, +-320mV shunt, 12-bit 16-sample avg (8.51 ms), continuous shunt+bus
+        if (!writeReg16(0x00, 0x3E67)) { present = false; battState = "OFFLINE"; return false; }
+        // Cal = 4096 (0x1000) for R100 (0.1 ohm): Current_LSB = 0.1 mA, Power_LSB = 2 mW
+        if (!writeReg16(0x05, 0x1000)) { present = false; battState = "OFFLINE"; return false; }
+        present = true;
+        lastSampleMs = millis();
+        lastSaveMs = lastSampleMs;
+        return true;
+    }
+
+    void resetCounters() {
+        totalMah = 0.0f;
+        totalWh = 0.0f;
+        peakMa = 0.0f;
+        peakW = 0.0f;
+        minBusV = busV;
+        maxBusV = busV;
+        sagMv = 0;
+        sampleCount = 0;
+    }
+
+    static int estimateVrlaSoc(float v) {
+        // 12V VRLA (INCOE SA-20) resting/loaded voltage curve
+        if (v <= 11.60f) return 0;
+        if (v >= 12.75f) return 100;
+        if (v < 11.90f) return static_cast<int>(roundf((v - 11.60f) / 0.30f * 25.0f));
+        if (v < 12.20f) return 25 + static_cast<int>(roundf((v - 11.90f) / 0.30f * 25.0f));
+        if (v < 12.50f) return 50 + static_cast<int>(roundf((v - 12.20f) / 0.30f * 25.0f));
+        return 75 + static_cast<int>(roundf((v - 12.50f) / 0.25f * 25.0f));
+    }
+
+    void sample(bool servoMoving) {
+        if (!present) return;
+        uint16_t rawShunt = 0, rawBus = 0, rawCurr = 0;
+        if (!readReg16(0x01, &rawShunt) || !readReg16(0x02, &rawBus)) {
+            present = false;
+            battState = "OFFLINE";
+            return;
+        }
+        // Re-write cal register safely if INA219 ever brownout-reset on its own
+        (void)writeReg16(0x05, 0x1000);
+        (void)readReg16(0x04, &rawCurr);
+
+        uint32_t now = millis();
+        float dtH = (lastSampleMs > 0 && now > lastSampleMs) ? (static_cast<float>(now - lastSampleMs) / 3600000.0f) : 0.0f;
+        if (dtH > 0.05f) dtH = 0.0f; // guard against huge jump
+        lastSampleMs = now;
+
+        ovf = (rawBus & 0x0001) != 0;
+        busV = static_cast<float>(rawBus >> 3) * 0.004f;
+        shuntMv = static_cast<float>(static_cast<int16_t>(rawShunt)) * 0.01f;
+        loadV = busV + (shuntMv / 1000.0f);
+        // Compute current directly from shuntMv / 0.1 ohm (= shuntMv * 10 mA) for noise-free signed precision
+        currentMa = shuntMv * 10.0f;
+        if (fabsf(currentMa) < 1.5f) currentMa = 0.0f; // kill sub-1.5mA zero offset jitter
+        powerW = busV * fabsf(currentMa) / 1000.0f;
+
+        if (sampleCount == 0) {
+            avgMa = fabsf(currentMa);
+            minBusV = busV;
+            maxBusV = busV;
+            idleBaseV = busV;
+        } else {
+            avgMa = (avgMa * 0.85f) + (fabsf(currentMa) * 0.15f);
+            if (busV > 1.0f && (minBusV <= 0.1f || busV < minBusV)) minBusV = busV;
+            if (busV > maxBusV) maxBusV = busV;
+        }
+        ++sampleCount;
+
+        if (fabsf(currentMa) > peakMa) peakMa = fabsf(currentMa);
+        if (powerW > peakW) peakW = powerW;
+
+        // 12V rail sag tracking (idle baseline vs active servo move)
+        if (!servoMoving && busV > 8.0f) {
+            idleBaseV = (idleBaseV <= 1.0f) ? busV : (idleBaseV * 0.9f + busV * 0.1f);
+        } else if (idleBaseV > 8.0f && busV > 1.0f) {
+            int dropMv = static_cast<int>(roundf((idleBaseV - busV) * 1000.0f));
+            if (dropMv > sagMv) sagMv = dropMv;
+        }
+
+        // Cumulative charge (mAh) & energy (Wh) passed through INA219
+        if (dtH > 0.0f) {
+            totalMah += fabsf(currentMa) * dtH;
+            totalWh  += powerW * dtH;
+        }
+
+        // 12V VRLA State of Charge & Charge/Discharge State
+        socPct = estimateVrlaSoc(busV);
+        if (busV < 5.0f) {
+            battState = "NO_12V";
+        } else if (busV >= 13.45f) {
+            battState = "CHARGING";
+        } else if (busV >= 12.95f) {
+            battState = "FLOAT";
+        } else if (busV >= 12.15f) {
+            battState = "NORMAL";
+        } else if (busV >= 11.75f) {
+            battState = "LOW";
+        } else {
+            battState = "CRITICAL";
+        }
+
+        // Estimated 6V-side MG996R current (assuming ~88% XL4015 buck efficiency)
+        estServo6vMa = static_cast<int>(roundf((powerW * 0.88f / 6.0f) * 1000.0f));
+
+        // Estimated remaining runtime on INCOE SA-20 22Ah (11Ah usable @ 50% DoD)
+        float remAh = Config::BATT_USABLE_AH * (static_cast<float>(socPct) / 100.0f);
+        float avgA = fmaxf(0.02f, avgMa / 1000.0f);
+        estRunH = fminf(999.0f, remAh / avgA);
+
+        // Fault thresholds (only when 12V rail is actually energized > 5V)
+        battCrit    = (busV >= 5.0f && busV < 11.60f);
+        battLow     = (busV >= 5.0f && busV < 11.90f);
+        overCurrent = (fabsf(currentMa) > 2500.0f);
+        overVolt    = (busV > 15.00f);
+
+        if ((overCurrent || overVolt || battCrit) && (now - lastWarnMs) >= 10000UL) {
+            lastWarnMs = now;
+            if (overCurrent) {
+                logf(LogLevel::ERROR, "PWR", "INA219 OVERCURRENT! %.0f mA (%.2f W) — cek servo macet/short!", currentMa, powerW);
+            } else if (overVolt) {
+                logf(LogLevel::ERROR, "PWR", "INA219 OVERVOLTAGE! %.2f V — cek Solar Charge Controller!", busV);
+            } else if (battCrit) {
+                logf(LogLevel::WARN, "PWR", "Aki 12V KRITIS! %.2f V (SoC %d%%) — segera isi ulang.", busV, socPct);
+            }
+        }
+    }
+};
+static Ina219Monitor gIna;
+
 static Preferences gPrefs;
 static uint16_t gDark1 = Config::DEFAULT_DARK_RAW, gBright1 = Config::DEFAULT_BRIGHT_RAW;
 static uint16_t gDark2 = Config::DEFAULT_DARK_RAW, gBright2 = Config::DEFAULT_BRIGHT_RAW;
@@ -978,6 +1163,7 @@ static bool probeI2c(uint8_t addr) {
 static void scanI2c() {
     gRtcPresent = false;
     gEepromPresent = false;
+    gIna.present = false;
     uint8_t count = 0;
     logf(LogLevel::INFO, "I2C", "Memindai bus I2C (SDA=%u, SCL=%u)...", Config::PIN_I2C_SDA, Config::PIN_I2C_SCL);
     for (uint8_t a = 1; a < 127; ++a) {
@@ -989,6 +1175,10 @@ static void scanI2c() {
             } else if (a == Config::I2C_ADDR_AT24C32) {
                 gEepromPresent = true;
                 logf(LogLevel::INFO, "I2C", "Ditemukan 0x%02X (AT24C32 EEPROM)", a);
+            } else if (a == Config::I2C_ADDR_INA219) {
+                if (gIna.begin()) {
+                    logf(LogLevel::INFO, "I2C", "Ditemukan 0x%02X (INA219 12V Shunt 0.1ohm)", a);
+                }
             } else {
                 logf(LogLevel::INFO, "I2C", "Ditemukan perangkat di 0x%02X", a);
             }
@@ -1060,6 +1250,10 @@ static void loadCalAndCounters() {
         gCosineStepDeg = gPrefs.getInt("cos_stp", 4);
         if (gCosineStepDeg < 1) gCosineStepDeg = 1;
         if (gCosineStepDeg > 15) gCosineStepDeg = 15;
+        gIna.totalMah  = gPrefs.getFloat("ina_mah", 0.0f);
+        gIna.totalWh   = gPrefs.getFloat("ina_wh", 0.0f);
+        if (isnan(gIna.totalMah) || gIna.totalMah < 0.0f) gIna.totalMah = 0.0f;
+        if (isnan(gIna.totalWh)  || gIna.totalWh < 0.0f)  gIna.totalWh  = 0.0f;
         uint8_t savedMode = gPrefs.getUChar("srv_mode", static_cast<uint8_t>(ServoMode::AUTO));
         if (savedMode == static_cast<uint8_t>(ServoMode::CLOCK)) gServo.mode = ServoMode::CLOCK;
         else if (savedMode == static_cast<uint8_t>(ServoMode::HYBRID)) gServo.mode = ServoMode::HYBRID;
@@ -1099,6 +1293,8 @@ static void saveCal() {
         gPrefs.putFloat("geo_lon", gGeoLon);
         gPrefs.putFloat("geo_tz", gGeoTz);
         gPrefs.putInt("cos_stp", gCosineStepDeg);
+        gPrefs.putFloat("ina_mah", gIna.totalMah);
+        gPrefs.putFloat("ina_wh", gIna.totalWh);
         if (gServo.mode != ServoMode::MANUAL) {
             gPrefs.putUChar("srv_mode", static_cast<uint8_t>(gServo.mode));
         }
@@ -1631,7 +1827,7 @@ static void initMqttClient() {
         gMqtt.setClient(gTlsClient);
     }
     gMqtt.setServer(gMqttCfg.host, gMqttCfg.port);
-    gMqtt.setBufferSize(1792);
+    gMqtt.setBufferSize(2048);
     gMqtt.setKeepAlive(15);
     gMqtt.setCallback(onMqttMessage);
 }
@@ -2265,6 +2461,27 @@ static void publishStructuredTelemetry() {
     jas["tz"]   = static_cast<int>(roundf(gGeoTz * 10.0f)) / 10.0f;
     jas["step"] = gCosineStepDeg;
 
+    JsonObject ji = doc["ina"].to<JsonObject>();
+    ji["ok"]     = gIna.present;
+    ji["st"]     = gIna.battState;
+    ji["busV"]   = static_cast<int>(roundf(gIna.busV * 100.0f)) / 100.0f;
+    ji["loadV"]  = static_cast<int>(roundf(gIna.loadV * 100.0f)) / 100.0f;
+    ji["shuntMv"]= static_cast<int>(roundf(gIna.shuntMv * 10.0f)) / 10.0f;
+    ji["ma"]     = static_cast<int>(roundf(gIna.currentMa));
+    ji["avgMa"]  = static_cast<int>(roundf(gIna.avgMa));
+    ji["peakMa"] = static_cast<int>(roundf(gIna.peakMa));
+    ji["w"]      = static_cast<int>(roundf(gIna.powerW * 100.0f)) / 100.0f;
+    ji["peakW"]  = static_cast<int>(roundf(gIna.peakW * 100.0f)) / 100.0f;
+    ji["soc"]    = gIna.socPct;
+    ji["mah"]    = static_cast<int>(roundf(gIna.totalMah * 10.0f)) / 10.0f;
+    ji["wh"]     = static_cast<int>(roundf(gIna.totalWh * 100.0f)) / 100.0f;
+    ji["minV"]   = static_cast<int>(roundf(gIna.minBusV * 100.0f)) / 100.0f;
+    ji["maxV"]   = static_cast<int>(roundf(gIna.maxBusV * 100.0f)) / 100.0f;
+    ji["sagMv"]  = gIna.sagMv;
+    ji["srv6Ma"] = gIna.estServo6vMa;
+    ji["runH"]   = static_cast<int>(roundf(gIna.estRunH * 10.0f)) / 10.0f;
+    ji["ovf"]    = gIna.ovf;
+
     JsonObject jw = doc["wifi"].to<JsonObject>();
     jw["ok"]    = (WiFi.status() == WL_CONNECTED);
     jw["ssid"]  = (WiFi.status() == WL_CONNECTED) ? WiFi.SSID() : "";
@@ -2291,6 +2508,13 @@ static void publishStructuredTelemetry() {
     if (gServo.safeLock) faults.add("SERVO_BROWNOUT_LOCK");
     if (gLastSagMv >= 40) faults.add("RAIL_3V3_SAG");
     if (gEmiDeltaSd >= 35) faults.add("SERVO_EMI_NOISE");
+    if (gIna.present) {
+        if (gIna.battCrit) faults.add("BATT_CRITICAL");
+        else if (gIna.battLow) faults.add("BATT_LOW");
+        if (gIna.overCurrent) faults.add("INA_OVERCURRENT");
+        if (gIna.overVolt) faults.add("INA_OVERVOLT");
+        if (gIna.ovf) faults.add("INA_SHUNT_OVF");
+    }
     if (gLdr1.health == SensorHealth::CHECK_WIRING) faults.add("LDR1_CHECK_WIRING");
     if (gLdr2.health == SensorHealth::CHECK_WIRING) faults.add("LDR2_CHECK_WIRING");
     if (gLdr1Frozen) faults.add("LDR1_FROZEN");
@@ -2307,7 +2531,7 @@ static void publishStructuredTelemetry() {
     if (!gRtcPresent || !gRtcRunning || !gRtcPlausible) faults.add("RTC_INVALID");
     if (ESP.getMaxAllocHeap() < 36000) faults.add("LOW_HEAP_CONTIG");
 
-    char payload[1536];
+    char payload[1792];
     size_t len = serializeJson(doc, payload, sizeof(payload));
     Serial.print("[TELEM] ");
     Serial.println(payload);
@@ -2381,6 +2605,20 @@ static void handleSerialCommand(char* line) {
         Serial.println(F("Perintah: help | scan | rtc | settime YYYY-MM-DD HH:MM:SS | cal guide|dark|bright|reset | servo stop|unlock|auto|manual|center|setcenter|setmin|setmax|min <n>|max <n>|resetlim|trim <n>|resettrim|invert|<deg> | wifi setup|status|reset | mqtt status | selftest | loglevel <lvl>"));
     } else if (strcmp(line, "scan") == 0) {
         scanI2c();
+    } else if (strcmp(line, "energy") == 0) {
+        if (gIna.present) {
+            logf(LogLevel::INFO, "PWR", "INA219: %.2fV (Load %.2fV, min/max %.2f/%.2fV, sag %dmV) | %.0fmA (avg %.0f, peak %.0f, 6V~%dmA) | %.2fW (peak %.2fW) | Aki %d%% (%s, ~%.1fh) | Total %.1fmAh / %.2fWh",
+                 gIna.busV, gIna.loadV, gIna.minBusV, gIna.maxBusV, gIna.sagMv,
+                 gIna.currentMa, gIna.avgMa, gIna.peakMa, gIna.estServo6vMa,
+                 gIna.powerW, gIna.peakW, gIna.socPct, gIna.battState, gIna.estRunH,
+                 gIna.totalMah, gIna.totalWh);
+        } else {
+            logf(LogLevel::WARN, "PWR", "INA219 (0x40) tidak terdeteksi di bus I2C.");
+        }
+    } else if (strcmp(line, "energy reset") == 0) {
+        gIna.resetCounters();
+        saveCal();
+        logf(LogLevel::INFO, "PWR", "Penghitung kumulatif INA219 (mAh/Wh/peak/sag) di-reset ke 0.");
     } else if (strcmp(line, "rtc") == 0) {
         updateRtc();
         logf(LogLevel::INFO, "RTC", "%04u-%02u-%02u %02u:%02u:%02u running=%s plausible=%s",
@@ -2866,6 +3104,11 @@ void loop() {
 
     if (!gSetupMode && (now - gLastTrackMs) >= Config::SERVO_TRACK_MS) {
         gLastTrackMs = now;
+        gIna.sample(gServo.isMoving());
+        if (gIna.present && (now - gIna.lastSaveMs) >= 300000UL) {
+            gIna.lastSaveMs = now;
+            saveCal();
+        }
         SunDiag sd = evaluateSunTracking(true);
         updateNightPark(now);
         updateClockAndHybrid(now);

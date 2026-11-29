@@ -120,6 +120,40 @@
             </div>
           </div>
 
+          <div id="inaPowerCard" class="card">
+            <div class="card-head" style="margin-bottom:8px">
+              <span class="label">DAYA &amp; AKI 12V · INA219 (0x40 · SHUNT R100)</span>
+              <span id="inaStatePill" class="status-pill st-neutral"><span class="status-dot"></span><span id="inaStateText">MENUNGGU</span></span>
+            </div>
+            <div class="ina-grid">
+              <div class="ina-cell" data-tip="Tegangan bus 12V di jalur SCC LOAD → XL4015 IN+">
+                <span class="ina-lbl">AKI 12V (BUS)</span>
+                <strong class="ina-val mono" id="inaBusV">-- V</strong>
+                <span class="ina-sub mono" id="inaMinMaxV">Min/Max: -- / -- V</span>
+              </div>
+              <div class="ina-cell" data-tip="Arus mengalir lewat resistor shunt 0.1 Ω INA219 (+ = beban/discharge)">
+                <span class="ina-lbl">ARUS 12V</span>
+                <strong class="ina-val mono" id="inaMa">-- mA</strong>
+                <span class="ina-sub mono" id="inaPeakMa">Peak: -- mA · Shunt -- mV</span>
+              </div>
+              <div class="ina-cell" data-tip="Daya instan (Watt) masuk XL4015 & estimasi arus sisi servo 6V">
+                <span class="ina-lbl">DAYA &amp; SERVO 6V</span>
+                <strong class="ina-val mono" id="inaW">-- W</strong>
+                <span class="ina-sub mono" id="inaSrv6Ma">Peak: -- W · 6V≈-- mA</span>
+              </div>
+              <div class="ina-cell" data-tip="Estimasi persentase kapasitas aki 12V VRLA (INCOE SA-20 22Ah @ 50% DoD)">
+                <span class="ina-lbl">KAPASITAS AKI</span>
+                <strong class="ina-val mono" id="inaSoc">--%</strong>
+                <div class="ina-bar-track"><div id="inaSocBar" class="ina-bar-fill"></div></div>
+                <span class="ina-sub mono" id="inaRunH">Est. sisa: -- jam</span>
+              </div>
+            </div>
+            <div class="ina-foot">
+              <span class="mono" id="inaCumTxt">Total lewat: -- mAh · -- Wh · Rata²: -- mA · 12V Sag: -- mV · Load+: -- V</span>
+              <button id="btnResetEnergy" class="btn btn-secondary admin-only" style="padding:2px 8px;font-size:0.72rem" data-tip="Reset penghitung kumulatif mAh, Wh, dan peak INA219 di NVS">Reset mAh/Wh</button>
+            </div>
+          </div>
+
           <div id="publicSummaryCard" class="card public-summary">
             <div class="card-head" style="margin-bottom:8px">
               <span class="label">RINGKASAN PERANGKAT &amp; LINGKUNGAN</span>

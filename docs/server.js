@@ -87,6 +87,7 @@ const state = {
   park: { on: false, deg: 90, darkS: 0, thrS: 300 },
   clk: { deg: 90, day: false, pct: 0, sMin: 360, eMin: 1080, bias: 0, maxB: 15 },
   astro: { el: 0, az: 90, eot: 0, eff: 100, w: 0, logE: 0, lat: -6.2, lon: 106.82, tz: 7, step: 4 },
+  ina: { ok: false, st: 'OFFLINE', busV: 0, loadV: 0, shuntMv: 0, ma: 0, avgMa: 0, peakMa: 0, w: 0, peakW: 0, soc: 0, mah: 0, wh: 0, minV: 0, maxV: 0, sagMv: 0, srv6Ma: 0, runH: 0, ovf: false },
   faults: [],
   faultHistory: {},
   events: [],
@@ -606,6 +607,17 @@ function parseEsp32SerialLine(line) {
           step: t.astro.step ?? 4
         };
       }
+      if (t.ina) {
+        state.ina = {
+          ok: !!t.ina.ok, st: t.ina.st || 'OFFLINE',
+          busV: t.ina.busV ?? 0, loadV: t.ina.loadV ?? 0, shuntMv: t.ina.shuntMv ?? 0,
+          ma: t.ina.ma ?? 0, avgMa: t.ina.avgMa ?? 0, peakMa: t.ina.peakMa ?? 0,
+          w: t.ina.w ?? 0, peakW: t.ina.peakW ?? 0,
+          soc: t.ina.soc ?? 0, mah: t.ina.mah ?? 0, wh: t.ina.wh ?? 0,
+          minV: t.ina.minV ?? 0, maxV: t.ina.maxV ?? 0, sagMv: t.ina.sagMv ?? 0,
+          srv6Ma: t.ina.srv6Ma ?? 0, runH: t.ina.runH ?? 0, ovf: !!t.ina.ovf
+        };
+      }
       if (!state.espOnline) {
         state.espOnline = true;
         state.lastOnlineChangeMs = Date.now();
@@ -874,7 +886,7 @@ const server = http.createServer(async (req, res) => {
       rawDiff: state.rawDiff, i2cAddresses: state.i2cAddresses, calibrated: state.calibrated,
       cal: { dark1: state.dark1, bright1: state.bright1, bih1: state.bih1, dark2: state.dark2, bright2: state.bright2, bih2: state.bih2 },
       ldr1: { ...state.ldr1, bih: state.bih1 }, ldr2: { ...state.ldr2, bih: state.bih2 },
-      servo: state.servo, sun: state.sun, park: state.park, clk: state.clk, astro: state.astro, faults: state.faults, events: state.events.slice(-80),
+      servo: state.servo, sun: state.sun, park: state.park, clk: state.clk, astro: state.astro, ina: state.ina, faults: state.faults, events: state.events.slice(-80),
       sessionStats: state.sessionStats,
       delta: state.delta, deadband: DEADBAND_PCT, decision: state.decision,
       explain: buildExplain(), checklist: buildChecklist(),

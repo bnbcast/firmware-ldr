@@ -9,7 +9,7 @@ import {
   lightArcToWorldPos,
   worldPosToLightArc,
   computeElectricalEstimate
-} from './docs/rig3d-math.js';
+} from './rig3d-math.js';
 
 test('servoDegToPanelTiltRad maps 90° to flat horizontal (0 rad), 15° to +68° left, and 165° to -68° right', () => {
   assert.equal(servoDegToPanelTiltRad(90, 0, false), 0);
@@ -146,7 +146,7 @@ import {
   HOTSPOT_WIRE_NET_MAP,
   computeSmartCameraOffset,
   computeWireFrameCamera
-} from './docs/rig3d-wiring.js';
+} from './rig3d-wiring.js';
 
 test('hardware pinout tables and front vertical stack match user physical rig (Watt Meter -> SCC -> Deck with Breadboard GND)', () => {
   assert.equal(GOOUUU_FRONT_PINS.length, 19);
@@ -378,12 +378,12 @@ import {
   checkoutStageInHistory,
   undoStageInHistory,
   redoStageInHistory
-} from './docs/rig3d-stages.js';
+} from './rig3d-stages.js';
 import {
   buildAllStageWireSpecs,
   getWireNetMetaForStage,
   getHotspotWireNetsForStage
-} from './docs/rig3d-wiring.js';
+} from './rig3d-wiring.js';
 
 test('BUILD_STAGES defines 5 ordered commits c1..c5 and c2 preserves XL4015 6V bench safety checklist', () => {
   assert.equal(MIN_BUILD_STAGE, 1);

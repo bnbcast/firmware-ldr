@@ -855,6 +855,49 @@ function renderStatus(d) {
     const sub = document.getElementById('pubPowerSub');
     if (sub) sub.textContent = `3V3 Sag ${d.pwr?.sagMv || 0} mV · I2C Err ${d.i2cErr || 0}`;
   }
+
+  // INA219 12V Power & VRLA Battery Card
+  const ina = d.ina;
+  if (document.getElementById('inaBusV')) {
+    if (!ina || !ina.ok) {
+      setPill('inaStatePill', 'inaStateText', 'st-neutral', 'INA219 TIDAK TERDETEKSI (0x40)');
+      document.getElementById('inaBusV').textContent = '-- V';
+      document.getElementById('inaMinMaxV').textContent = 'Cek I2C SDA=21/SCL=22 & VCC 3.3V';
+      document.getElementById('inaMa').textContent = '-- mA';
+      document.getElementById('inaPeakMa').textContent = 'Peak: -- mA · Shunt -- mV';
+      document.getElementById('inaW').textContent = '-- W';
+      document.getElementById('inaSrv6Ma').textContent = 'Peak: -- W · 6V≈-- mA';
+      document.getElementById('inaSoc').textContent = '--%';
+      document.getElementById('inaSocBar').style.width = '0%';
+      document.getElementById('inaRunH').textContent = 'Est. sisa: -- jam';
+      document.getElementById('inaCumTxt').textContent = 'Total lewat: -- mAh · -- Wh · Menunggu sensor INA219 (0x40)...';
+    } else {
+      const stMap = {
+        CHARGING: ['st-ok', 'CHARGING (ISI)'],
+        FLOAT:    ['st-ok', 'FLOAT (PENUH)'],
+        NORMAL:   ['st-ok', 'DISCHARGING'],
+        LOW:      ['st-warn', 'AKI LEMAH'],
+        CRITICAL: ['st-err', 'AKI KRITIS!'],
+        NO_12V:   ['st-warn', '12V MATI']
+      };
+      const [iCls, iLbl] = stMap[ina.st] || ['st-neutral', ina.st || 'OK'];
+      setPill('inaStatePill', 'inaStateText', iCls, iLbl);
+      document.getElementById('inaBusV').textContent = `${Number(ina.busV || 0).toFixed(2)} V`;
+      document.getElementById('inaMinMaxV').textContent = `Min/Max: ${Number(ina.minV || 0).toFixed(2)} / ${Number(ina.maxV || 0).toFixed(2)} V`;
+      document.getElementById('inaMa').textContent = `${ina.ma ?? 0} mA`;
+      document.getElementById('inaPeakMa').textContent = `Peak: ${ina.peakMa ?? 0} mA · Shunt ${Number(ina.shuntMv || 0).toFixed(1)} mV`;
+      document.getElementById('inaW').textContent = `${Number(ina.w || 0).toFixed(2)} W`;
+      document.getElementById('inaSrv6Ma').textContent = `Peak: ${Number(ina.peakW || 0).toFixed(2)} W · 6V≈${ina.srv6Ma ?? 0} mA`;
+      const soc = Math.max(0, Math.min(100, ina.soc ?? 0));
+      document.getElementById('inaSoc').textContent = `${soc}%`;
+      const bar = document.getElementById('inaSocBar');
+      bar.style.width = `${soc}%`;
+      bar.style.background = soc < 25 ? '#ff3b30' : (soc < 50 ? '#ff9f0a' : 'linear-gradient(90deg,#34c759,#30d158)');
+      document.getElementById('inaRunH').textContent = `Est. sisa: ${Number(ina.runH || 0).toFixed(1)} jam`;
+      document.getElementById('inaCumTxt').textContent =
+        `Total lewat: ${Number(ina.mah || 0).toFixed(1)} mAh · ${Number(ina.wh || 0).toFixed(2)} Wh · Rata²: ${ina.avgMa ?? 0} mA · 12V Sag: ${ina.sagMv ?? 0} mV · Load+: ${Number(ina.loadV || 0).toFixed(2)} V`;
+    }
+  }
   const elPubMov = document.getElementById('pubMoves');
   if (elPubMov) {
     elPubMov.textContent = `${d.servo?.moves || 0} step`;
@@ -1093,6 +1136,7 @@ function handleDirectTelem(j, transportLabel) {
     park: j.park || null,
     clk: j.clk || null,
     astro: j.astro || null,
+    ina: j.ina || null,
     rtc: {
       time: j.rtc?.t || '--',
       present: !!j.rtc?.p,
@@ -1454,6 +1498,13 @@ document.getElementById('clearLogBtn').addEventListener('click', () => { allLogs
 const clearEventsBtn = document.getElementById('clearEventsBtn');
 if (clearEventsBtn) {
   clearEventsBtn.addEventListener('click', () => { eventLog.length = 0; renderEventLog(); });
+}
+const btnResetEnergy = document.getElementById('btnResetEnergy');
+if (btnResetEnergy) {
+  btnResetEnergy.addEventListener('click', () => {
+    if (!isAdmin) return;
+    sendSerialCmd('energy reset');
+  });
 }
 const toggleEventsBtn = document.getElementById('toggleEventsBtn');
 if (toggleEventsBtn) {
