@@ -139,7 +139,7 @@ function renderSunDebug(d) {
     BOTH_SATURATED_EQUAL:['st-warn',    'MENTOK CAHAYA',     'Kedua LDR mentok jenuh oleh matahari terik dengan nilai sama — pasang sekat bayangan di antara LDR atau putar trimpot modul LM393.'],
     CLOCK_MODE:          ['st-ok',      'CLOCK (ASTRO RTC)', 'Mode CLOCK (NOAA Astro) aktif — panel mengikuti sudut matahari dari jam RTC (bebas gangguan bayangan/awan).'],
     MANUAL_MODE:         ['st-warn',    'MODE MANUAL',       'Cahaya terdeteksi, tapi servo sedang di mode MANUAL. Klik "AUTO (LDR)" / "CLOCK" / "HYBRID" untuk tracking otomatis.'],
-    SAFE_LOCKED:         ['st-err',     'SAFE-LOCK AKTIF',   'Cahaya terdeteksi, tapi PWM dikunci pasca BROWNOUT. Pastikan suplai 6V XL4015 & Common GND lalu klik AUTO TRACK / unlock.'],
+    SAFE_LOCKED:         ['st-err',     'SAFE-LOCK AKTIF',   d.ina?.stall ? 'Cahaya terdeteksi, tapi PWM dikunci oleh STALL PROTECT (arus 12V tinggi). Cek mekanik lalu klik AUTO / unlock.' : (Array.isArray(d.faults) && d.faults.includes('BROWNOUT_RESET') ? 'Cahaya terdeteksi, tapi PWM dikunci pasca BROWNOUT. Cek suplai 6V XL4015 lalu klik AUTO / unlock.' : 'Cahaya terdeteksi, tapi servo sedang dikunci (STOP PWM / Safe-Lock). Klik AUTO / unlock untuk membuka.')],
     AT_LIMIT:            ['st-warn',    'MENTOK BATAS AMAN', `Cahaya masih lebih terang di satu sisi, tapi servo sudah di batas aman (${d.servo?.min ?? 15}°–${d.servo?.max ?? 165}°).`],
     NIGHT_PARKED:        ['st-neutral', 'NIGHT-PARK AKTIF',  `Panel diparkir di ${d.park?.deg ?? 90}° (PWM OFF) menunggu matahari pagi. Otomatis bangun saat cahaya terdeteksi > 10 dtk.`],
     WIRING_FAULT:        ['st-err',     'CEK KABEL LDR',     'Sensor LDR mengalami error wiring/noise — tracking dihentikan sementara.']
@@ -153,11 +153,16 @@ function renderSunDebug(d) {
   metEl.textContent = `Lux: ${sun.lx1} / ${sun.lx2} lx · Exc: ${sun.e1} / ${sun.e2} · Selisih: ${sun.adv >= 0 ? '+' : ''}${sun.adv} (Ambang: ±${sun.thr})${parkInfo}`;
 }
 
+const recentEventDedupMap = new Map();
 function pushEvent(severity, category, message, customTime = null) {
   const now = Date.now();
   const key = `${severity}|${category}|${message}`;
-  if (!customTime && lastUiEventDedup.key === key && (now - lastUiEventDedup.ts) < 2500) return;
-  if (!customTime) lastUiEventDedup = { key, ts: now };
+  if (!customTime) {
+    const prevTs = recentEventDedupMap.get(key) || 0;
+    if ((now - prevTs) < 8000) return;
+    recentEventDedupMap.set(key, now);
+    if (recentEventDedupMap.size > 80) recentEventDedupMap.clear();
+  }
   eventLog.push({
     time: customTime || formatEventTime(now),
     severity: severity || 'INFO',
@@ -222,25 +227,37 @@ function setupHiDpiCanvas(canvas, fixedW, fixedH) {
 function estimateLightSource(p1, p2, servoDeg, invert, fwLight) {
   const maxPct = Math.max(p1 || 0, p2 || 0);
   if (maxPct <= 1 && !(fwLight && fwLight.deg >= 0)) {
-    return { active: false, deg: null, label: 'Gelap / Tidak Terdeteksi' };
+    return { active: false, deg: null, label: 'Gelap / Tidak Terdeteksi (0 lux)' };
   }
   const diff = (p1 || 0) - (p2 || 0);
   const dirSign = invert ? -1 : 1;
   const estDeg = (fwLight && typeof fwLight.deg === 'number' && fwLight.deg >= 0)
     ? fwLight.deg
     : Math.max(0, Math.min(180, Math.round((servoDeg ?? 90) + dirSign * (diff * 0.45))));
-  const dirTxt = estDeg < 65 ? 'Kiri' : (estDeg > 115 ? 'Kanan' : 'Tengah');
-  if (fwLight && typeof fwLight.lux === 'number' && fwLight.lux > 0) {
-    const luxStr = fwLight.lux >= 1000 ? `${(fwLight.lux / 1000).toFixed(1)}k lux` : `${fwLight.lux} lux`;
-    const distStr = fwLight.lux > 15000
-      ? 'Matahari Terik'
-      : (fwLight.cm > 0 ? `Est. ~${fwLight.cm} cm` : 'Jauh (>2 m)');
-    return { active: true, deg: estDeg, label: `${dirTxt} ~${estDeg}° · ${luxStr} · ${distStr}` };
+
+  // Consistent optical direction relative to LDR1 (Kiri) / LDR2 (Kanan) — never contradicts Keputusan!
+  const offDeg = (fwLight && typeof fwLight.offDeg === 'number') ? fwLight.offDeg : Math.round(diff * 0.45);
+  let sideTxt = 'Sejajar Panel';
+  if (offDeg >= 6) sideTxt = `Sisi LDR1 (+${offDeg}°)`;
+  else if (offDeg <= -6) sideTxt = `Sisi LDR2 (${offDeg}°)`;
+
+  if (fwLight && typeof fwLight.lux === 'number') {
+    const lux = fwLight.lux;
+    const luxStr = lux >= 1000 ? `${(lux / 1000).toFixed(1)}k lux` : `${lux} lux`;
+    const wm2 = (typeof fwLight.wm2 === 'number') ? fwLight.wm2 : (lux / 110);
+    const wm2Str = wm2 >= 10 ? `${Math.round(wm2)} W/m²` : `${wm2.toFixed(1)} W/m²`;
+    const regMap = {
+      DIRECT_SUN:   'Matahari Terik (∞)',
+      CLOUDY_SUN:   'Matahari Berawan (∞)',
+      OVERCAST_SKY: 'Langit Mendung (∞)',
+      INDOOR_LAMP:  'Ruangan / Lampu',
+      DIM_INDOOR:   'Ruangan Redup',
+      DARK:         'Gelap'
+    };
+    const regTxt = regMap[fwLight.reg] || (lux >= 5000 ? 'Matahari (∞)' : (lux >= 500 ? 'Langit Outdoor (∞)' : 'Cahaya Ruangan'));
+    return { active: true, deg: estDeg, label: `${sideTxt} (~${estDeg}°) · ${luxStr} (~${wm2Str}) · ${regTxt}` };
   }
-  const distTxt = maxPct > 80
-    ? 'Sangat Dekat (<15cm) / Terik'
-    : (maxPct > 45 ? 'Dekat (15–40cm) / Cerah' : (maxPct > 15 ? 'Sedang (40–100cm)' : 'Jauh (>1m) / Redup'));
-  return { active: true, deg: estDeg, label: `${dirTxt} ~${estDeg}° · ${distTxt}` };
+  return { active: true, deg: estDeg, label: `${sideTxt} (~${estDeg}°)` };
 }
 
 function drawServoGauge(deg, targetDeg, lightDeg = null) {
@@ -741,7 +758,9 @@ function renderStatus(d) {
   if (astroEl && d.astro) {
     const a = d.astro;
     const eotStr = `${a.eot >= 0 ? '+' : ''}${Number(a.eot || 0).toFixed(1)}m`;
-    astroEl.textContent = `El ${Number(a.el || 0).toFixed(1)}° · Az ${a.az ?? 90}° · EoT ${eotStr} · CosEff ${Number(a.eff ?? 100).toFixed(1)}% · w=${Number(a.w || 0).toFixed(2)} · lnR=${Number(a.logE || 0).toFixed(2)}`;
+    const aoiStr = (typeof a.aoi === 'number') ? ` · AOI ${a.aoi.toFixed(1)}°` : '';
+    const clrStr = (typeof a.clrWm2 === 'number' && a.clrWm2 > 0) ? ` · ClearSky ${a.clrWm2} W/m²` : '';
+    astroEl.textContent = `El ${Number(a.el || 0).toFixed(1)}° · Az ${a.az ?? 90}°${aoiStr} · CosEff ${Number(a.eff ?? 100).toFixed(1)}%${clrStr} · EoT ${eotStr} · w=${Number(a.w || 0).toFixed(2)} · lnR=${Number(a.logE || 0).toFixed(2)}`;
     const latInp = document.getElementById('geoLatInp');
     const lonInp = document.getElementById('geoLonInp');
     const stpInp = document.getElementById('cosStepInp');
@@ -881,42 +900,51 @@ function renderStatus(d) {
       setTxt('inaChgEffVal', '-- mnt · -- mWh/step');
       setTxt('inaSunYieldVal', '~-- W (~-- Wh)');
     } else {
+      const no12v = (ina.st === 'NO_12V' || Number(ina.busV || 0) < 5.0);
       const stMap = {
         CHARGING: ['st-ok', 'CHARGING (ISI)'],
         FLOAT:    ['st-ok', 'FLOAT (PENUH)'],
         NORMAL:   ['st-ok', 'DISCHARGING'],
         LOW:      ['st-warn', 'AKI LEMAH'],
         CRITICAL: ['st-err', 'AKI KRITIS!'],
-        NO_12V:   ['st-warn', '12V MATI']
+        NO_12V:   ['st-warn', 'AKI 12V OFF / BELUM COLOK']
       };
       let [iCls, iLbl] = stMap[ina.st] || ['st-neutral', ina.st || 'OK'];
-      if (ina.stall) { iCls = 'st-err'; iLbl = 'STALL PROTECT!'; }
-      else if (ina.bSave) { iCls = 'st-warn'; iLbl = 'LOW-BATT SAVE'; }
+      if (!no12v && ina.stall) { iCls = 'st-err'; iLbl = 'STALL PROTECT!'; }
+      else if (!no12v && ina.bSave) { iCls = 'st-warn'; iLbl = 'LOW-BATT SAVE'; }
       setPill('inaStatePill', 'inaStateText', iCls, iLbl);
       document.getElementById('inaBusV').textContent = `${Number(ina.busV || 0).toFixed(2)} V`;
-      document.getElementById('inaMinMaxV').textContent = `Min/Max: ${Number(ina.minV || 0).toFixed(2)} / ${Number(ina.maxV || 0).toFixed(2)} V`;
-      document.getElementById('inaMa').textContent = `${ina.ma ?? 0} mA`;
-      document.getElementById('inaPeakMa').textContent = `Peak: ${ina.peakMa ?? 0} mA · Shunt ${Number(ina.shuntMv || 0).toFixed(1)} mV`;
-      document.getElementById('inaW').textContent = `${Number(ina.w || 0).toFixed(2)} W`;
-      document.getElementById('inaSrv6Ma').textContent = `Peak: ${Number(ina.peakW || 0).toFixed(2)} W · 6V≈${ina.srv6Ma ?? 0} mA`;
+      document.getElementById('inaMinMaxV').textContent = no12v
+        ? 'Colok aki 12V / nyalakan LOAD SCC'
+        : `Min/Max: ${Number(ina.minV || 0).toFixed(2)} / ${Number(ina.maxV || 0).toFixed(2)} V`;
+      document.getElementById('inaMa').textContent = no12v ? '0 mA' : `${ina.ma ?? 0} mA`;
+      document.getElementById('inaPeakMa').textContent = no12v
+        ? 'Rail 12V belum aktif (< 5V)'
+        : `Peak: ${ina.peakMa ?? 0} mA · Shunt ${Number(ina.shuntMv || 0).toFixed(1)} mV`;
+      document.getElementById('inaW').textContent = no12v ? '0.00 W' : `${Number(ina.w || 0).toFixed(2)} W`;
+      document.getElementById('inaSrv6Ma').textContent = no12v
+        ? 'XL4015 6V belum aktif'
+        : `Peak: ${Number(ina.peakW || 0).toFixed(2)} W · 6V≈${ina.srv6Ma ?? 0} mA`;
       const soc = Math.max(0, Math.min(100, ina.soc ?? 0));
-      document.getElementById('inaSoc').textContent = `${soc}%`;
+      document.getElementById('inaSoc').textContent = no12v ? '--%' : `${soc}%`;
       const bar = document.getElementById('inaSocBar');
-      bar.style.width = `${soc}%`;
+      bar.style.width = no12v ? '0%' : `${soc}%`;
       bar.style.background = soc < 25 ? '#ff3b30' : (soc < 50 ? '#ff9f0a' : 'linear-gradient(90deg,#34c759,#30d158)');
-      document.getElementById('inaRunH').textContent = `Est. sisa: ${Number(ina.runH || 0).toFixed(1)} jam`;
+      const runH = Number(ina.runH || 0);
+      const runFmt = runH >= 48 ? `~${(runH / 24).toFixed(1)} hari` : `~${runH.toFixed(1)} jam`;
+      document.getElementById('inaRunH').textContent = no12v ? 'Menunggu aki 12V' : `Est. sisa: ${runFmt}`;
       document.getElementById('inaCumTxt').textContent =
-        `Total lewat: ${Number(ina.mah || 0).toFixed(1)} mAh · ${Number(ina.wh || 0).toFixed(2)} Wh · Rata²: ${ina.avgMa ?? 0} mA · 12V Sag: ${ina.sagMv ?? 0} mV · Load+: ${Number(ina.loadV || 0).toFixed(2)} V`;
+        `Total lewat: ${Number(ina.mah || 0).toFixed(1)} mAh · ${Number(ina.wh || 0).toFixed(2)} Wh · Rata²: ${no12v ? 0 : (ina.avgMa ?? 0)} mA · 12V Sag: ${ina.sagMv ?? 0} mV · Load+: ${Number(ina.loadV || 0).toFixed(2)} V`;
 
       const chgBadge = document.getElementById('inaChgBadge');
       if (chgBadge) {
-        chgBadge.textContent = ina.isChg ? 'SEDANG CAS' : 'TIDAK CAS';
-        chgBadge.className = `batt-badge ${ina.isChg ? 'batt-badge-chg' : 'batt-badge-idle'}`;
+        chgBadge.textContent = no12v ? '12V OFF' : (ina.isChg ? 'SEDANG CAS' : 'TIDAK CAS');
+        chgBadge.className = `batt-badge ${(!no12v && ina.isChg) ? 'batt-badge-chg' : 'batt-badge-idle'}`;
       }
       const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
       const needPct = ina.needPct ?? (100 - soc);
-      setTxt('inaNeedPctTxt', `+${needPct}%`);
-      setTxt('inaNeedWhTxt', `(~${Number(ina.needWh || 0).toFixed(1)} Wh)`);
+      setTxt('inaNeedPctTxt', no12v ? '--%' : `+${needPct}%`);
+      setTxt('inaNeedWhTxt', no12v ? '(aki 12V belum aktif)' : `(~${Number(ina.needWh || 0).toFixed(1)} Wh)`);
       setTxt('inaLastChgVal', ina.lastChg || '--');
       setTxt('inaDailyVal', `${Number(ina.tMah || 0).toFixed(1)} mAh · ${Number(ina.tWh || 0).toFixed(2)} Wh`);
       setTxt('inaChgEffVal', `${ina.chgMin ?? 0} mnt · ${Number(ina.mwhMv || 0).toFixed(1)} mWh/step`);
@@ -1256,7 +1284,11 @@ function handleDirectTelem(j, transportLabel) {
         status: (faults.includes('WRONG_DIRECTION_SUSPECTED') || faults.includes('SERVO_NO_RESPONSE') || srv.lock) ? 'err' : (srv.lim ? 'warn' : 'ok'),
         badge: srv.lock ? 'SAFE-LOCK' : (faults.includes('SERVO_NO_RESPONSE') ? 'NO RESPONSE' : `${srv.deg ?? 90}° (${srv.mode || 'AUTO'})`),
         detail: srv.lock
-          ? 'PWM dimatikan otomatis pasca BROWNOUT untuk cegah boot-loop. Cek output 6V XL4015 & Common GND lalu klik AUTO TRACK / servo unlock.'
+          ? (faults.includes('SERVO_STALL_PROTECT')
+            ? 'Servo dikunci oleh STALL PROTECT (arus 12V tinggi > 1.5 dtk). Cek mekanik macet lalu klik AUTO / servo unlock.'
+            : (faults.includes('BROWNOUT_RESET')
+              ? 'PWM dimatikan otomatis pasca BROWNOUT untuk cegah boot-loop. Cek output 6V XL4015 & Common GND lalu klik AUTO / servo unlock.'
+              : 'Servo dalam mode SAFE-LOCK (PWM OFF). Klik AUTO atau kirim "servo unlock" untuk membuka.'))
           : (faults.includes('SERVO_NO_RESPONSE')
             ? 'Servo MG996R tidak merespons saat AUTO! Cek kabel sinyal P18, output 6V XL4015, atau tuas macet.'
             : `Target ${srv.target ?? 90}° · Trim ${(srv.trim ?? 0) >= 0 ? '+' : ''}${srv.trim ?? 0}° · Fisik ${srv.phys ?? (srv.deg ?? 90)}° · Soft-start aktif`)

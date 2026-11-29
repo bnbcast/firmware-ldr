@@ -275,7 +275,7 @@
                 <div class="muted-sm">Target: <strong class="mono" id="servoTargetTxt">90°</strong> · Rentang: <strong class="mono" id="servoRangeTxt">15°–165°</strong> · Trim: <strong class="mono" id="servoTrimTxt">+0°</strong></div>
                 <div class="muted-sm" style="margin-top:4px">Keputusan: <strong id="dec">--</strong> (<span class="mono" id="knDelta">0%</span>)</div>
                 <div class="muted-sm" style="margin-top:4px">Estimasi Cahaya: <strong id="lightVectorTxt">Gelap / Tidak Terdeteksi</strong></div>
-                <div class="muted-sm" style="margin-top:2px;font-size:0.72rem;color:#86868b">*Perkiraan arah &amp; jarak berbasis intensitas LDR (bukan sensor jarak fisik).</div>
+                <div class="muted-sm" style="margin-top:2px;font-size:0.72rem;color:#86868b">*Sudut optik Lambertian dual-LDR &amp; radiometri CIE (110 lm/W); matahari = sumber jauh (∞).</div>
                 <div class="muted-sm" style="margin-top:4px">Sudut Jam RTC: <strong class="mono" id="clockTargetTxt">--°</strong></div>
                 <div class="muted-sm" style="margin-top:2px;font-size:0.74rem">Astro NOAA: <strong class="mono" id="astroPhysicsTxt">El --° · Az --° · Eff --%</strong></div>
                 <div class="muted-sm" style="margin-top:4px">Arah Invert: <strong id="servoInvTxt">Tidak</strong> · PWM: <strong id="servoPwmTxt">OFF</strong></div>
@@ -724,7 +724,7 @@
   </div>
 
   <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"></script>
-  <script src="./app.js?v=31"></script>
+  <script src="./app.js?v=33"></script>
   <script type="module" src="./rig3d.js?v=10"></script>
 </body>
 </html>

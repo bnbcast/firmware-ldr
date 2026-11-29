@@ -298,10 +298,14 @@ function buildChecklist() {
     status: (state.faults.includes('WRONG_DIRECTION_SUSPECTED') || state.servo.locked) ? 'err' : (state.servo.mode === 'AUTO' ? 'ok' : 'warn'),
     badge: state.servo.locked ? 'SAFE-LOCK (PWM OFF)' : `${state.servo.mode} · ${state.servo.deg}°`,
     detail: state.servo.locked
-      ? 'MG996R terkunci (PWM OFF) pasca BROWNOUT untuk mencegah boot-loop. Cek output 6V XL4015 & Common GND lalu kirim "servo unlock" atau "servo auto".'
+      ? (state.faults.includes('SERVO_STALL_PROTECT')
+        ? 'MG996R dikunci oleh STALL PROTECT (arus 12V tinggi > 1.5 dtk). Cek mekanik/tuas lalu kirim "servo unlock" atau klik AUTO.'
+        : (state.faults.includes('BROWNOUT_RESET')
+          ? 'MG996R terkunci (PWM OFF) pasca BROWNOUT untuk mencegah boot-loop. Cek output 6V XL4015 & Common GND lalu kirim "servo unlock".'
+          : 'MG996R dalam mode SAFE-LOCK (PWM OFF). Klik AUTO atau kirim "servo unlock" untuk membuka.'))
       : (state.faults.includes('WRONG_DIRECTION_SUSPECTED')
         ? 'PERINGATAN: Arah servo kemungkinan terbalik! Klik tombol "Balik Arah Servo".'
-        : `Target=${state.servo.target}° | Invert=${state.servo.invert ? 'Ya' : 'Tidak'} | Batas aman 15°–165° (90° datar).`)
+        : `Target=${state.servo.target}° | Invert=${state.servo.invert ? 'Ya' : 'Tidak'} | Batas aman ${state.servo.min ?? 15}°–${state.servo.max ?? 165}° (${state.servo.ctr ?? 90}° datar).`)
   });
 
   items.push({
@@ -603,7 +607,8 @@ function parseEsp32SerialLine(line) {
       if (t.astro) {
         state.astro = {
           el: t.astro.el ?? 0, az: t.astro.az ?? 90, eot: t.astro.eot ?? 0,
-          eff: t.astro.eff ?? 100, w: t.astro.w ?? 0, logE: t.astro.logE ?? 0,
+          eff: t.astro.eff ?? 100, aoi: t.astro.aoi ?? 0, clrWm2: t.astro.clrWm2 ?? 0,
+          w: t.astro.w ?? 0, logE: t.astro.logE ?? 0,
           lat: t.astro.lat ?? -6.2, lon: t.astro.lon ?? 106.82, tz: t.astro.tz ?? 7,
           step: t.astro.step ?? 4
         };

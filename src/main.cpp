@@ -67,8 +67,8 @@
 // 1. Hardware Pins & Configuration Constants
 // ============================================================================
 namespace Config {
-constexpr const char* FIRMWARE_VERSION = "0.5.8-batt-charge-track";
-constexpr const char* PROJECT_NAME     = "Solar Tracker ESP32 + Battery & UPS Analytics";
+constexpr const char* FIRMWARE_VERSION = "0.5.9-physics-opt";
+constexpr const char* PROJECT_NAME     = "Solar Tracker ESP32 + Optical & Solar Physics";
 
 constexpr uint8_t PIN_LDR1_AO   = 34; // ADC1_CH6 (input-only, WiFi-safe)
 constexpr uint8_t PIN_LDR2_AO   = 35; // ADC1_CH7 (input-only, WiFi-safe)
@@ -774,7 +774,10 @@ static int      gCosineStepDeg  = 4;        // Lambert cos(4 deg)=99.76% -> save
 static float    gAstroElevDeg   = 0.0f;     // True solar elevation above horizon (deg)
 static float    gAstroAzDeg     = 90.0f;    // True solar azimuth 0=N, 90=E, 180=S, 270=W (deg)
 static float    gAstroEotMin    = 0.0f;     // Equation of Time (minutes)
-static float    gAstroCosEffPct = 100.0f;   // Lambert cosine capture efficiency (%)
+static float    gAstroCosEffPct = 100.0f;   // True 3D Lambert cosine capture efficiency (%)
+static float    gAstroAoiDeg    = 0.0f;     // True 3D Angle of Incidence between Sun & Panel Normal (deg)
+static float    gClearSkyWm2    = 0.0f;     // Kasten-Young Air-Mass + Meinel clear-sky POA irradiance (W/m2)
+static float    gLdrIrrWm2      = 0.0f;     // Measured CIE radiometric irradiance from LDR Lux (W/m2)
 static float    gFusionWeight   = 0.0f;     // Complementary fusion confidence w in [0..1]
 static float    gLdrLogErr      = 0.0f;     // Weber-Fechner log-ratio error ln(R2/R1)
 static float    gPrevLogErr     = 0.0f;
@@ -807,8 +810,9 @@ struct Ina219Monitor {
     float    peakW        = 0.0f;   // Peak power spike captured (W)
     float    minBusV      = 0.0f;   // Lowest 12V bus voltage seen
     float    maxBusV      = 0.0f;   // Highest 12V bus voltage seen
-    float    idleBaseV    = 0.0f;   // Idle 12V baseline for 12V rail sag calculation
-    int      sagMv        = 0;      // Worst 12V rail sag during load (mV)
+    float    idleBaseV      = 0.0f;   // Idle 12V baseline for 12V rail sag calculation
+    float    vocEma         = 0.0f;   // I*R compensated open-circuit voltage EMA for stable VRLA SoC
+    int      sagMv          = 0;      // Worst 12V rail sag during load (mV)
     float    totalMah       = 0.0f;   // Cumulative charge passed through INA219 (mAh)
     float    totalWh        = 0.0f;   // Cumulative energy passed through INA219 (Wh)
     uint8_t  todayDay       = 0;      // RTC day-of-month for daily midnight reset
@@ -828,7 +832,7 @@ struct Ina219Monitor {
     int      needFullPct    = 100;    // Remaining % needed to reach 100% full
     float    needFullWh     = 0.0f;   // Estimated Wh needed to reach 100% usable capacity
     bool     isCharging     = false;  // True when CHARGING or FLOAT
-    char     lastChgStr[20] = "--";   // Last RTC timestamp (YYYY-MM-DD HH:MM:SS) when charging
+    char     lastChgStr[28] = "--";   // Last RTC timestamp (YYYY-MM-DD HH:MM:SS) when charging
     int      estServo6vMa   = 0;      // Estimated 6V-side MG996R current (mA)
     float    estRunH        = 0.0f;   // Estimated remaining runtime (hours @ 50% DoD = 11Ah)
     uint32_t sampleCount    = 0;
@@ -932,29 +936,25 @@ struct Ina219Monitor {
         ovf = (rawBus & 0x0001) != 0;
         busV = static_cast<float>(rawBus >> 3) * 0.004f;
         shuntMv = static_cast<float>(static_cast<int16_t>(rawShunt)) * 0.01f;
-        loadV = busV + (shuntMv / 1000.0f);
         // Guard against floating shunt noise when 12V rail is disconnected / OFF (< 5.0V)
         bool railOn = (busV >= 5.0f);
         if (!railOn) {
+            shuntMv = 0.0f;
+            loadV = busV;
             currentMa = 0.0f;
             powerW = 0.0f;
+            avgMa = 0.0f;
             ovf = false;
         } else {
+            loadV = busV + (shuntMv / 1000.0f);
             // Compute current directly from shuntMv / 0.1 ohm (= shuntMv * 10 mA) for noise-free signed precision
             currentMa = shuntMv * 10.0f;
             if (fabsf(currentMa) < 1.5f) currentMa = 0.0f; // kill sub-1.5mA zero offset jitter
             powerW = busV * fabsf(currentMa) / 1000.0f;
-        }
-
-        if (sampleCount == 0) {
-            avgMa = fabsf(currentMa);
-            minBusV = busV;
-            maxBusV = busV;
-            idleBaseV = busV;
-        } else {
-            avgMa = (avgMa * 0.85f) + (fabsf(currentMa) * 0.15f);
-            if (busV > 1.0f && (minBusV <= 0.1f || busV < minBusV)) minBusV = busV;
+            if (minBusV < 5.0f || busV < minBusV) minBusV = busV;
             if (busV > maxBusV) maxBusV = busV;
+            avgMa = (sampleCount == 0 || avgMa <= 0.1f) ? fabsf(currentMa) : ((avgMa * 0.85f) + (fabsf(currentMa) * 0.15f));
+            if (idleBaseV < 5.0f) idleBaseV = busV;
         }
         ++sampleCount;
 
@@ -980,20 +980,27 @@ struct Ina219Monitor {
         }
         mwhPerMove = (moveCount > 0) ? ((todayWh * 1000.0f) / static_cast<float>(moveCount)) : 0.0f;
 
-        // 12V VRLA State of Charge & Charge/Discharge State
-        socPct = estimateVrlaSoc(busV);
-        if (busV < 5.0f) {
+        // 12V VRLA State of Charge (I*R compensated & EMA-smoothed Voc) & Charge/Discharge State
+        if (!railOn) {
+            vocEma = 0.0f;
+            socPct = 0;
             battState = "NO_12V";
-        } else if (busV >= 13.45f) {
-            battState = "CHARGING";
-        } else if (busV >= 12.95f) {
-            battState = "FLOAT";
-        } else if (busV >= 12.15f) {
-            battState = "NORMAL";
-        } else if (busV >= 11.75f) {
-            battState = "LOW";
         } else {
-            battState = "CRITICAL";
+            // Compensate ~0.15 ohm series path resistance (VRLA internal R + SCC MOSFET + wiring)
+            float vocInst = busV + (fabsf(currentMa) / 1000.0f) * 0.15f;
+            vocEma = (vocEma < 5.0f) ? vocInst : (vocEma * 0.90f + vocInst * 0.10f);
+            socPct = estimateVrlaSoc(vocEma);
+            if (busV >= 13.45f) {
+                battState = "CHARGING";
+            } else if (busV >= 12.95f) {
+                battState = "FLOAT";
+            } else if (vocEma >= 12.15f) {
+                battState = "NORMAL";
+            } else if (vocEma >= 11.75f) {
+                battState = "LOW";
+            } else {
+                battState = "CRITICAL";
+            }
         }
 
         // Accumulate daily charging duration (CHARGING or FLOAT state) & record last charge timestamp
@@ -1017,9 +1024,10 @@ struct Ina219Monitor {
             lastChgTickMs = 0;
         }
 
-        // Physics-based Estimated Solar Yield (20W mono panel from live Lux + Lambert cosEff)
-        if (sunDetected && maxLux > 20UL) {
-            float irrFactor = fminf(1.0f, static_cast<float>(maxLux) / 65000.0f);
+        // Physics-based Estimated Solar Yield (20W STC @ 1000 W/m2, CIE daylight efficacy 110 lm/W, 3D cos(AOI))
+        if (sunDetected && maxLux >= 50UL) {
+            float irrWm2 = static_cast<float>(maxLux) / 110.0f;
+            float irrFactor = fminf(1.0f, irrWm2 / 1000.0f);
             float cosFactor = fmaxf(0.0f, fminf(1.0f, cosEffPct / 100.0f));
             estSunW = 20.0f * irrFactor * cosFactor;
         } else {
@@ -1092,7 +1100,7 @@ struct UpsEstimator {
     int      pct          = 100;
     int      needFullPct  = 0;
     float    remH         = 19.0f;
-    char     lastFullStr[20] = "--";
+    char     lastFullStr[28] = "--";
     uint32_t lastTickMs   = 0;
 
     void markFull(bool rtcValid) {
@@ -2073,18 +2081,23 @@ static void ensureNetworkAndMqtt() {
 // ============================================================================
 static float gLuxEma = 0.0f;
 
-// Physics-based Lux (LM393 10k pull-up + GL5528 curve) & Light Source Angle/Proximity estimator
-static uint32_t estimateLuxFromMv(uint16_t mv, bool brightIsHigh) {
+// Physics-based Lux (LM393 10k pull-up + GL5537/GL5539 power-law curve: E = 10 * (R10/R_LDR)^(1/gamma))
+// Handles ESP32 ADC1 11dB saturation ceiling (~3145mV @ raw=4095) so true dark reads 0 lux (not 4 lux!)
+static uint32_t estimateLuxFromMv(uint16_t mv, bool brightIsHigh, uint16_t raw = 2048) {
+    if ((!brightIsHigh && raw >= 4090) || (brightIsHigh && raw <= 5)) return 0;
     constexpr float VCC_MV = 3300.0f;
+    constexpr float R_REF  = 10000.0f; // 10k pull-up resistor on 4-pin LM393 LDR module
+    constexpr float R_10LX = 75000.0f; // Typical GL5537/GL5539 resistance at 10 lux (~75k ohm)
+    constexpr float INV_GAMMA = 1.389f; // 1 / gamma (gamma ~ 0.72)
     float v = static_cast<float>(mv);
     if (v < 15.0f) v = 15.0f;
     if (v > 3250.0f) v = 3250.0f;
     float rLdr = brightIsHigh
-        ? (10000.0f * (VCC_MV - v) / v)
-        : (10000.0f * v / (VCC_MV - v));
-    if (rLdr < 50.0f) rLdr = 50.0f;
-    float lux = powf(500000.0f / rLdr, 1.4f);
-    if (lux > 100000.0f) lux = 100000.0f;
+        ? (R_REF * (VCC_MV - v) / v)
+        : (R_REF * v / (VCC_MV - v));
+    if (rLdr < 60.0f) rLdr = 60.0f;
+    float lux = 10.0f * powf(R_10LX / rLdr, INV_GAMMA);
+    if (lux > 120000.0f) lux = 120000.0f;
     return static_cast<uint32_t>(lux + 0.5f);
 }
 
@@ -2113,8 +2126,8 @@ static uint32_t gLastSunLogMs = 0;
 
 static SunDiag evaluateSunTracking(bool logTransitions = false) {
     SunDiag s;
-    s.lux1 = estimateLuxFromMv(gLdr1.mv, gBih1);
-    s.lux2 = estimateLuxFromMv(gLdr2.mv, gBih2);
+    s.lux1 = estimateLuxFromMv(gLdr1.mv, gBih1, gLdr1.raw);
+    s.lux2 = estimateLuxFromMv(gLdr2.mv, gBih2, gLdr2.raw);
 
     bool wireBad = (gLdr1.health == SensorHealth::CHECK_WIRING || gLdr2.health == SensorHealth::CHECK_WIRING);
     if (wireBad) {
@@ -2385,27 +2398,40 @@ static int computeClockTargetDeg(bool* outDay = nullptr, int* outPct = nullptr) 
         return p;
     }
 
-    // 5. True Solar Hour-Angle projection (includes Equation of Time & site longitude!)
+    // 5. Optimal Single-Axis Horizontal Tracker Tilt:
+    //    - Default astro schedule: NREL Marion & Dobos (2013) 3D vector projection:
+    //      theta_opt = atan2(-sin(az) * cos(el), sin(el)) -> East (<0) in morning, West (>0) in afternoon
+    //    - Custom schedule: linear mapping across [gClockStartMin..gClockEndMin]
     float frac;
+    float fDeg;
     if (customSched) {
         float nowSec = hourF * 3600.0f;
         float sSec = static_cast<float>(gClockStartMin) * 60.0f;
         float eSec = static_cast<float>(gClockEndMin) * 60.0f;
         frac = (eSec > sSec + 60.0f) ? ((nowSec - sSec) / (eSec - sSec)) : 0.5f;
+        if (frac < 0.0f) frac = 0.0f;
+        if (frac > 1.0f) frac = 1.0f;
+        float span = static_cast<float>(gServo.maxDeg - gServo.minDeg);
+        fDeg = gServo.invert
+            ? (static_cast<float>(gServo.maxDeg) - frac * span)
+            : (static_cast<float>(gServo.minDeg) + frac * span);
     } else {
-        // Astronomical sunrise-to-sunset hour angle (-90 deg -> +90 deg)
+        float azRad = azDeg * D2R;
+        float optTiltDeg = atan2f(-sinf(azRad) * cosf(elRad), fmaxf(0.01f, sinEl)) * R2D;
+        // Clamp optimal tilt to mechanical half-span around centerDeg()
+        float halfSpan = static_cast<float>(gServo.maxDeg - gServo.minDeg) * 0.5f;
+        if (optTiltDeg < -halfSpan) optTiltDeg = -halfSpan;
+        if (optTiltDeg >  halfSpan) optTiltDeg =  halfSpan;
+        float dirSign = gServo.invert ? -1.0f : 1.0f;
+        fDeg = static_cast<float>(gServo.centerDeg()) + dirSign * optTiltDeg;
         frac = (haDeg + 90.0f) / 180.0f;
+        if (frac < 0.0f) frac = 0.0f;
+        if (frac > 1.0f) frac = 1.0f;
     }
-    if (frac < 0.0f) frac = 0.0f;
-    if (frac > 1.0f) frac = 1.0f;
     if (outDay) *outDay = true;
     if (outPct) *outPct = static_cast<int>(frac * 100.0f + 0.5f);
 
-    float span = static_cast<float>(gServo.maxDeg - gServo.minDeg);
-    float fDeg = gServo.invert
-        ? (static_cast<float>(gServo.maxDeg) - frac * span)
-        : (static_cast<float>(gServo.minDeg) + frac * span);
-    int deg = static_cast<int>(fDeg + 0.5f);
+    int deg = static_cast<int>(roundf(fDeg));
     if (deg < gServo.minDeg) deg = gServo.minDeg;
     if (deg > gServo.maxDeg) deg = gServo.maxDeg;
     return deg;
@@ -2415,11 +2441,37 @@ static void updateClockAndHybrid(uint32_t now) {
     bool prevDay = gClockDay;
     gClockDeg = computeClockTargetDeg(&gClockDay, &gClockPct);
 
-    // Always update live Physics diagnostics (Weber-Fechner log-ratio, Lambert cosine efficiency, fusion weight)
+    // Always update live Physics diagnostics:
+    // 1. Weber-Fechner log-ratio error ln(R2/R1)
     gLdrLogErr = computeLdrLogError();
-    float errDeg = fabsf(static_cast<float>(gServo.currentDeg - gClockDeg));
-    float cosVal = cosf(errDeg * 0.01745329252f);
-    gAstroCosEffPct = (cosVal > 0.0f) ? (cosVal * 100.0f) : 0.0f;
+
+    // 2. True 3D Vector Dot-Product Angle of Incidence (AOI) & Lambert Cosine Capture Efficiency
+    //    Sun unit vector: s = (cos(el)*(-sin(az)), cos(el)*cos(az), sin(el)) [X=West, Y=North, Z=Zenith]
+    //    Panel normal:    n = (sin(beta), 0, cos(beta)) where beta = tilt from zenith toward West
+    if (gRtcPresent && gRtcPlausible && gAstroElevDeg > 0.5f) {
+        constexpr float D2R = 0.01745329252f;
+        constexpr float R2D = 57.2957795131f;
+        float elRad = gAstroElevDeg * D2R;
+        float azRad = gAstroAzDeg * D2R;
+        float dirSign = gServo.invert ? -1.0f : 1.0f;
+        float betaRad = static_cast<float>(gServo.currentDeg - gServo.centerDeg()) * dirSign * D2R;
+        float cosAoi = cosf(elRad) * (-sinf(azRad)) * sinf(betaRad) + sinf(elRad) * cosf(betaRad);
+        if (cosAoi < 0.0f) cosAoi = 0.0f;
+        if (cosAoi > 1.0f) cosAoi = 1.0f;
+        gAstroCosEffPct = cosAoi * 100.0f;
+        gAstroAoiDeg = acosf(cosAoi) * R2D;
+
+        // 3. Kasten-Young (1989) Air-Mass & Meinel Clear-Sky Plane-of-Array Irradiance (W/m2)
+        float amDen = sinf(elRad) + 0.50572f * powf(gAstroElevDeg + 6.07995f, -1.6364f);
+        float am = (amDen > 0.02f) ? (1.0f / amDen) : 38.0f;
+        if (am > 38.0f) am = 38.0f;
+        float dni = 1361.0f * powf(0.7f, powf(am, 0.678f));
+        gClearSkyWm2 = dni * cosAoi;
+    } else {
+        gAstroCosEffPct = 0.0f;
+        gAstroAoiDeg = 90.0f;
+        gClearSkyWm2 = 0.0f;
+    }
 
     uint32_t maxLux = (gSunDiag.lux1 > gSunDiag.lux2) ? gSunDiag.lux1 : gSunDiag.lux2;
     float maxSd = (gLdr1.sd > gLdr2.sd) ? gLdr1.sd : gLdr2.sd;
@@ -2564,29 +2616,46 @@ static void publishStructuredTelemetry() {
     doc["dec"]   = decisionToString(dec);
     doc["delta"] = delta;
 
-    // Physics-based Light Source Vector (Normalized Lux Ratio Angle + Ambient-Subtracted EMA Lux + Inverse-Square Distance)
-    uint32_t lux1 = estimateLuxFromMv(gLdr1.mv, gBih1);
-    uint32_t lux2 = estimateLuxFromMv(gLdr2.mv, gBih2);
+    // Physics-based Optical Light Vector:
+    // 1. Calibrated GL5537/GL5539 Lux (0 lux at dark ceiling) + CIE Daylight Radiometry (110 lm/W -> W/m2)
+    // 2. Closed-form Lambertian Dual-LDR Angle Solver: dTheta = atan((1/tan(35 deg)) * (E1 - E2)/(E1 + E2))
+    uint32_t lux1 = estimateLuxFromMv(gLdr1.mv, gBih1, gLdr1.raw);
+    uint32_t lux2 = estimateLuxFromMv(gLdr2.mv, gBih2, gLdr2.raw);
     uint32_t rawPeakLux = (lux1 > lux2) ? lux1 : lux2;
     if (gLuxEma <= 0.1f) gLuxEma = static_cast<float>(rawPeakLux);
     else gLuxEma = (gLuxEma * 0.65f) + (static_cast<float>(rawPeakLux) * 0.35f);
     uint32_t smoothLux = static_cast<uint32_t>(gLuxEma + 0.5f);
+    gLdrIrrWm2 = gLuxEma / 110.0f; // CIE daylight luminous efficacy ~110 lm/W
 
-    // Subtract ambient dark floor (~4 lux) for cleaner inverse-square distance
-    float netLux = (gLuxEma > 4.0f) ? (gLuxEma - 4.0f) : 0.0f;
     int maxPct = (gLdr1.pct > gLdr2.pct) ? gLdr1.pct : gLdr2.pct;
     int dirSign = gServo.invert ? -1 : 1;
-    // Normalized lux contrast ratio (-1.0..+1.0) works consistently across dim indoor AND bright outdoor light
     float luxSum = static_cast<float>(lux1 + lux2);
-    float luxRatio = (luxSum > 10.0f) ? (static_cast<float>(static_cast<int32_t>(lux1) - static_cast<int32_t>(lux2)) / luxSum) : 0.0f;
-    int estDeg = gServo.currentDeg + static_cast<int>(dirSign * (luxRatio * 45.0f));
+    float luxRatio = (luxSum > 4.0f) ? (static_cast<float>(static_cast<int32_t>(lux1) - static_cast<int32_t>(lux2)) / luxSum) : 0.0f;
+    // Exact Lambertian sensor geometry (baffle/viewing half-angle alpha = 35 deg -> 1/tan(35) = 1.4281)
+    float offDegF = atanf(1.428148f * luxRatio) * 57.2957795f;
+    if (offDegF >  55.0f) offDegF =  55.0f;
+    if (offDegF < -55.0f) offDegF = -55.0f;
+    int offDeg = static_cast<int>(roundf(offDegF));
+    int estDeg = gServo.currentDeg + (dirSign * offDeg);
     if (estDeg < 0) estDeg = 0;
     if (estDeg > 180) estDeg = 180;
-    uint16_t estCm = (netLux >= 12.0f) ? static_cast<uint16_t>(fminf(500.0f, 520.0f / sqrtf(netLux))) : 0;
+
+    // Photometric Regime Classification (IEC/CIE standard — sunlight is far-field at 1 AU, never fake cm!)
+    const char* lightReg = "DARK";
+    if (smoothLux >= 30000UL)      lightReg = "DIRECT_SUN";
+    else if (smoothLux >= 5000UL)  lightReg = "CLOUDY_SUN";
+    else if (smoothLux >= 500UL)   lightReg = "OVERCAST_SKY";
+    else if (smoothLux >= 80UL)    lightReg = "INDOOR_LAMP";
+    else if (smoothLux >= 5UL)     lightReg = "DIM_INDOOR";
+
+    bool lightVisible = (maxPct > 1 || smoothLux >= 5UL);
     JsonObject jl = doc["light"].to<JsonObject>();
-    jl["lux"] = smoothLux;
-    jl["deg"] = (maxPct > 1) ? estDeg : -1;
-    jl["cm"]  = (maxPct > 1) ? estCm : 0;
+    jl["lux"]    = smoothLux;
+    jl["wm2"]    = static_cast<int>(roundf(gLdrIrrWm2 * 10.0f)) / 10.0f;
+    jl["deg"]    = lightVisible ? estDeg : -1;
+    jl["offDeg"] = lightVisible ? offDeg : 0; // >0 = LDR1 side, <0 = LDR2 side
+    jl["reg"]    = lightReg;
+    jl["cm"]     = 0; // Far-field/radiometric mode (no misleading cm for sun/ambient)
 
     JsonObject jr = doc["rtc"].to<JsonObject>();
     jr["t"] = rtcStr; jr["p"] = gRtcPresent; jr["r"] = gRtcRunning; jr["ok"] = gRtcPlausible;
@@ -2641,7 +2710,9 @@ static void publishStructuredTelemetry() {
     jas["el"]   = static_cast<int>(roundf(gAstroElevDeg * 10.0f)) / 10.0f;
     jas["az"]   = static_cast<int>(roundf(gAstroAzDeg));
     jas["eot"]  = static_cast<int>(roundf(gAstroEotMin * 10.0f)) / 10.0f;
-    jas["eff"]  = static_cast<int>(roundf(gAstroCosEffPct * 10.0f)) / 10.0f;
+    jas["eff"]    = static_cast<int>(roundf(gAstroCosEffPct * 10.0f)) / 10.0f;
+    jas["aoi"]    = static_cast<int>(roundf(gAstroAoiDeg * 10.0f)) / 10.0f;
+    jas["clrWm2"] = static_cast<int>(roundf(gClearSkyWm2));
     jas["w"]    = static_cast<int>(roundf(gFusionWeight * 100.0f)) / 100.0f;
     jas["logE"] = static_cast<int>(roundf(gLdrLogErr * 100.0f)) / 100.0f;
     jas["lat"]  = static_cast<int>(roundf(gGeoLat * 100.0f)) / 100.0f;
@@ -2715,10 +2786,13 @@ static void publishStructuredTelemetry() {
 
     JsonArray faults = doc["faults"].to<JsonArray>();
     if (gBrownoutDetected) faults.add("BROWNOUT_RESET");
-    if (gServo.safeLock) faults.add("SERVO_BROWNOUT_LOCK");
+    if (gServo.safeLock && !gIna.stallTripped) {
+        faults.add(gBrownoutDetected ? "SERVO_BROWNOUT_LOCK" : "SERVO_SAFE_LOCK");
+    }
     if (gLastSagMv >= 40) faults.add("RAIL_3V3_SAG");
     if (gEmiDeltaSd >= 35) faults.add("SERVO_EMI_NOISE");
     if (gIna.present) {
+        if (gIna.busV < 5.0f) faults.add("NO_12V_RAIL");
         if (gIna.stallTripped) faults.add("SERVO_STALL_PROTECT");
         if (gIna.battSaveMode) faults.add("BATT_SAVE_PARK");
         if (gIna.battCrit) faults.add("BATT_CRITICAL");
