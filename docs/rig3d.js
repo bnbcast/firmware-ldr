@@ -44,14 +44,16 @@ import {
   redoStageInHistory
 } from './rig3d-stages.js';
 
-const STAGE_STORAGE_KEY = 'solartracker_rig3d_stage_v1';
+const STAGE_STORAGE_KEY = 'solartracker_rig3d_stage_v2';
 
 const CAMERA_PRESETS = {
   overview:   { pos: [1.30, 1.86, 2.48],   target: [0.06, 0.80, 0.06] },
   front:      { pos: [0.08, 1.12, 2.32],   target: [0.05, 0.94, 0.06] },
   watt_scc:   { pos: [0.04, 1.02, 0.62],   target: [0.02, 1.00, 0.05] },
   ina219:     { pos: [-0.306, 0.782, 0.218], target: [-0.306, 0.623, 0.118] },
+  ina219_pv:  { pos: [0.032, 0.785, 0.200], target: [0.032, 0.623, 0.097] },
   xl4015:     { pos: [-0.215, 0.80, 0.25], target: [-0.215, 0.625, 0.118] },
+  xl4015_2:   { pos: [0.285, 0.805, 0.258], target: [0.285, 0.625, 0.121] },
   breadboard: { pos: [-0.042, 0.80, 0.26], target: [-0.042, 0.625, 0.126] },
   perfboard:  { pos: [-0.170, 0.90, 0.36], target: [-0.170, 0.622, 0.123] },
   esp_pins:   { pos: [0.165, 0.78, 0.24],  target: [0.160, 0.628, 0.118] },
@@ -68,9 +70,11 @@ const MACRO_PRESET_GROUPS = {
   tiny_rtc: 'esp',
   ups_switch: 'ups',
   ina219: 'ina219',
+  ina219_pv: 'ina219_pv',
   breadboard: 'breadboard',
   perfboard: 'perfboard',
   xl4015: 'xl4015',
+  xl4015_2: 'xl4015_2',
   ups: 'ups',
   ldr: 'ldr',
   watt_scc: 'watt_scc'
@@ -80,37 +84,47 @@ const HOTSPOT_META = {
   panel: {
     title: 'Panel Surya Monokristalin (Fleksibel)',
     preset: 'front',
-    wiring: 'Menghadap sisi depan (+Z) searah Watt Meter & SCC · Flip Single-Axis 15° ↔ 90° ↔ 165° → JBox → Watt Meter'
+    wiring: 'Menghadap sisi depan (+Z) searah Watt Meter & SCC · Flip Single-Axis 15° ↔ 90° ↔ 165° → JBox → Watt Meter (~18–25V Voc)'
   },
   wattmeter: {
     title: 'Watt Meter Digital Biru (0–60V / 0–100A)',
     preset: 'watt_scc',
-    wiring: 'Posisi depan atas (di atas SCC): SOURCE (+/−) dari Panel Surya → LOAD (+/−) turun ke Terminal +PV− SCC'
+    wiring: 'Posisi depan atas (di atas SCC): SOURCE (+/−) dari Panel Surya (~18–25V) → LOAD (+/−) ke XL4015 #2 (c8) atau langsung ke SCC (c1–c7)'
   },
   scc: {
     title: 'Solar Charge Controller PWM Biru',
     preset: 'watt_scc',
-    wiring: 'Posisi depan tengah (di bawah Watt Meter): +PV− (dari Watt Meter) · +BAT− (Aki INCOE 12V) · LOAD+ → INA219 VIN+ · LOAD− → XL4015 IN−'
+    wiring: 'Posisi depan tengah (di bawah Watt Meter): +PV− (dari INA219 #2 & XL4015 #2 di c8) · +BAT− (Aki INCOE 12.6V) · LOAD+ → INA219 #1 VIN+ · LOAD− → XL4015 #1 IN−'
   },
   ina219: {
-    title: 'INA219 DC Current/Voltage Sensor (0x40)',
+    title: 'INA219 #1 Sensor Beban 12V (0x40)',
     preset: 'ina219',
-    wiring: 'Jalur ukur 12V: SCC LOAD+ → VIN+ → Shunt R100 (0.1Ω) → VIN− → XL4015 IN+. Suplai & I2C: VCC→3.3V · GND→Common GND · SDA→GPIO21 · SCL→GPIO22.'
+    wiring: 'Jalur ukur 12.6V: SCC LOAD+ → VIN+ → Shunt R100 (0.1Ω) → VIN− → XL4015 #1 IN+. Suplai & I2C: VCC→3.3V · GND→Common GND · SDA→GPIO21 · SCL→GPIO22.'
+  },
+  ina219_pv: {
+    title: 'INA219 #2 Sensor Panel Surya PV (0x41 · A0 Disolder)',
+    preset: 'ina219_pv',
+    wiring: 'Tahap c8: WAJIB solder pad A0 → alamat 0x41! XL4015 #2 OUT+ (~17.0V aman <26V) → VIN+ → Shunt R100 → VIN− → SCC PV+. Logika: VCC→3V · GND→Aux GND · SCL→D22 · SDA→D21. JANGAN sambung PV− ke GND ESP32!'
   },
   xl4015: {
-    title: 'XL4015 CC/CV 5A (Merah)',
+    title: 'XL4015 #1 Servo Buck (12.6V → 6.5V)',
     preset: 'xl4015',
-    wiring: 'IN+ dari INA219 VIN− (12V), IN− dari SCC LOAD− → atur 6V → OUT+ ke Servo Merah, OUT− ke Breadboard Common GND. Jangan sambung 6V ke ESP32!'
+    wiring: 'Tetap seperti semula: IN+ dari INA219 #1 VIN− (~12.6V), IN− dari SCC LOAD− → output ~6.5V (±0.3V) → OUT+ ke Servo Merah, OUT− ke Common GND. Jangan sambung 6.5V ke ESP32!'
+  },
+  xl4015_2: {
+    title: 'XL4015 #2 Proteksi PV (25V → ~17.0V)',
+    preset: 'xl4015_2',
+    wiring: 'Tahap c8: input max 36V dari Watt Meter LOAD+/− (~25V Voc panel) → atur trimpot ke ~17.0V (±0.5V, aman 9V di bawah batas 26V INA219 #2 & cukup >15V agar SCC cas aki 12V sampai 14.4V!). OUT+ → INA219 #2 VIN+ · OUT− → SCC PV− (terisolasi, JANGAN ke GND ESP32!).'
   },
   breadboard: {
     title: 'Breadboard Common GND (4 Kabel)',
     preset: 'breadboard',
-    wiring: 'Menyatukan 4 kabel GND: INA219 GND, XL4015 OUT−, Servo MG996R (cokelat), dan ESP32 GND.'
+    wiring: 'Menyatukan 4 kabel GND: INA219 #1 GND, XL4015 #1 OUT−, Servo MG996R (cokelat), dan ESP32 GND.'
   },
   perfboard: {
-    title: 'Papan PCB Matriks Solder (INA219 + XL4015 + Tiny RTC)',
+    title: 'Papan PCB Matriks Solder (INA219 #1 + XL4015 #1 + Tiny RTC)',
     preset: 'perfboard',
-    wiring: 'Tahap c7: papan PCB bolong cokelat untuk menyolder modul kecil (INA219, XL4015 Buck 6V, Tiny RTC DS1307) dan rel timah Common GND (ganti breadboard), sementara ESP32 & UPS 5V tetap di tempatnya sendiri.'
+    wiring: 'Tahap c7+: papan PCB bolong cokelat untuk menyolder modul kecil (INA219 #1, XL4015 #1 Buck 6.5V, Tiny RTC DS1307) dan rel timah Common GND (ganti breadboard), sementara ESP32 & UPS 5V tetap di tempatnya sendiri.'
   },
   esp32: {
     title: 'ESP32 NodeMCU-32S + GOOUUU V4',
@@ -133,14 +147,14 @@ const HOTSPOT_META = {
     wiring: 'USB-C 5V IN → Charger U1 (TP4056) & 2×18650 paralel (U2/U3 DW01+8205) → Boost 2R2/U4 → UPS+ (5V) → Switch 5V → ESP32 5V · UPS− → GND.'
   },
   ldr: {
-    title: 'LDR 1 & LDR 2 + Sekat Hitam',
+    title: 'LDR 1 (Timur) & LDR 2 (Barat) + Sekat Hitam',
     preset: 'ldr',
-    wiring: 'Semua kabel nyambung langsung ke ESP32: AO→GPIO34/35, VCC→3.3V, GND→ESP32 GND (pin DO kosong).'
+    wiring: 'Semua kabel nyambung langsung ke ESP32: AO Timur→GPIO34, AO Barat→GPIO35, VCC→3.3V, GND→ESP32 GND (pin DO kosong).'
   },
   servo: {
     title: 'Servo MG996R (Metal Gear)',
     preset: 'rear',
-    wiring: 'Oranye → ESP32 GPIO18 · Merah → XL4015 OUT+ (6V) · Cokelat → Breadboard Common GND.'
+    wiring: 'Oranye → ESP32 GPIO18 · Merah → XL4015 #1 OUT+ (~6.5V ±0.3V) · Cokelat → Common GND.'
   },
   battery: {
     title: 'Baterai INCOE SA-20 12V 22Ah VRLA',
@@ -213,6 +227,7 @@ class SolarTrackerDigitalTwin {
     this.envMode = 'outdoor'; // 'outdoor' | 'workshop'
     this.lightTestMode = false;
     this.showHotspots = true;
+    this._mobileInitialHotspotsDone = false;
     this.showPinLabels = false;
     this.activeMacroGroup = null;
     this.wiringHighlight = false;
@@ -1017,8 +1032,18 @@ class SolarTrackerDigitalTwin {
       this.handleResize();
     });
     if (this.fullMount) this.resizeObserver.observe(this.fullMount);
+    this._lastWasCompactMobile = typeof window !== 'undefined' && window.innerWidth <= 900;
     window.addEventListener('resize', () => {
       this._domRect = null;
+      const isCompact = window.innerWidth <= 900;
+      if (isCompact && !this._lastWasCompactMobile) {
+        if (this.setSideCollapsed) this.setSideCollapsed(true);
+        if (!this._mobileInitialHotspotsDone && this.setHotspotsVisible) {
+          this._mobileInitialHotspotsDone = true;
+          this.setHotspotsVisible(false);
+        }
+      }
+      this._lastWasCompactMobile = isCompact;
       this.handleResize();
     }, { passive: true });
   }
@@ -1031,8 +1056,10 @@ class SolarTrackerDigitalTwin {
       panel: 'Panel Surya',
       wattmeter: 'Watt Meter',
       scc: 'Charge Ctrl',
-      ina219: 'INA219 (12V)',
-      xl4015: 'XL4015 Merah',
+      ina219: 'INA219 #1 (12V)',
+      ina219_pv: 'INA219 #2 PV (0x41)',
+      xl4015: 'XL4015 #1 (6.5V)',
+      xl4015_2: 'XL4015 #2 PV (~17V)',
       breadboard: 'Breadboard GND',
       esp32: 'ESP32 + GOOUUU',
       rtc: 'Tiny RTC',
@@ -1174,6 +1201,9 @@ class SolarTrackerDigitalTwin {
     }
 
     this._renderedInspKey = targetKey || '';
+    if (typeof window !== 'undefined' && window.innerWidth <= 900 && !this.sideCollapsed && this.setSideCollapsed) {
+      this.setSideCollapsed(true);
+    }
 
     if (badgeEl) {
       badgeEl.textContent = badgeText || 'INSPEKSI';
@@ -1795,7 +1825,7 @@ class SolarTrackerDigitalTwin {
       }).join('');
       detailEl.innerHTML = `
         <div class="stage-detail-head">
-          <span class="stage-code mono">${escapeHtml(meta.code)}/5</span>
+          <span class="stage-code mono">${escapeHtml(meta.code)}/${FULL_BUILD_STAGE}</span>
           <span class="stage-commit-delta mono">${activeWires} kabel aktif</span>
         </div>
         <div class="stage-detail-title">${escapeHtml(meta.title)}</div>
@@ -1824,12 +1854,23 @@ class SolarTrackerDigitalTwin {
     // Collapsible ? Panduan camera help popover
     const btnCamHelp = document.getElementById('btnCamHelp');
     const helpPopover = document.getElementById('rig3dHelpPopover');
+    const setHelpOpen = (open) => {
+      if (!btnCamHelp || !helpPopover) return;
+      this.helpOpen = !!open;
+      helpPopover.style.display = this.helpOpen ? 'flex' : 'none';
+      btnCamHelp.setAttribute('aria-expanded', String(this.helpOpen));
+    };
     if (btnCamHelp && helpPopover) {
       btnCamHelp.addEventListener('click', (e) => {
         e.stopPropagation();
-        this.helpOpen = !this.helpOpen;
-        helpPopover.style.display = this.helpOpen ? 'flex' : 'none';
-        btnCamHelp.setAttribute('aria-expanded', String(this.helpOpen));
+        setHelpOpen(!this.helpOpen);
+      });
+      document.addEventListener('pointerdown', (e) => {
+        if (!this.helpOpen) return;
+        const hudTop = btnCamHelp.closest('.rig3d-hud-top');
+        if (hudTop && !hudTop.contains(e.target)) {
+          setHelpOpen(false);
+        }
       });
     }
 
@@ -1856,6 +1897,9 @@ class SolarTrackerDigitalTwin {
         document.querySelectorAll('[data-3d-cam]').forEach((b) => {
           b.classList.toggle('active', b === btn);
         });
+        if (typeof window !== 'undefined' && window.innerWidth <= 900 && this.setSideCollapsed) {
+          this.setSideCollapsed(true);
+        }
       });
     });
 
@@ -1879,14 +1923,20 @@ class SolarTrackerDigitalTwin {
       lightSlider.addEventListener('change', () => onSliderUpdate(true));
     }
 
+    const setHotspotsVisible = (visible) => {
+      this.showHotspots = !!visible;
+      const btnH = document.getElementById('btnToggleHotspots');
+      if (btnH) btnH.classList.toggle('active', this.showHotspots);
+      if (this.hotspotLayer) this.hotspotLayer.style.display = this.showHotspots ? 'block' : 'none';
+      this._lastOverlaySig = '';
+      if (this.showHotspots && this.sceneReady) this.updateProjectedOverlays(true);
+    };
+    this.setHotspotsVisible = setHotspotsVisible;
+
     const btnHotspots = document.getElementById('btnToggleHotspots');
     if (btnHotspots) {
       btnHotspots.addEventListener('click', () => {
-        this.showHotspots = !this.showHotspots;
-        btnHotspots.classList.toggle('active', this.showHotspots);
-        if (this.hotspotLayer) this.hotspotLayer.style.display = this.showHotspots ? 'block' : 'none';
-        this._lastOverlaySig = '';
-        if (this.showHotspots && this.sceneReady) this.updateProjectedOverlays(true);
+        setHotspotsVisible(!this.showHotspots);
       });
     }
 
@@ -1947,8 +1997,14 @@ class SolarTrackerDigitalTwin {
       if (navPad) navPad.classList.toggle('side-hidden', this.sideCollapsed);
       if (stageBar) stageBar.classList.toggle('side-hidden', this.sideCollapsed);
     };
+    this.setSideCollapsed = setSideCollapsed;
     if (btnSideToggle) btnSideToggle.addEventListener('click', () => setSideCollapsed(true));
     if (btnSideReopen) btnSideReopen.addEventListener('click', () => setSideCollapsed(false));
+    if (typeof window !== 'undefined' && window.innerWidth <= 900) {
+      setSideCollapsed(true);
+      this._mobileInitialHotspotsDone = true;
+      setHotspotsVisible(false);
+    }
 
     // Git-style Undo / Redo & Step-by-Step Build Stage Controls
     for (const id of ['btnStageUndo', 'btnPanelStageUndo']) {
@@ -2331,21 +2387,21 @@ class SolarTrackerDigitalTwin {
 
     if (this.selectedHotspot === 'panel') {
       const deg = d?.servo?.deg ?? 90;
-      const poseLbl = Math.abs(deg - 90) <= 6 ? 'Datar Horizontal (Zenith)' : (deg < 90 ? 'Miring Kiri (LDR1)' : 'Miring Kanan (LDR2)');
+      const poseLbl = Math.abs(deg - 90) <= 6 ? 'Datar Horizontal (Zenith)' : (deg < 90 ? 'Miring Timur (LDR1)' : 'Miring Barat (LDR2)');
       const eff = e?.effPct ?? 100;
       metrics = `Sudut: ${deg}° (${poseLbl}) · Efisiensi Cos: ${eff}% · Daya Est.: ${e.watts.toFixed(1)} W (${e.panelVoltage.toFixed(1)} V)`;
     } else if (this.selectedHotspot === 'ldr') {
       const l1 = d?.ldr1 || { pct: 0, raw: 0, mv: 0 };
       const l2 = d?.ldr2 || { pct: 0, raw: 0, mv: 0 };
       const diff = d?.delta ?? 0;
-      metrics = `LDR1 (GPIO34): ${l1.pct}% (${l1.raw} · ${l1.mv} mV) · LDR2 (GPIO35): ${l2.pct}% (${l2.raw} · ${l2.mv} mV) · Δ ${diff >= 0 ? '+' : ''}${diff}%`;
+      metrics = `LDR1 Timur (GPIO34): ${l1.pct}% (${l1.raw} · ${l1.mv} mV) · LDR2 Barat (GPIO35): ${l2.pct}% (${l2.raw} · ${l2.mv} mV) · Δ ${diff >= 0 ? '+' : ''}${diff}%`;
     } else if (this.selectedHotspot === 'servo') {
       const srv = d?.servo || { mode: 'AUTO', deg: 90, target: 90 };
       if (s < 2) {
-        metrics = `MG996R (Belum disambung kabel) · Sudut: ${srv.deg}° · Jangan pasang kabel servo sebelum output XL4015 diukur = 6 V di Tahap c2.`;
-        wiringText = 'Mekanis terpasang pada tiang. Jangan sambungkan kabel servo sebelum output XL4015 diatur tepat 6 V pada Tahap c2.';
+        metrics = `MG996R (Belum disambung kabel) · Sudut: ${srv.deg}° · Jangan pasang kabel servo sebelum output XL4015 #1 diukur ~6.5 V di Tahap c2.`;
+        wiringText = 'Mekanis terpasang pada tiang. Jangan sambungkan kabel servo sebelum output XL4015 #1 diatur ~6.5 V (±0.3V) pada Tahap c2.';
       } else {
-        metrics = `MG996R · Mode: ${srv.locked ? 'SAFE-LOCK' : srv.mode} · Sudut: ${srv.deg}° (Target ${srv.target}°) · Suplai XL4015: ${e.xl4015OutV.toFixed(2)} V / ${e.xl4015OutA.toFixed(2)} A`;
+        metrics = `MG996R · Mode: ${srv.locked ? 'SAFE-LOCK' : srv.mode} · Sudut: ${srv.deg}° (Target ${srv.target}°) · Suplai XL4015 #1: ${e.xl4015OutV.toFixed(2)} V / ${e.xl4015OutA.toFixed(2)} A`;
       }
     } else if (this.selectedHotspot === 'wattmeter') {
       metrics = `Tegangan Panel (Est.): ${e.panelVoltage.toFixed(2)} V · Arus (Est.): ${e.currentAmp.toFixed(2)} A · Daya: ${e.watts.toFixed(1)} W`;
@@ -2452,6 +2508,16 @@ class SolarTrackerDigitalTwin {
       this.cancelIdleWarmup();
       if (this.scenePreparationFailed) return;
       this.setLoadingState(!this.hasRenderedScene);
+      if (typeof window !== 'undefined' && window.innerWidth <= 900) {
+        if (!this._mobileInitialCollapsed && this.setSideCollapsed) {
+          this._mobileInitialCollapsed = true;
+          this.setSideCollapsed(true);
+        }
+        if (!this._mobileInitialHotspotsDone && this.setHotspotsVisible) {
+          this._mobileInitialHotspotsDone = true;
+          this.setHotspotsVisible(false);
+        }
+      }
       if (this.fullMount && this.renderer.domElement.parentNode !== this.fullMount) {
         this.fullMount.appendChild(this.renderer.domElement);
       }
@@ -2475,6 +2541,12 @@ class SolarTrackerDigitalTwin {
       }
       this._domRect = null;
       this.handleResize();
+      requestAnimationFrame(() => {
+        if (this.slot !== 'full') return;
+        this._domRect = null;
+        this.handleResize(true);
+        this.updateProjectedOverlays(true);
+      });
       this.wakeRender(120);
     } else {
       this.slot = 'hidden';
@@ -2503,7 +2575,9 @@ class SolarTrackerDigitalTwin {
 
     this._lastCanvasW = w;
     this._lastCanvasH = h;
-    this.camera.aspect = w / h;
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+    this.camera.fov = aspect < 1.0 ? clamp(38 / Math.max(0.66, Math.pow(aspect, 0.6)), 38, 56) : 38;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
     this._lastOverlaySig = '';

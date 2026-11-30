@@ -7,7 +7,7 @@
  */
 
 export const MIN_BUILD_STAGE = 1;
-export const FULL_BUILD_STAGE = 7;
+export const FULL_BUILD_STAGE = 8;
 
 export const BUILD_STAGES = [
   {
@@ -164,11 +164,11 @@ export const BUILD_STAGES = [
     code: 'c7',
     id: 'perfboard',
     title: 'Papan PCB Matriks Solder (XL4015 + INA219 + Tiny RTC)',
-    shortLabel: 'PCB Solder (HEAD)',
+    shortLabel: 'PCB Solder',
     modulesLabel: '+ Papan PCB Bolong Cokelat · INA219 + XL4015 + Tiny RTC Disolder · Rel Timah Common GND (Ganti Breadboard) · ESP32 & UPS Terpisah',
-    wireDeltaLabel: '38 kabel (modul kecil pindah ke PCB solder · HEAD)',
+    wireDeltaLabel: '38 kabel (modul kecil pindah ke PCB solder)',
     focusPreset: 'perfboard',
-    summary: 'Rig lengkap rapi (HEAD): Breadboard putih digantikan papan PCB bolong (perfboard) cokelat untuk menyolder modul-modul kecil (INA219, XL4015, dan Tiny RTC DS1307) beserta rel timah Common GND dalam satu papan kuat, sementara ESP32 GOOUUU V4, Switch 5V, dan modul UPS tetap berada di tempatnya sendiri.',
+    summary: 'Breadboard putih digantikan papan PCB bolong (perfboard) cokelat untuk menyolder modul-modul kecil (INA219, XL4015, dan Tiny RTC DS1307) beserta rel timah Common GND dalam satu papan kuat, sementara ESP32 GOOUUU V4, Switch 5V, dan modul UPS tetap berada di tempatnya sendiri.',
     wiringRows: [
       { from: 'Zona Kiri PCB Bolong', to: 'INA219 (0x40) disolder via pin header & terminal 12V VIN+/VIN−' },
       { from: 'Zona Tengah PCB Bolong', to: 'XL4015 Buck 6V duduk rapi di atas PCB (jalur 12V & 6V tebal)' },
@@ -183,6 +183,33 @@ export const BUILD_STAGES = [
       '2. Untuk jalur arus besar (12V SCC → INA219 → XL4015 → Servo 6V & Common GND), tebalkan jalur bawah PCB dengan kawat tembaga 18–20 AWG + timah.',
       '3. Pisahkan jarak jalur 12V/6V dari jalur sinyal I2C (SDA/SCL) minimal 2 lubang (5 mm) di papan bolong.',
       '4. Biarkan ESP32 dan UPS 5V di dudukannya sendiri agar tetap mudah diakses untuk USB flash & penggantian baterai 18650.'
+    ]
+  },
+  {
+    index: 8,
+    code: 'c8',
+    id: 'dual_ina_xl',
+    title: 'XL4015 #2 (Proteksi PV 25V→17.0V) + INA219 #2 (0x41 PV)',
+    shortLabel: 'Dual INA+XL (HEAD)',
+    modulesLabel: '+ XL4015 #2 (Clamp PV 25V→17.0V ±0.5V · Input Max 36V) · INA219 #2 (0x41, A0 Disolder · Sensor PV) · 45 Kabel',
+    wireDeltaLabel: '+7 bersih (+9 baru, ganti 2 PV)',
+    focusPreset: 'overview',
+    summary: 'Panel surya bisa tembus ~25V Voc (mepet batas 26V INA219). Tahap c8 menyisipkan XL4015 #2 (max 36V) setelah Watt Meter untuk menahan tegangan PV aman di ~17.0V (±0.5V) agar INA219 #2 (pad A0 disolder → 0x41) aman total sementara SCC tetap bisa mengecas aki 12V hingga 14.4V. XL4015 #1 tetap 12.6V→6.5V (±0.3V) khusus Servo & UPS tetap via USB-C 5V.',
+    wiringRows: [
+      { from: 'Watt Meter LOAD+ & LOAD− (PV ~18–25V)', to: 'XL4015 #2 IN+ & IN− (Input Rating Max 36V!)' },
+      { from: 'XL4015 #2 OUT+ (~17.0V ±0.5V)', to: 'INA219 #2 (0x41) sekrup VIN+ → VIN− → SCC PV+' },
+      { from: 'XL4015 #2 OUT− (PV− Terisolasi)', to: 'SCC PV− (JANGAN disambung ke GND ESP32!)' },
+      { from: 'INA219 #2 (A0 Disolder · 0x41)', to: 'VCC→ESP32 3V · GND→ESP32 Aux GND · SCL→D22 · SDA→D21' },
+      { from: 'XL4015 #1 (Servo · Tetap)', to: 'Input ~12.6V Aki → Output ~6.5V (±0.3V) khusus Servo · UPS tetap USB-C 5V' }
+    ],
+    safetyTitle: 'WAJIB: Beda Setelan XL4015 #1 (6.5V) vs XL4015 #2 (17.0V) & Isolasi PV−',
+    safetyWarning: 'JANGAN samakan XL4015 #2 ke 6.5V atau 12.6V! SCC 12V butuh minimal 15.5–17.5V agar aki 12V bisa dicas penuh (14.4V). Putar trimpot XL4015 #2 ke ~17.0V (±0.5V, aman 9V di bawah batas 26V INA219) SEBELUM menyambung ke INA219 #2 & SCC! Jangan pernah gabungkan PV− (XL4015 #2 IN−/OUT−) ke Common GND ESP32!',
+    safetySteps: [
+      '1. Setel XL4015 #2 terpisah lebih dulu: hubungkan IN+/IN− ke panel/adaptor 20–25V, ukur OUT+/OUT− pakai multimeter, putar trimpot CV sampai ~17.0V (rentang aman 16.0–18.0V). JANGAN disetel ke 6.5V atau 12.6V!',
+      '2. Biarkan XL4015 #1 tetap di setting semula (~12.6V → ~6.5V ±0.3V untuk Servo MG996R) dan UPS 18650 tetap memakai charger USB-C 5V seperti c4–c7.',
+      '3. Solder jembatan timah pada pad A0 di PCB INA219 #2 agar alamat I2C berubah dari 0x40 menjadi 0x41 (bebas konflik dengan INA219 #1 0x40 & RTC 0x68).',
+      '4. Sambung jalur PV: Watt Meter LOAD+/− → XL4015 #2 IN+/IN− → XL4015 #2 OUT+ → INA219 #2 VIN+ → VIN− → SCC PV+, dan XL4015 #2 OUT− → SCC PV− (JANGAN hubungkan PV− ke GND ESP32!).',
+      '5. Sambung logika I2C INA219 #2 ke ESP32: VCC→3V (header 3.3V), GND→Aux GND, SCL→D22, SDA→D21. Opsional catat tegangan nyata lewat serial `buck 6.5 17.0`.'
     ]
   }
 ];
@@ -201,7 +228,9 @@ export const HOTSPOT_MIN_STAGE = {
   ina219: 3,
   ups: 4,
   ups_switch: 5,
-  perfboard: 7
+  perfboard: 7,
+  ina219_pv: 8,
+  xl4015_2: 8
 };
 
 export const HOTSPOT_MAX_STAGE = {
@@ -222,7 +251,9 @@ export const PRESET_MIN_STAGE = {
   ina219: 3,
   ups: 4,
   ups_switch: 5,
-  perfboard: 7
+  perfboard: 7,
+  ina219_pv: 8,
+  xl4015_2: 8
 };
 
 export const PRESET_MAX_STAGE = {
@@ -240,7 +271,9 @@ export const WIRE_NET_MIN_STAGE = {
   pwm: 2,
   ina219: 3,
   usb: 4,
-  ups_sense: 6
+  ups_sense: 6,
+  pv_ina2: 8,
+  xl2_pv: 8
 };
 
 export function clampBuildStage(stage) {

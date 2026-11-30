@@ -1816,13 +1816,15 @@ export function createCdsPhotoresistorTexture(anisotropy) {
  * 512x280 Authentic RED XL4015 CC/CV 5A DC-DC Buck Converter PCB (matching user's uploaded photo!):
  * Crimson red soldermask, silver mounting pads, IN+/IN- left, OUT+/OUT- right, CV/CC W103 trimpot outlines.
  */
-export function createXl4015Texture(anisotropy) {
+export function createXl4015Texture(anisotropy, opts = {}) {
   const w = 512;
   const h = 280;
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
   const ctx = c.getContext('2d');
+  const titleText = opts.title || 'XL4015 5A CC/CV';
+  const outBadge = opts.outBadge || '';
 
   // Glossy crimson-red PCB soldermask matching photo image_e2c7a5ff.png
   const bg = ctx.createLinearGradient(0, 0, w, h);
@@ -1857,7 +1859,14 @@ export function createXl4015Texture(anisotropy) {
   ctx.fillStyle = '#fff5f5';
   ctx.font = '800 20px "JetBrains Mono", monospace';
   ctx.textAlign = 'center';
-  ctx.fillText('XL4015 5A CC/CV', 256, 266);
+  ctx.fillText(titleText, 256, 266);
+
+  if (outBadge) {
+    ctx.fillStyle = '#fde047';
+    ctx.font = '800 18px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(outBadge, 256, 32);
+  }
 
   ctx.font = '800 24px "JetBrains Mono", monospace';
   ctx.textAlign = 'left';
@@ -2057,7 +2066,7 @@ export function createMg996rLabelTexture(anisotropy) {
   ctx.fillText('DIGI HI-TORQUE', 128, 80);
   ctx.fillStyle = '#cbd5e1';
   ctx.font = '600 14px "JetBrains Mono", monospace';
-  ctx.fillText('METAL GEAR · 6.0V', 128, 104);
+  ctx.fillText('METAL GEAR · 6.5V', 128, 104);
 
   return finalizeColorTex(c, anisotropy);
 }
@@ -2070,13 +2079,15 @@ export function createMg996rLabelTexture(anisotropy) {
  *  - Right: A0 / A1 I2C address solder jumper pads + 0x40 legend
  *  - Front (+Z): 6-pin gold header pads & crisp silkscreen aligned 1:1 with INA219_GEO
  */
-export function createIna219Texture(anisotropy) {
+export function createIna219Texture(anisotropy, opts = {}) {
   const w = 1024;
   const h = 896;
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
   const ctx = c.getContext('2d');
+  const i2cAddrText = opts.addr || 'I2C:0x40';
+  const subLabel = opts.subLabel || '0-26V';
 
   const pcbW = INA219_GEO.width;
   const pcbD = INA219_GEO.depth;
@@ -2168,9 +2179,9 @@ export function createIna219Texture(anisotropy) {
   ctx.fillStyle = '#ffffff';
   ctx.font = '800 25px "JetBrains Mono", monospace';
   ctx.fillText('INA219', pxX(-0.0205), pyZ(-0.0105));
-  ctx.fillStyle = '#cbd5e1';
+  ctx.fillStyle = opts.addr ? '#fde047' : '#cbd5e1';
   ctx.font = '700 16px "JetBrains Mono", monospace';
-  ctx.fillText('0-26V', pxX(0.0205), pyZ(-0.0105));
+  ctx.fillText(subLabel, pxX(0.0205), pyZ(-0.0105));
 
   // R100 (0.1Ω 2512 shunt) white silkscreen box & silver solder pads
   ctx.strokeStyle = 'rgba(248, 250, 252, 0.90)';
@@ -2218,9 +2229,9 @@ export function createIna219Texture(anisotropy) {
   ctx.font = '800 17px "JetBrains Mono", monospace';
   ctx.fillText('A0', pxX(0.0154), pyZ(0.0045));
   ctx.fillText('A1', pxX(0.0154), pyZ(0.0100));
-  ctx.fillStyle = '#bae6fd';
+  ctx.fillStyle = opts.addr ? '#fde047' : '#bae6fd';
   ctx.font = '700 15px "JetBrains Mono", monospace';
-  ctx.fillText('I2C:0x40', pxX(0.0195), pyZ(-0.0010));
+  ctx.fillText(i2cAddrText, pxX(0.0195), pyZ(-0.0010));
 
   // Bottom 6 plated through-holes & crisp front-edge silkscreen labels aligned 1:1 with INA219_GEO
   ctx.strokeStyle = 'rgba(248, 250, 252, 0.85)';
@@ -2751,7 +2762,7 @@ export function createPerfboardTexture(anisotropy) {
   };
 
   drawZone(36, 152, 275, 250, 'INA219 (12V)', 'rgba(56, 189, 248, 0.72)');
-  drawZone(348, 134, 466, 286, 'XL4015 BUCK 6V', 'rgba(248, 113, 113, 0.72)');
+  drawZone(348, 134, 466, 286, 'XL4015 #1 BUCK 6.5V', 'rgba(248, 113, 113, 0.72)');
   drawZone(980, 108, 266, 258, 'TINY RTC DS1307', 'rgba(74, 222, 128, 0.72)');
 
   // Front-right soldered tin Common GND bus strip label

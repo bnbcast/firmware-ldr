@@ -9,8 +9,9 @@ const {
   normalizePct,
   evaluateDecision,
   computeSimLightRaw,
-  tickSimulator
-} = require('./server');
+  tickSimulator,
+  parseEsp32SerialLine
+} = require('../server');
 
 test('classifyHealth detects wiring faults, saturation, and normal ranges', () => {
   assert.equal(classifyHealth(0, 0, 0), 'CHECK WIRING');
@@ -106,6 +107,60 @@ test('HTTP server serves dashboard HTML, favicon, Three.js vendor files, and sim
     assert.ok(afterLight.ldr1.pct > afterLight.ldr2.pct);
     assert.equal(afterLight.decision, 'LDR1 BRIGHTER');
     assert.ok(afterLight.servo.target < 90, `Expected AUTO servo target to move left (<90), got ${afterLight.servo.target}`);
+    assert.equal(afterLight.ina.ok, true);
+    assert.ok(afterLight.ina.car && typeof afterLight.ina.car.acceptancePct === 'number');
+    assert.ok(afterLight.ina.car.pvInWh > 0 && afterLight.ina.car.storedWh > 0 && afterLight.ina.car.deltaV > 0);
+    assert.equal(afterLight.pv.src, 'EST_OPTIC');
+    assert.ok(afterLight.light.lux >= 0);
+    assert.ok(afterLight.astro.eff >= 0 && afterLight.astro.eff <= 100);
+
+    const csvRes = await fetch(`${base}/api/export.csv`);
+    assert.equal(csvRes.status, 200);
+    assert.match(csvRes.headers.get('content-type') || '', /text\/csv/);
+    const csvText = await csvRes.text();
+    const csvLines = csvText.trim().split('\n');
+    assert.ok(csvLines.length >= 2, 'Expected CSV header and at least one data row');
+    assert.match(csvLines[0], /pv_ok,pv_src,pv_st,pv_v,pv_ma,pv_w,pv_today_wh/);
+    assert.match(csvLines[0], /cos_eff_pct/);
+    assert.match(csvLines[0], /net_wh/);
+    assert.equal(csvLines[0].split(',').length, csvLines[1].split(',').length);
+
+    const energyRes = await fetch(`${base}/api/energy?horizon=24h`);
+    assert.equal(energyRes.status, 200);
+    const energy = await energyRes.json();
+    assert.equal(energy.ok, true);
+    assert.equal(energy.horizon, '24h');
+    assert.ok(energy.horizons['1m'] && energy.horizons['1h'] && energy.horizons['24h'] && energy.horizons['7d'] && energy.horizons['30d']);
+    assert.ok(typeof energy.instant.pvW === 'number');
+    assert.ok(typeof energy.instant.esp32W === 'number' && energy.instant.esp32W > 0);
+    assert.ok(typeof energy.instant.sensorsW === 'number' && energy.instant.sensorsW > 0);
+    assert.ok(typeof energy.instant.wasteW === 'number');
+    assert.ok(typeof energy.horizons['24h'].lossBuckWh === 'number');
+    assert.ok(typeof energy.horizons['24h'].battInWh === 'number');
+    assert.ok(typeof energy.horizons['24h'].battOutWh === 'number');
+    assert.ok(Array.isArray(energy.series) && energy.series.length === 24);
+    assert.ok(typeof energy.rates.perHourWh === 'number' && energy.rates.perHourWh > 0, `Expected perHourWh > 0, got ${energy.rates.perHourWh}`);
+    assert.ok(typeof energy.rates.perDayWh === 'number' && energy.rates.perDayWh > 0);
+    assert.ok(typeof energy.rates.perWeekWh === 'number' && energy.rates.perWeekWh > 0);
+    assert.ok(typeof energy.rates.perMonthWh === 'number' && energy.rates.perMonthWh > 0);
+    assert.ok(typeof energy.rates.loadPerDayWh === 'number' && energy.rates.loadPerDayWh > 0);
+    assert.ok(energy.horizons['1s'] && energy.horizons['1mPrev']);
+    assert.ok(Array.isArray(energy.rawSeries) && energy.rawSeries.length > 0);
+    assert.ok(typeof energy.rawSeries[0].raw1 === 'number' && typeof energy.rawSeries[0].mv1 === 'number');
+    assert.ok(typeof energy.rawSeries[0].loadV === 'number' && typeof energy.rawSeries[0].shuntMv === 'number');
+
+    const bundleRes = await fetch(`${base}/api/debug-bundle?horizon=1h`);
+    assert.equal(bundleRes.status, 200);
+    const bundle = await bundleRes.json();
+    assert.ok(bundle.powerAndBattery && bundle.powerAndBattery.ina12v && bundle.powerAndBattery.pv);
+    assert.ok(bundle.energyDiagnostics && bundle.energyDiagnostics.efficiencyComparison);
+    assert.ok(typeof bundle.energyDiagnostics.efficiencyComparison.active.harvestToLoadPct === 'number');
+    assert.ok(typeof bundle.energyDiagnostics.efficiencyComparison.active.statusCode === 'string');
+    assert.ok(bundle.energyDiagnostics.measurementProvenance && bundle.energyDiagnostics.measurementProvenance.pvSensor);
+    assert.ok(bundle.energyDiagnostics.measurementProvenance.load12vSensor && bundle.energyDiagnostics.measurementProvenance.ups5vRail);
+    assert.ok(bundle.energyDiagnostics.accuracyAudit && Array.isArray(bundle.energyDiagnostics.accuracyAudit.warnings));
+    assert.ok(bundle.energyDiagnostics.accuracyAudit.warnings.some((w) => w.code === 'SIMULATOR_MODE_ACTIVE'));
+    assert.ok(Array.isArray(bundle.energyDiagnostics.rawTelemetryRecent) && bundle.energyDiagnostics.rawTelemetryRecent.length > 0);
 
     // Disable sim light override cleanly
     await fetch(`${base}/api/sim/light`, {
@@ -124,6 +179,93 @@ test('HTTP server serves dashboard HTML, favicon, Three.js vendor files, and sim
     assert.equal(servoData.servo.mode, 'MANUAL');
     assert.equal(servoData.servo.target, 120);
   } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('parseEsp32SerialLine recovers mid-line [TELEM] JSON and parses UPS GPIO32/33 hardware telemetry', () => {
+  const telemPayload = {
+    fw: '0.7.0-dual-ina-xl4015',
+    rst: 'POWERON',
+    boot: 4,
+    bo: 0,
+    heap: 195000,
+    tempC: 41.5,
+    l1: { raw: 2200, mv: 1775, pct: 62, min: 2180, max: 2220, sd: 6, h: 'OK', bih: true },
+    l2: { raw: 2150, mv: 1735, pct: 60, min: 2130, max: 2170, sd: 5, h: 'OK', bih: true },
+    dec: 'HOLD',
+    delta: 2,
+    ina: { ok: true, st: 'CHARGING', busV: 12.88, loadV: 12.89, shuntMv: 4.5, ma: 45, w: 0.58, soc: 88, isChg: true, xl1V: 6.5 },
+    pv: { ok: true, src: 'INA219_0x41', st: 'PRODUCING', busV: 17.02, shuntMv: 32, ma: 320, w: 5.45, xl2V: 17.0 },
+    ups: { hw: true, est: false, batV: 3.94, vinV: 5.04, chg: true, pct: 79, needPct: 21, ma: 145, usedMah: 924, capMah: 4400, remH: 15.1, lastFull: '2026-11-29 08:00:00' },
+    faults: []
+  };
+
+  // Simulate ESP32 boot/log garbage immediately before [TELEM] on the same line
+  parseEsp32SerialLine(`ets Jul 29 2019 12:21:46 [TELEM] ${JSON.stringify(telemPayload)}`);
+
+  assert.equal(state.firmwareVersion, '0.7.0-dual-ina-xl4015');
+  assert.equal(state.ina.xl1V, 6.5);
+  assert.equal(state.pv.ok, true);
+  assert.equal(state.pv.w, 5.45);
+  assert.equal(state.pv.xl2V, 17.0);
+  assert.equal(state.ups.hw, true);
+  assert.equal(state.ups.est, false);
+  assert.equal(state.ups.batV, 3.94);
+  assert.equal(state.ups.vinV, 5.04);
+  assert.equal(state.ups.chg, true);
+  assert.equal(state.ups.pct, 79);
+
+  // Restore simulator state cleanly
+  state.sourceMode = 'sim';
+  tickSimulator();
+});
+
+test('server checklist accepts 0.7.x firmware, cal reset restores bih flags, and static handler rejects directories/traversal safely', async () => {
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    state.firmwareVersion = '0.7.0-dual-ina-xl4015';
+    const stRes = await fetch(`${base}/api/status`);
+    assert.equal(stRes.status, 200);
+    const st = await stRes.json();
+    const fwItem = st.checklist.find((c) => c.id === 'fw');
+    assert.ok(fwItem, 'Expected fw checklist item');
+    assert.equal(fwItem.status, 'ok');
+
+    // Invert bih flags then test POST /api/cal reset
+    state.bih1 = false;
+    state.bih2 = false;
+    const calRes = await fetch(`${base}/api/cal`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'reset' })
+    });
+    assert.equal(calRes.status, 200);
+    assert.equal(state.bih1, true);
+    assert.equal(state.bih2, true);
+    assert.equal(state.calibrated, false);
+
+    // Invalid non-numeric servo deg should not corrupt target
+    state.servo.target = 95;
+    const badServo = await fetch(`${base}/api/servo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deg: 'NaN', trimDelta: null })
+    });
+    assert.equal(badServo.status, 200);
+    assert.equal(state.servo.target, 95);
+
+    // Static server must return 404 (never EISDIR crash) on directory and traversal paths
+    const dirRes = await fetch(`${base}/vendor/three/build`);
+    assert.equal(dirRes.status, 404);
+    const travRes = await fetch(`${base}/..%2fpackage.json`);
+    assert.equal(travRes.status, 404);
+    const rootRes = await fetch(`${base}/`);
+    assert.equal(rootRes.status, 200);
+  } finally {
+    state.firmwareVersion = 'SIM-0.7.0';
     await new Promise((resolve) => server.close(resolve));
   }
 });

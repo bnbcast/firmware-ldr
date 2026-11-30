@@ -59,35 +59,42 @@ def main():
     t.start()
 
     rx_buf = bytearray()
-    while True:
-        try:
-            # 1. Drain any pending TX commands on the SAME thread that owns `ser`
-            while True:
-                try:
-                    cmd = tx_queue.get_nowait()
-                except queue.Empty:
-                    break
-                if cmd is None:
-                    ser.close()
-                    return
-                ser.write((cmd + "\n").encode("utf-8"))
-                ser.flush()
+    try:
+        while True:
+            try:
+                # 1. Drain any pending TX commands on the SAME thread that owns `ser`
+                while True:
+                    try:
+                        cmd = tx_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    if cmd is None:
+                        return
+                    ser.write((cmd + "\n").encode("utf-8"))
+                    ser.flush()
 
-            # 2. Read available bytes non-blocking
-            n = ser.in_waiting
-            chunk = ser.read(n if n > 0 else 1)
-            if chunk:
-                rx_buf.extend(chunk)
-                while b"\n" in rx_buf:
-                    idx = rx_buf.index(b"\n")
-                    raw_line = bytes(rx_buf[:idx])
-                    del rx_buf[: idx + 1]
-                    line = raw_line.decode("utf-8", errors="replace").rstrip("\r")
-                    if line:
-                        print(json.dumps({"type": "line", "line": line}), flush=True)
-        except Exception as exc:
-            print(json.dumps({"type": "error", "error": str(exc)}), flush=True)
-            break
+                # 2. Read available bytes non-blocking
+                n = ser.in_waiting
+                chunk = ser.read(n if n > 0 else 1)
+                if chunk:
+                    rx_buf.extend(chunk)
+                    if len(rx_buf) > 16384:
+                        del rx_buf[:-4096]
+                    while b"\n" in rx_buf:
+                        idx = rx_buf.index(b"\n")
+                        raw_line = bytes(rx_buf[:idx])
+                        del rx_buf[: idx + 1]
+                        line = raw_line.decode("utf-8", errors="replace").rstrip("\r")
+                        if line:
+                            print(json.dumps({"type": "line", "line": line}), flush=True)
+            except Exception as exc:
+                print(json.dumps({"type": "error", "error": str(exc)}), flush=True)
+                break
+    finally:
+        try:
+            ser.close()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

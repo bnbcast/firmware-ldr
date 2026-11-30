@@ -51,6 +51,173 @@ async function verifyToken(env, token) {
   return safeEqual(sig, expected) ? { user, exp } : null;
 }
 
+let schemaReady = false;
+
+const EXTRA_COLUMNS = [
+  ['lux', 'INTEGER DEFAULT 0'],
+  ['wm2', 'REAL DEFAULT 0'],
+  ['clr_wm2', 'REAL DEFAULT 0'],
+  ['astro_el', 'REAL DEFAULT 0'],
+  ['astro_az', 'REAL DEFAULT 90'],
+  ['aoi_deg', 'REAL DEFAULT 0'],
+  ['cos_eff', 'REAL DEFAULT 100'],
+  ['srv_moves', 'INTEGER DEFAULT 0'],
+  ['pv_ok', 'INTEGER DEFAULT 0'],
+  ['pv_src', "TEXT DEFAULT 'EST_OPTIC'"],
+  ['pv_st', "TEXT DEFAULT 'DARK'"],
+  ['pv_v', 'REAL DEFAULT 0'],
+  ['pv_ma', 'REAL DEFAULT 0'],
+  ['pv_w', 'REAL DEFAULT 0'],
+  ['pv_twh', 'REAL DEFAULT 0'],
+  ['load_v', 'REAL DEFAULT 0'],
+  ['load_ma', 'REAL DEFAULT 0'],
+  ['load_w', 'REAL DEFAULT 0'],
+  ['load_twh', 'REAL DEFAULT 0'],
+  ['net_wh', 'REAL DEFAULT 0'],
+  ['batt_soc', 'INTEGER DEFAULT 0'],
+  ['batt_st', "TEXT DEFAULT 'OFFLINE'"],
+  ['mwh_mv', 'REAL DEFAULT 0'],
+  ['sag_3v3', 'INTEGER DEFAULT 0'],
+  ['emi_sd', 'INTEGER DEFAULT 0']
+];
+
+async function ensureSchema(db) {
+  if (schemaReady || !db) return;
+  try {
+    const info = await db.prepare('PRAGMA table_info(telemetry_history)').all();
+    const existing = new Set((info.results || []).map(c => c.name));
+    for (const [col, def] of EXTRA_COLUMNS) {
+      if (!existing.has(col)) {
+        try {
+          await db.prepare(`ALTER TABLE telemetry_history ADD COLUMN ${col} ${def}`).run();
+        } catch {}
+      }
+    }
+    schemaReady = true;
+  } catch {
+    // Allow retry on subsequent requests if D1 was transiently unavailable
+  }
+}
+
+function csvCell(v) {
+  const s = String(v ?? '');
+  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+function safeNum(v, fb = 0) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fb;
+}
+
+const EMPTY_ENERGY = () => ({
+  pvWh: 0, pvPotentialWh: 0, load12vWh: 0, servoWh: 0, idle12vWh: 0,
+  esp32Wh: 0, sensorsWh: 0, upsOutWh: 0, trackerWh: 0, battInWh: 0, battOutWh: 0,
+  lossAoiWh: 0, lossBuckWh: 0, lossSccWh: 0, lossBattWh: 0, lossUpsWh: 0,
+  wasteWh: 0, netWh: 0, activeHours: 0, peakPvW: 0, avgCosEff: 100
+});
+
+function computePowerRates(row) {
+  const r = row || {};
+  const pvW = Math.max(0, safeNum(r.pv_w ?? r.avg_pv_w, 0));
+  const load12vW = Math.max(0, safeNum(r.load_w ?? r.avg_load_w, 0));
+  const cosEff = Math.max(5, Math.min(100, safeNum(r.cos_eff ?? r.avg_cos, 100)));
+  const pvOk = !!(r.pv_ok ?? r.max_pv_ok ?? 0);
+  const pvV = safeNum(r.pv_v ?? r.avg_pv_v, 0);
+  const pvMa = safeNum(r.pv_ma ?? r.avg_pv_ma, 0);
+  const loadV = safeNum(r.load_v ?? r.avg_load_v, 12.5);
+
+  const pvPotentialW = pvW > 0.02 ? (pvW / Math.max(0.25, cosEff / 100)) : 0;
+  const lossAoiW = Math.max(0, pvPotentialW - pvW);
+  const sccDropW = (pvOk && pvV > 1 && loadV > 5 && pvV > loadV)
+    ? ((pvV - loadV) * (pvMa / 1000))
+    : (pvW * 0.04);
+  const sccQuiescentW = load12vW > 0.01 ? 0.14 : 0;
+  const lossSccW = Math.max(0, sccDropW + sccQuiescentW);
+  const pvAfterSccW = Math.max(0, pvW - sccDropW);
+
+  const grossBattSurplusW = Math.max(0, pvAfterSccW - load12vW - sccQuiescentW);
+  const lossBattW = grossBattSurplusW * 0.12;
+  const battInW = Math.max(0, grossBattSurplusW - lossBattW);
+  const battOutW = Math.max(0, load12vW + sccQuiescentW - pvAfterSccW);
+
+  const idleBaseW = load12vW > 0 ? Math.min(load12vW, 0.56) : 0;
+  const servoW = Math.max(0, load12vW - idleBaseW) * 0.88;
+  const idle12vW = idleBaseW * 0.88;
+  const lossBuckW = load12vW * 0.12;
+
+  const ups5vW = 0.725; // ~145 mA @ 5V
+  const sensorsW = 0.039; // 2x LDR/LM393 (23mW) + DS1307/AT24C32 (10mW) + INA219x2 (6mW)
+  const esp32W = ups5vW - sensorsW;
+  const lossUpsW = ups5vW * (1 / 0.85 - 1);
+  const upsOutW = ups5vW + lossUpsW;
+  const trackerTotalW = servoW + idle12vW + esp32W + sensorsW;
+  const wasteW = lossAoiW + lossBuckW + lossSccW + lossBattW + lossUpsW;
+  const usefulW = trackerTotalW + battInW;
+  const totalInputW = pvW + battOutW + upsOutW;
+  const sysEffPct = totalInputW > 0.001 ? Math.min(100, Math.max(0, (usefulW / totalInputW) * 100)) : 0;
+
+  return {
+    pvW, pvPotentialW, load12vW, servoW, idle12vW, esp32W, sensorsW,
+    ups5vW, upsOutW, trackerTotalW, battChargeGrossW: grossBattSurplusW,
+    battInW, battOutW, lossAoiW, lossBuckW, lossSccW, lossBattW, lossUpsW,
+    wasteW, usefulW, sysEffPct, cosEff
+  };
+}
+
+function addEnergySlice(acc, rates, dtH, peakPvW = 0) {
+  if (!Number.isFinite(dtH) || dtH <= 0) return;
+  acc.pvWh += rates.pvW * dtH;
+  acc.pvPotentialWh += rates.pvPotentialW * dtH;
+  acc.load12vWh += rates.load12vW * dtH;
+  acc.servoWh += rates.servoW * dtH;
+  acc.idle12vWh += rates.idle12vW * dtH;
+  acc.esp32Wh += rates.esp32W * dtH;
+  acc.sensorsWh += rates.sensorsW * dtH;
+  acc.upsOutWh += (rates.upsOutW || (rates.esp32W + rates.sensorsW + rates.lossUpsW)) * dtH;
+  acc.trackerWh += (rates.trackerTotalW || (rates.servoW + rates.idle12vW + rates.esp32W + rates.sensorsW)) * dtH;
+  acc.battInWh += rates.battInW * dtH;
+  acc.battOutWh += rates.battOutW * dtH;
+  acc.lossAoiWh += rates.lossAoiW * dtH;
+  acc.lossBuckWh += rates.lossBuckW * dtH;
+  acc.lossSccWh += rates.lossSccW * dtH;
+  acc.lossBattWh += rates.lossBattW * dtH;
+  acc.lossUpsWh += rates.lossUpsW * dtH;
+  acc.wasteWh += rates.wasteW * dtH;
+  acc.netWh = acc.pvWh - acc.load12vWh - acc.esp32Wh - acc.sensorsWh;
+  acc.activeHours += dtH;
+  const safePeak = safeNum(peakPvW, 0);
+  if (safePeak > acc.peakPvW) acc.peakPvW = safePeak;
+}
+
+function roundEnergy(acc) {
+  const r3 = (v) => Math.round((safeNum(v, 0)) * 1000) / 1000;
+  const r2 = (v) => Math.round((safeNum(v, 0)) * 100) / 100;
+  return {
+    pvWh: r3(acc.pvWh),
+    pvPotentialWh: r3(acc.pvPotentialWh),
+    load12vWh: r3(acc.load12vWh),
+    servoWh: r3(acc.servoWh),
+    idle12vWh: r3(acc.idle12vWh),
+    esp32Wh: r3(acc.esp32Wh),
+    sensorsWh: r3(acc.sensorsWh),
+    upsOutWh: r3(acc.upsOutWh),
+    trackerWh: r3(acc.trackerWh || (safeNum(acc.servoWh) + safeNum(acc.idle12vWh) + safeNum(acc.esp32Wh) + safeNum(acc.sensorsWh))),
+    battInWh: r3(acc.battInWh),
+    battOutWh: r3(acc.battOutWh),
+    lossAoiWh: r3(acc.lossAoiWh),
+    lossBuckWh: r3(acc.lossBuckWh),
+    lossSccWh: r3(acc.lossSccWh),
+    lossBattWh: r3(acc.lossBattWh),
+    lossUpsWh: r3(acc.lossUpsWh),
+    wasteWh: r3(acc.wasteWh),
+    netWh: r3(acc.netWh),
+    activeHours: r2(acc.activeHours),
+    peakPvW: r2(acc.peakPvW),
+    avgPvW: acc.activeHours > 0.001 ? r2(acc.pvWh / acc.activeHours) : 0
+  };
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
@@ -90,22 +257,45 @@ export default {
       const key = request.headers.get('X-Ingest-Key') || '';
       if (!safeEqual(key, env.INGEST_KEY)) return json({ ok: false, error: 'Unauthorized' }, 401);
       try {
+        await ensureSchema(env.DB);
         const j = await request.json();
         const ts = Date.now();
         const dev = String(j.mqtt?.dev || j.dev || 'rig1').slice(0, 24);
         const faultsStr = Array.isArray(j.faults) ? j.faults.join(',') : '';
 
+        const pvOk = j.pv?.ok ? 1 : 0;
+        const pvSrc = String(j.pv?.src || (pvOk ? 'INA219_0x41' : 'EST_OPTIC')).slice(0, 20);
+        const pvSt = String(j.pv?.st || 'DARK').slice(0, 20);
+        const pvV = safeNum(j.pv?.busV, 0);
+        const pvMa = safeNum(j.pv?.ma, 0);
+        const pvW = safeNum(j.pv?.w ?? j.ina?.sunW, 0);
+        const pvTWh = safeNum(j.pv?.tWh ?? j.ina?.sunWh, 0);
+        const loadV = safeNum(j.ina?.busV, 0);
+        const loadMa = safeNum(j.ina?.ma, 0);
+        const loadW = safeNum(j.ina?.w, 0);
+        const loadTWh = safeNum(j.ina?.tWh, 0);
+        const netWh = safeNum(j.pv?.netWh, pvTWh - loadTWh);
+
         await env.DB.prepare(
           `INSERT INTO telemetry_history
-           (ts, dev, l1_raw, l1_mv, l1_pct, l2_raw, l2_mv, l2_pct, srv_deg, srv_mode, dec, delta, rssi, temp_c, heap, bo, faults)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           (ts, dev, l1_raw, l1_mv, l1_pct, l2_raw, l2_mv, l2_pct, srv_deg, srv_mode, dec, delta, rssi, temp_c, heap, bo, faults,
+            lux, wm2, clr_wm2, astro_el, astro_az, aoi_deg, cos_eff, srv_moves,
+            pv_ok, pv_src, pv_st, pv_v, pv_ma, pv_w, pv_twh, load_v, load_ma, load_w, load_twh, net_wh, batt_soc, batt_st, mwh_mv, sag_3v3, emi_sd)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).bind(
           ts, dev,
-          j.l1?.raw ?? 0, j.l1?.mv ?? 0, j.l1?.pct ?? 0,
-          j.l2?.raw ?? 0, j.l2?.mv ?? 0, j.l2?.pct ?? 0,
-          j.srv?.deg ?? 90, String(j.srv?.mode || 'AUTO').slice(0, 12),
-          String(j.dec || 'HOLD').slice(0, 24), j.delta ?? 0,
-          j.wifi?.rssi ?? 0, j.tempC ?? 0, j.heap ?? 0, j.bo ?? 0, faultsStr.slice(0, 160)
+          safeNum(j.l1?.raw, 0), safeNum(j.l1?.mv, 0), safeNum(j.l1?.pct, 0),
+          safeNum(j.l2?.raw, 0), safeNum(j.l2?.mv, 0), safeNum(j.l2?.pct, 0),
+          safeNum(j.srv?.deg, 90), String(j.srv?.mode || 'AUTO').slice(0, 12),
+          String(j.dec || 'HOLD').slice(0, 24), safeNum(j.delta, 0),
+          safeNum(j.wifi?.rssi, 0), safeNum(j.tempC, 0), safeNum(j.heap, 0), safeNum(j.bo, 0), faultsStr.slice(0, 160),
+          safeNum(j.light?.lux, 0), safeNum(j.light?.wm2, 0), safeNum(j.astro?.clrWm2, 0),
+          safeNum(j.astro?.el, 0), safeNum(j.astro?.az, 90), safeNum(j.astro?.aoi, 0), safeNum(j.astro?.eff, 100),
+          safeNum(j.srv?.moves, 0),
+          pvOk, pvSrc, pvSt, pvV, pvMa, pvW, pvTWh,
+          loadV, loadMa, loadW, loadTWh, netWh,
+          safeNum(j.ina?.soc, 0), String(j.ina?.st || 'OFFLINE').slice(0, 16), safeNum(j.ina?.mwhMv, 0),
+          safeNum(j.pwr?.sagMv, 0), safeNum(j.pwr?.emiSd, 0)
         ).run();
 
         // Opportunistic retention prune (> 30 days)
@@ -119,16 +309,19 @@ export default {
       }
     }
 
-    // 4. Public Read-Only History Query (1h | 24h | 7d)
+    // 4. Public Read-Only History Query (1h | 24h | 7d | 30d)
     if (path === '/api/history' && request.method === 'GET') {
+      await ensureSchema(env.DB);
       const dev = (url.searchParams.get('dev') || 'rig1').slice(0, 24);
       const range = url.searchParams.get('range') || '24h';
-      const rangeMap = { '1h': 3600e3, '24h': 86400e3, '7d': 7 * 86400e3 };
+      const rangeMap = { '1h': 3600e3, '24h': 86400e3, '7d': 7 * 86400e3, '30d': 30 * 86400e3 };
       const windowMs = rangeMap[range] || 86400e3;
       const since = Date.now() - windowMs;
 
       const { results } = await env.DB.prepare(
-        `SELECT ts, l1_raw, l1_pct, l2_raw, l2_pct, srv_deg, delta, rssi, temp_c, bo, faults
+        `SELECT ts, l1_raw, l1_pct, l2_raw, l2_pct, srv_deg, delta, rssi, temp_c, bo, faults,
+                lux, wm2, clr_wm2, astro_el, astro_az, aoi_deg, cos_eff,
+                pv_ok, pv_v, pv_ma, pv_w, pv_twh, load_v, load_ma, load_w, load_twh, net_wh, batt_soc, batt_st
          FROM telemetry_history WHERE dev = ? AND ts >= ? ORDER BY ts ASC LIMIT 3000`
       ).bind(dev, since).all();
 
@@ -142,13 +335,16 @@ export default {
         if (points[points.length - 1] !== rows[rows.length - 1]) points.push(rows[rows.length - 1]);
       }
 
-      let sum1 = 0, sum2 = 0, maxTemp = 0, maxBo = 0;
+      let sum1 = 0, sum2 = 0, sumCos = 0, maxTemp = 0, maxBo = 0, maxPvW = 0;
       for (const r of rows) {
         sum1 += r.l1_pct || 0;
         sum2 += r.l2_pct || 0;
+        sumCos += Number(r.cos_eff ?? 100);
         if ((r.temp_c || 0) > maxTemp) maxTemp = r.temp_c;
         if ((r.bo || 0) > maxBo) maxBo = r.bo;
+        if (Number(r.pv_w || 0) > maxPvW) maxPvW = Number(r.pv_w || 0);
       }
+      const last = rows.length ? rows[rows.length - 1] : null;
 
       return json({
         ok: true,
@@ -158,13 +354,248 @@ export default {
         summary: {
           avgL1: rows.length ? Math.round(sum1 / rows.length) : 0,
           avgL2: rows.length ? Math.round(sum2 / rows.length) : 0,
+          avgCosEff: rows.length ? Math.round((sumCos / rows.length) * 10) / 10 : 0,
+          maxPvW: Math.round(maxPvW * 100) / 100,
+          latestNetWh: last ? Math.round(Number(last.net_wh || 0) * 100) / 100 : 0,
           maxTemp: Math.round(maxTemp * 10) / 10,
           maxBo
         },
         points: points.map(r => ({
           ts: r.ts, p1: r.l1_pct, p2: r.l2_pct, r1: r.l1_raw, r2: r.l2_raw,
-          deg: r.srv_deg, rssi: r.rssi, tempC: r.temp_c
+          deg: r.srv_deg, rssi: r.rssi, tempC: r.temp_c,
+          lux: r.lux ?? 0, wm2: r.wm2 ?? 0, clrWm2: r.clr_wm2 ?? 0,
+          el: r.astro_el ?? 0, az: r.astro_az ?? 90, aoi: r.aoi_deg ?? 0, cosEff: r.cos_eff ?? 100,
+          pvOk: !!r.pv_ok, pvV: r.pv_v ?? 0, pvMa: r.pv_ma ?? 0, pvW: r.pv_w ?? 0, pvTWh: r.pv_twh ?? 0,
+          loadV: r.load_v ?? 0, loadMa: r.load_ma ?? 0, loadW: r.load_w ?? 0, loadTWh: r.load_twh ?? 0,
+          netWh: r.net_wh ?? 0, soc: r.batt_soc ?? 0, battSt: r.batt_st || 'OFFLINE'
         }))
+      });
+    }
+
+    // 5. Flat Thesis CSV History Export (1h | 24h | 7d | 30d)
+    if (path === '/api/history.csv' && request.method === 'GET') {
+      await ensureSchema(env.DB);
+      const dev = (url.searchParams.get('dev') || 'rig1').slice(0, 24);
+      const range = url.searchParams.get('range') || '7d';
+      const rangeMap = { '1h': 3600e3, '24h': 86400e3, '7d': 7 * 86400e3, '30d': 30 * 86400e3 };
+      const windowMs = rangeMap[range] || 7 * 86400e3;
+      const since = Date.now() - windowMs;
+
+      const { results } = await env.DB.prepare(
+        `SELECT ts, dev, l1_raw, l1_mv, l1_pct, l2_raw, l2_mv, l2_pct,
+                lux, wm2, clr_wm2, astro_el, astro_az, aoi_deg, cos_eff,
+                srv_deg, srv_mode, srv_moves, dec, delta,
+                pv_ok, pv_src, pv_st, pv_v, pv_ma, pv_w, pv_twh,
+                load_v, load_ma, load_w, load_twh, net_wh, batt_soc, batt_st, mwh_mv,
+                sag_3v3, emi_sd, rssi, temp_c, heap, bo, faults
+         FROM telemetry_history WHERE dev = ? AND ts >= ? ORDER BY ts ASC LIMIT 10000`
+      ).bind(dev, since).all();
+
+      const header = [
+        'ts_iso', 'dev', 'ldr1_raw', 'ldr1_mv', 'ldr1_pct', 'ldr2_raw', 'ldr2_mv', 'ldr2_pct',
+        'lux', 'ldr_irr_wm2', 'clear_sky_wm2', 'astro_el_deg', 'astro_az_deg', 'aoi_deg', 'cos_eff_pct',
+        'servo_deg', 'servo_mode', 'servo_moves', 'decision', 'delta_pct',
+        'pv_ok', 'pv_src', 'pv_st', 'pv_v', 'pv_ma', 'pv_w', 'pv_today_wh',
+        'load_v', 'load_ma', 'load_w', 'load_today_wh', 'net_wh', 'batt_soc', 'batt_state', 'mwh_per_move',
+        'rail3v3_sag_mv', 'emi_sd', 'rssi', 'temp_c', 'heap', 'bo', 'faults'
+      ].join(',');
+
+      const lines = [header];
+      for (const r of (results || [])) {
+        lines.push([
+          new Date(r.ts).toISOString(), r.dev,
+          r.l1_raw ?? 0, r.l1_mv ?? 0, r.l1_pct ?? 0,
+          r.l2_raw ?? 0, r.l2_mv ?? 0, r.l2_pct ?? 0,
+          r.lux ?? 0, r.wm2 ?? 0, r.clr_wm2 ?? 0,
+          r.astro_el ?? 0, r.astro_az ?? 90, r.aoi_deg ?? 0, r.cos_eff ?? 100,
+          r.srv_deg ?? 90, r.srv_mode || 'AUTO', r.srv_moves ?? 0, r.dec || 'HOLD', r.delta ?? 0,
+          r.pv_ok ?? 0, r.pv_src || 'EST_OPTIC', r.pv_st || 'DARK',
+          r.pv_v ?? 0, r.pv_ma ?? 0, r.pv_w ?? 0, r.pv_twh ?? 0,
+          r.load_v ?? 0, r.load_ma ?? 0, r.load_w ?? 0, r.load_twh ?? 0,
+          r.net_wh ?? 0, r.batt_soc ?? 0, r.batt_st || 'OFFLINE', r.mwh_mv ?? 0,
+          r.sag_3v3 ?? 0, r.emi_sd ?? 0, r.rssi ?? 0, r.temp_c ?? 0, r.heap ?? 0, r.bo ?? 0, r.faults || ''
+        ].map(csvCell).join(','));
+      }
+
+      return new Response(lines.join('\n') + '\n', {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': `attachment; filename="solartracker-${dev}-${range}.csv"`,
+          ...CORS
+        }
+      });
+    }
+
+    // 6. Multi-Horizon Energy Flow, Component Usage & Waste Breakdown (1m | 1h | 24h | 7d | 30d)
+    if (path === '/api/energy' && request.method === 'GET') {
+      await ensureSchema(env.DB);
+      const dev = (url.searchParams.get('dev') || 'rig1').slice(0, 24);
+      const horizon = url.searchParams.get('horizon') || '24h';
+      const now = Date.now();
+      const since30d = now - 30 * 86400e3;
+      const since2h = now - 2 * 3600e3;
+
+      const [hourlyRes, recentRes] = await Promise.all([
+        env.DB.prepare(
+          `SELECT CAST(ts / 3600000 AS INTEGER) AS hr,
+                  COUNT(*) AS cnt,
+                  AVG(pv_w) AS avg_pv_w, MAX(pv_w) AS max_pv_w,
+                  AVG(load_w) AS avg_load_w, AVG(cos_eff) AS avg_cos,
+                  MAX(pv_ok) AS max_pv_ok, AVG(pv_v) AS avg_pv_v, AVG(pv_ma) AS avg_pv_ma, AVG(load_v) AS avg_load_v,
+                  MIN(ts) AS min_ts, MAX(ts) AS max_ts
+           FROM telemetry_history
+           WHERE dev = ? AND ts >= ?
+           GROUP BY hr
+           ORDER BY hr ASC
+           LIMIT 800`
+        ).bind(dev, since30d).all(),
+        env.DB.prepare(
+          `SELECT ts, pv_w, load_w, cos_eff, pv_ok, pv_v, pv_ma, load_v
+           FROM telemetry_history
+           WHERE dev = ? AND ts >= ?
+           ORDER BY ts ASC
+           LIMIT 240`
+        ).bind(dev, since2h).all()
+      ]);
+
+      const hrRows = hourlyRes.results || [];
+      const recRows = recentRes.results || [];
+
+      const h1m = EMPTY_ENERGY();
+      const h1h = EMPTY_ENERGY();
+      const h24h = EMPTY_ENERGY();
+      const h7d = EMPTY_ENERGY();
+      const h30d = EMPTY_ENERGY();
+
+      const since1m = now - 60e3;
+      const since1h = now - 3600e3;
+      const since24h = now - 86400e3;
+      const since7d = now - 7 * 86400e3;
+
+      // Integrate high-res recent rows for 1m & 1h
+      for (let i = 0; i < recRows.length; i++) {
+        const r = recRows[i];
+        const nextTs = i + 1 < recRows.length ? recRows[i + 1].ts : now;
+        const rawDtH = Math.max(0, Math.min(0.25, (nextTs - r.ts) / 3600000));
+        const dtH = rawDtH > 0 ? rawDtH : (1 / 60);
+        const rates = computePowerRates(r);
+        if (r.ts >= since1m) addEnergySlice(h1m, rates, Math.min(dtH, 1 / 60), rates.pvW);
+        if (r.ts >= since1h) addEnergySlice(h1h, rates, dtH, rates.pvW);
+      }
+
+      // Integrate 30d hourly buckets for 24h, 7d, 30d
+      const hourSeriesMap = new Map();
+      for (const hr of hrRows) {
+        const hrTs = Number(hr.hr) * 3600000;
+        const spanH = Math.max(0, (Number(hr.max_ts) - Number(hr.min_ts)) / 3600000) + (1 / 60);
+        const dtH = Math.min(1.0, Math.max(spanH, Math.min(1.0, Number(hr.cnt || 1) / 60)));
+        const rates = computePowerRates(hr);
+        const slice = EMPTY_ENERGY();
+        addEnergySlice(slice, rates, dtH, Number(hr.max_pv_w || rates.pvW));
+        hourSeriesMap.set(Number(hr.hr), { ts: hrTs, ...roundEnergy(slice) });
+
+        if (hrTs >= since24h) addEnergySlice(h24h, rates, dtH, Number(hr.max_pv_w || rates.pvW));
+        if (hrTs >= since7d) addEnergySlice(h7d, rates, dtH, Number(hr.max_pv_w || rates.pvW));
+        addEnergySlice(h30d, rates, dtH, Number(hr.max_pv_w || rates.pvW));
+      }
+
+      // Build requested series
+      let series = [];
+      if (horizon === '1m' || horizon === '1h') {
+        const cutoff = horizon === '1m' ? since1m : since1h;
+        const filtered = recRows.filter(r => r.ts >= cutoff);
+        series = filtered.map((r, idx) => {
+          const nextTs = idx + 1 < filtered.length ? filtered[idx + 1].ts : now;
+          const dtH = Math.max(1 / 3600, Math.min(0.1, (nextTs - r.ts) / 3600000));
+          const acc = EMPTY_ENERGY();
+          const rates = computePowerRates(r);
+          addEnergySlice(acc, rates, dtH, rates.pvW);
+          return { ts: r.ts, ...roundEnergy(acc) };
+        });
+      } else if (horizon === '24h') {
+        const endHr = Math.floor(now / 3600000);
+        for (let h = endHr - 23; h <= endHr; h++) {
+          const item = hourSeriesMap.get(h);
+          series.push(item || { ts: h * 3600000, ...roundEnergy(EMPTY_ENERGY()) });
+        }
+      } else {
+        const days = horizon === '30d' ? 30 : 7;
+        const dayMap = new Map();
+        const cutoff = now - days * 86400e3;
+        for (const [hrIdx, item] of hourSeriesMap.entries()) {
+          if (item.ts < cutoff) continue;
+          const dKey = new Date(item.ts + 7 * 3600000).toISOString().slice(0, 10); // WIB day
+          const cur = dayMap.get(dKey) || { ts: item.ts, label: dKey, ...EMPTY_ENERGY() };
+          for (const k of Object.keys(EMPTY_ENERGY())) {
+            if (k === 'peakPvW') cur[k] = Math.max(cur[k], item[k] || 0);
+            else if (k !== 'avgCosEff') cur[k] += (item[k] || 0);
+          }
+          dayMap.set(dKey, cur);
+        }
+        series = [...dayMap.values()].map(d => ({ ts: d.ts, label: d.label, ...roundEnergy(d) }));
+      }
+
+      const lastRow = recRows.length ? recRows[recRows.length - 1] : null;
+      const instRates = lastRow ? computePowerRates(lastRow) : computePowerRates({});
+      const refH = h24h.activeHours > 0 ? h24h : (h1h.activeHours > 0 ? h1h : h1m);
+      const baseH = Math.max(0.0002, refH.activeHours || 0);
+      const avgPvPerH = (refH.pvWh || 0) / baseH;
+      const avgTrackerPerH = ((refH.servoWh || 0) + (refH.idle12vWh || 0) + (refH.esp32Wh || 0) + (refH.sensorsWh || 0)) / baseH;
+      const avgWastePerH = (refH.wasteWh || 0) / baseH;
+      const r2 = (v) => Math.round(safeNum(v, 0) * 100) / 100;
+      const r3 = (v) => Math.round(safeNum(v, 0) * 1000) / 1000;
+      const perDayWh = r2(h7d.activeHours >= 12 ? (h7d.pvWh / Math.max(1, h7d.activeHours / 24)) : avgPvPerH * 10);
+      const loadPerDayWh = r2(avgTrackerPerH * 24);
+
+      return json({
+        ok: true,
+        dev,
+        horizon,
+        instant: {
+          pvW: r2(instRates.pvW),
+          pvPotentialW: r2(instRates.pvPotentialW),
+          load12vW: r2(instRates.load12vW),
+          servoW: r2(instRates.servoW),
+          idle12vW: r2(instRates.idle12vW),
+          esp32W: r2(instRates.esp32W),
+          sensorsW: r3(instRates.sensorsW),
+          ups5vW: r3(instRates.ups5vW),
+          upsOutW: r3(instRates.upsOutW),
+          trackerTotalW: r2(instRates.trackerTotalW),
+          battInW: r2(instRates.battInW),
+          battChargeGrossW: r2(instRates.battChargeGrossW),
+          battOutW: r2(instRates.battOutW),
+          battNetW: r2(instRates.battInW - instRates.battOutW),
+          lossAoiW: r2(instRates.lossAoiW),
+          lossBuckW: r2(instRates.lossBuckW),
+          lossSccW: r2(instRates.lossSccW),
+          lossBattW: r2(instRates.lossBattW),
+          lossUpsW: r3(instRates.lossUpsW),
+          wasteW: r2(instRates.wasteW),
+          usefulW: r2(instRates.usefulW),
+          sysEffPct: r2(instRates.sysEffPct)
+        },
+        horizons: {
+          '1m': roundEnergy(h1m),
+          '1h': roundEnergy(h1h),
+          '24h': roundEnergy(h24h),
+          '7d': roundEnergy(h7d),
+          '30d': roundEnergy(h30d)
+        },
+        rates: {
+          perHourWh: r2(avgPvPerH),
+          perDayWh,
+          perWeekWh: r2(h30d.activeHours >= 24 ? (h30d.pvWh / Math.max(1, h30d.activeHours / 168)) : avgPvPerH * 70),
+          perMonthWh: r2(h30d.activeHours >= 48 ? h30d.pvWh * (720 / h30d.activeHours) : avgPvPerH * 300),
+          loadPerHourWh: r2(avgTrackerPerH),
+          loadPerDayWh,
+          loadPerWeekWh: r2(avgTrackerPerH * 168),
+          loadPerMonthWh: r2(avgTrackerPerH * 720),
+          wastePerDayWh: r2(avgWastePerH * 10),
+          netPerDayWh: r2(perDayWh - loadPerDayWh)
+        },
+        series
       });
     }
 

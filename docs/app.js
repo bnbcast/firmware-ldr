@@ -15,8 +15,8 @@ let checklistDirty = false;
 let logsDirty = false;
 let chartDirty = false;
 let chartRafId = 0;
-let lastChecklistKey = '';
-let lastFaultsKey = '';
+let lastChecklistKey = null;
+let lastFaultsKey = null;
 let activeChartRange = 'live';
 let historyPts = [];
 let historySummaryTxt = '';
@@ -126,20 +126,20 @@ function renderSunDebug(d) {
   if (!txtEl || !metEl) return;
   if (!sun) {
     setPill('sunStatePill', 'sunStateText', 'st-neutral', 'FIRMWARE LAMA');
-    txtEl.textContent = 'Flash firmware v0.5.5-astro-physics untuk diagnostik cahaya/matahari & NOAA lengkap.';
+    txtEl.textContent = 'Flash firmware v0.7.0-dual-ina-xl4015 untuk diagnostik cahaya/matahari, dual INA219 & NOAA lengkap.';
     metEl.textContent = `LDR1: ${d.ldr1?.raw ?? '--'} (${d.ldr1?.pct ?? 0}%) · LDR2: ${d.ldr2?.raw ?? '--'} (${d.ldr2?.pct ?? 0}%)`;
     return;
   }
   const map = {
-    TRACKING_LDR1:       ['st-ok',      'TRACKING → LDR1',   'Matahari/cahaya lebih terang di LDR1 — panel sedang bergerak mengikuti cahaya.'],
-    TRACKING_LDR2:       ['st-ok',      'TRACKING → LDR2',   'Matahari/cahaya lebih terang di LDR2 — panel sedang bergerak mengikuti cahaya.'],
-    BALANCED_ON_SUN:     ['st-ok',      'SEIMBANG (ALIGNED)','Cahaya diterima merata di LDR1 & LDR2 — panel sudah menghadap lurus ke matahari.'],
+    TRACKING_LDR1:       ['st-ok',      'TRACKING → TIMUR (LDR1)', 'Matahari/cahaya lebih terang di sisi Timur (LDR1) — panel sedang bergerak mengikuti cahaya.'],
+    TRACKING_LDR2:       ['st-ok',      'TRACKING → BARAT (LDR2)', 'Matahari/cahaya lebih terang di sisi Barat (LDR2) — panel sedang bergerak mengikuti cahaya.'],
+    BALANCED_ON_SUN:     ['st-ok',      'SEIMBANG (ALIGNED)','Cahaya diterima merata di LDR1 (Timur) & LDR2 (Barat) — panel sudah menghadap lurus ke matahari.'],
     DIFF_BELOW_THRESH:   ['st-warn',    'SELISIH KECIL',     `Cahaya terdeteksi, tapi selisih LDR (${sun.adv >= 0 ? '+' : ''}${sun.adv}) < ambang (${sun.thr}). Untuk sumber cahaya jauh (>1–3 m), pasang sekat/baffle pemisah di antara LDR1 & LDR2 agar bayangan lebih kontras.`],
     TOO_DARK_NO_SUN:     ['st-neutral', 'GELAP / NO SUN',    `Belum ada cahaya cukup di atas dasar gelap (Exc LDR1=${sun.e1}, LDR2=${sun.e2}, ambang=${sun.thr}). Jika di ruangan redup/cahaya jauh, klik "Gelap 0%" dulu di kondisi gelap.`],
     BOTH_SATURATED_EQUAL:['st-warn',    'MENTOK CAHAYA',     'Kedua LDR mentok jenuh oleh matahari terik dengan nilai sama — pasang sekat bayangan di antara LDR atau putar trimpot modul LM393.'],
     CLOCK_MODE:          ['st-ok',      'CLOCK (ASTRO RTC)', 'Mode CLOCK (NOAA Astro) aktif — panel mengikuti sudut matahari dari jam RTC (bebas gangguan bayangan/awan).'],
     MANUAL_MODE:         ['st-warn',    'MODE MANUAL',       'Cahaya terdeteksi, tapi servo sedang di mode MANUAL. Klik "AUTO (LDR)" / "CLOCK" / "HYBRID" untuk tracking otomatis.'],
-    SAFE_LOCKED:         ['st-err',     'SAFE-LOCK AKTIF',   d.ina?.stall ? 'Cahaya terdeteksi, tapi PWM dikunci oleh STALL PROTECT (arus 12V tinggi). Cek mekanik lalu klik AUTO / unlock.' : (Array.isArray(d.faults) && d.faults.includes('BROWNOUT_RESET') ? 'Cahaya terdeteksi, tapi PWM dikunci pasca BROWNOUT. Cek suplai 6V XL4015 lalu klik AUTO / unlock.' : 'Cahaya terdeteksi, tapi servo sedang dikunci (STOP PWM / Safe-Lock). Klik AUTO / unlock untuk membuka.')],
+    SAFE_LOCKED:         ['st-err',     'SAFE-LOCK AKTIF',   d.ina?.stall ? 'Cahaya terdeteksi, tapi PWM dikunci oleh STALL PROTECT (arus 12V tinggi). Cek mekanik lalu klik AUTO / unlock.' : (Array.isArray(d.faults) && d.faults.includes('BROWNOUT_RESET') ? 'Cahaya terdeteksi, tapi PWM dikunci pasca BROWNOUT. Cek suplai ~6.5V XL4015 #1 lalu klik AUTO / unlock.' : 'Cahaya terdeteksi, tapi servo sedang dikunci (STOP PWM / Safe-Lock). Klik AUTO / unlock untuk membuka.')],
     AT_LIMIT:            ['st-warn',    'MENTOK BATAS AMAN', `Cahaya masih lebih terang di satu sisi, tapi servo sudah di batas aman (${d.servo?.min ?? 15}°–${d.servo?.max ?? 165}°).`],
     NIGHT_PARKED:        ['st-neutral', 'NIGHT-PARK AKTIF',  `Panel diparkir di ${d.park?.deg ?? 90}° (PWM OFF) menunggu matahari pagi. Otomatis bangun saat cahaya terdeteksi > 10 dtk.`],
     WIRING_FAULT:        ['st-err',     'CEK KABEL LDR',     'Sensor LDR mengalami error wiring/noise — tracking dihentikan sementara.']
@@ -203,8 +203,8 @@ function mapHealth(h) {
 
 function mapDecision(dec) {
   if (dec === 'HOLD') return 'DIAM (Deadband)';
-  if (dec === 'LDR1 BRIGHTER') return 'KE LDR1 (Kiri)';
-  if (dec === 'LDR2 BRIGHTER') return 'KE LDR2 (Kanan)';
+  if (dec === 'LDR1 BRIGHTER') return 'KE TIMUR (LDR1)';
+  if (dec === 'LDR2 BRIGHTER') return 'KE BARAT (LDR2)';
   return dec;
 }
 
@@ -235,11 +235,11 @@ function estimateLightSource(p1, p2, servoDeg, invert, fwLight) {
     ? fwLight.deg
     : Math.max(0, Math.min(180, Math.round((servoDeg ?? 90) + dirSign * (diff * 0.45))));
 
-  // Consistent optical direction relative to LDR1 (Kiri) / LDR2 (Kanan) — never contradicts Keputusan!
+  // Consistent optical direction relative to LDR1 (Timur) / LDR2 (Barat) — never contradicts Keputusan!
   const offDeg = (fwLight && typeof fwLight.offDeg === 'number') ? fwLight.offDeg : Math.round(diff * 0.45);
   let sideTxt = 'Sejajar Panel';
-  if (offDeg >= 6) sideTxt = `Sisi LDR1 (+${offDeg}°)`;
-  else if (offDeg <= -6) sideTxt = `Sisi LDR2 (${offDeg}°)`;
+  if (offDeg >= 6) sideTxt = `Sisi Timur · LDR1 (+${offDeg}°)`;
+  else if (offDeg <= -6) sideTxt = `Sisi Barat · LDR2 (${offDeg}°)`;
 
   if (fwLight && typeof fwLight.lux === 'number') {
     const lux = fwLight.lux;
@@ -373,17 +373,19 @@ function drawServoGauge(deg, targetDeg, lightDeg = null) {
   ctx.fillStyle = '#ffffff';
   ctx.fill();
 
-  // 8. Minimal degree labels (15°, 90°, 165°)
+  // 8. Minimal degree labels (15° Timur, 90°, 165° Barat)
   ctx.fillStyle = '#86868b';
   ctx.font = '600 9.5px "SF Mono", "JetBrains Mono", monospace';
   ctx.textAlign = 'center';
   ctx.fillText('90°', cx, cy - r + 26);
   ctx.textAlign = 'left';
-  ctx.fillText('15°', 10, h - 6);
+  ctx.fillText('15° T', 10, h - 6);
   ctx.textAlign = 'right';
-  ctx.fillText('165°', w - 10, h - 6);
+  ctx.fillText('165° B', w - 10, h - 6);
   ctx.textAlign = 'start';
 }
+
+const chartOverlays = { ldr1: true, ldr2: true, pvW: true, cosEff: true };
 
 function updateZoomLabel() {
   const b = document.getElementById('btnZoomReset');
@@ -419,6 +421,8 @@ function renderChartInspector() {
   document.getElementById('inspL2').textContent = `LDR2: ${pt.p2}%${arrow(d2)}${pt.r2 !== undefined ? ` (${pt.r2} raw${pt.mv2 ? `/${pt.mv2}mV` : ''})` : ''}`;
   const diff = (pt.p1 || 0) - (pt.p2 || 0);
   const metaParts = [`Δ ${diff >= 0 ? '+' : ''}${diff}%`];
+  if (typeof pt.pvW === 'number') metaParts.push(`PV ${Number(pt.pvW).toFixed(2)}W`);
+  if (typeof pt.cosEff === 'number') metaParts.push(`Eff ${Number(pt.cosEff).toFixed(1)}%`);
   if (typeof pt.deg === 'number') metaParts.push(`Servo ${pt.deg}°`);
   if (typeof pt.tempC === 'number' && pt.tempC > 0) metaParts.push(`${pt.tempC}°C`);
   if (typeof pt.rssi === 'number' && pt.rssi < 0) metaParts.push(`${pt.rssi}dBm`);
@@ -434,11 +438,16 @@ function drawChart() {
 
   const isHist = activeChartRange !== 'live';
   const allPts = getActiveChartPts();
-  const leftPad = 40, rightPad = 12, topPad = 14, botPad = 28;
-  const plotW = w - leftPad - rightPad;
-  const plotH = h - topPad - botPad;
+  const showPv = !!chartOverlays.pvW;
+  const showEff = !!chartOverlays.cosEff;
+  const showL1 = !!chartOverlays.ldr1;
+  const showL2 = !!chartOverlays.ldr2;
 
-  // Horizontal percentage grid
+  const leftPad = 40, rightPad = showPv ? 44 : 12, topPad = 14, botPad = 28;
+  const plotW = Math.max(20, w - leftPad - rightPad);
+  const plotH = Math.max(20, h - topPad - botPad);
+
+  // Horizontal percentage grid (Left Y-axis: LDR % & Tracking Efficiency %)
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.07)';
   ctx.lineWidth = 1;
   ctx.fillStyle = '#86868b';
@@ -473,45 +482,101 @@ function drawChart() {
   const endIdx = Math.min(total - 1, startIdx + visCount - 1);
   const span = Math.max(1, endIdx - startIdx);
 
+  // Dynamic nice ceiling for right Y-axis (PV Power in Watts)
+  let peakPv = 0;
+  for (let i = startIdx; i <= endIdx; i++) {
+    const pw = Number(allPts[i]?.pvW ?? 0);
+    if (pw > peakPv) peakPv = pw;
+  }
+  const maxPvW = peakPv <= 4.2 ? 5 : (peakPv <= 8.5 ? 10 : (peakPv <= 17 ? 20 : Math.ceil((peakPv * 1.15) / 5) * 5));
+
+  if (showPv) {
+    ctx.fillStyle = '#b45309';
+    ctx.font = '10.5px "SF Mono", "JetBrains Mono", monospace';
+    ctx.textAlign = 'right';
+    [maxPvW, maxPvW / 2, 0].forEach((wv, i) => {
+      const py = topPad + plotH * (i / 2);
+      const lbl = Number.isInteger(wv) ? `${wv}W` : `${wv.toFixed(1)}W`;
+      ctx.fillText(lbl, w - 4, py + 4);
+    });
+    ctx.textAlign = 'start';
+  }
+
   const xAt = (idx) => leftPad + ((idx - startIdx) / span) * plotW;
   const yAt = (pct) => (topPad + plotH) - (Math.max(0, Math.min(100, pct || 0)) / 100) * plotH;
+  const yAtPv = (pw) => (topPad + plotH) - (Math.max(0, Math.min(maxPvW, pw || 0)) / maxPvW) * plotH;
 
   // Soft Apple-blue gradient area fill under LDR1
-  const grad = ctx.createLinearGradient(0, topPad, 0, topPad + plotH);
-  grad.addColorStop(0, 'rgba(0, 122, 255, 0.14)');
-  grad.addColorStop(1, 'rgba(0, 122, 255, 0.0)');
-  ctx.beginPath();
-  ctx.moveTo(xAt(startIdx), topPad + plotH);
-  for (let i = startIdx; i <= endIdx; i++) ctx.lineTo(xAt(i), yAt(allPts[i].p1));
-  ctx.lineTo(xAt(endIdx), topPad + plotH);
-  ctx.closePath();
-  ctx.fillStyle = grad;
-  ctx.fill();
+  if (showL1) {
+    const grad = ctx.createLinearGradient(0, topPad, 0, topPad + plotH);
+    grad.addColorStop(0, 'rgba(0, 122, 255, 0.12)');
+    grad.addColorStop(1, 'rgba(0, 122, 255, 0.0)');
+    ctx.beginPath();
+    ctx.moveTo(xAt(startIdx), topPad + plotH);
+    for (let i = startIdx; i <= endIdx; i++) ctx.lineTo(xAt(i), yAt(allPts[i].p1));
+    ctx.lineTo(xAt(endIdx), topPad + plotH);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+  }
+
+  // Tracking Efficiency (%) (Emerald dot-dashed)
+  if (showEff) {
+    ctx.strokeStyle = '#16a34a';
+    ctx.lineWidth = 1.9;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    for (let i = startIdx; i <= endIdx; i++) {
+      const eff = allPts[i]?.cosEff ?? 100;
+      const x = xAt(i), y = yAt(eff);
+      if (i === startIdx) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
 
   // LDR1 Solid (Apple Blue)
-  ctx.strokeStyle = '#007aff';
-  ctx.lineWidth = 2.4;
-  ctx.setLineDash([]);
-  ctx.beginPath();
-  for (let i = startIdx; i <= endIdx; i++) {
-    const x = xAt(i), y = yAt(allPts[i].p1);
-    if (i === startIdx) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  if (showL1) {
+    ctx.strokeStyle = '#007aff';
+    ctx.lineWidth = 2.3;
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    for (let i = startIdx; i <= endIdx; i++) {
+      const x = xAt(i), y = yAt(allPts[i].p1);
+      if (i === startIdx) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
   }
-  ctx.stroke();
 
   // LDR2 Dashed (Dark Graphite)
-  ctx.strokeStyle = '#515154';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([6, 4]);
-  ctx.beginPath();
-  for (let i = startIdx; i <= endIdx; i++) {
-    const x = xAt(i), y = yAt(allPts[i].p2);
-    if (i === startIdx) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  if (showL2) {
+    ctx.strokeStyle = '#515154';
+    ctx.lineWidth = 1.9;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    for (let i = startIdx; i <= endIdx; i++) {
+      const x = xAt(i), y = yAt(allPts[i].p2);
+      if (i === startIdx) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
-  ctx.stroke();
-  ctx.setLineDash([]);
 
-  // X-axis time ticks (5 evenly spaced marks)
+  // PV Power (W) (Solar Amber solid on right Y-axis)
+  if (showPv) {
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    for (let i = startIdx; i <= endIdx; i++) {
+      const pw = allPts[i]?.pvW ?? 0;
+      const x = xAt(i), y = yAtPv(pw);
+      if (i === startIdx) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  // X-axis time ticks (4 evenly spaced marks)
   ctx.fillStyle = '#86868b';
   ctx.font = '10px "SF Mono", "JetBrains Mono", monospace';
   const pad2 = (n) => String(n).padStart(2, '0');
@@ -527,7 +592,7 @@ function drawChart() {
     const lbl = fmtTs(allPts[idx]?.ts);
     if (!lbl) continue;
     const tx = xAt(idx);
-    const drawX = (m === 3) ? Math.min(tx - 54, w - 66) : (m === 0 ? leftPad : tx - 24);
+    const drawX = (m === 3) ? Math.min(tx - 54, w - rightPad - 58) : (m === 0 ? leftPad : tx - 24);
     ctx.fillText(lbl, drawX, topPad + plotH + 13);
   }
 
@@ -553,8 +618,10 @@ function drawChart() {
     ctx.lineTo(pxP, topPad + plotH);
     ctx.stroke();
     ctx.fillStyle = '#ff9500';
-    ctx.beginPath(); ctx.arc(pxP, yAt(ptP.p1), 5, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(pxP, yAt(ptP.p2), 4.5, 0, Math.PI * 2); ctx.fill();
+    if (showL1) { ctx.beginPath(); ctx.arc(pxP, yAt(ptP.p1), 5, 0, Math.PI * 2); ctx.fill(); }
+    if (showL2) { ctx.beginPath(); ctx.arc(pxP, yAt(ptP.p2), 4.5, 0, Math.PI * 2); ctx.fill(); }
+    if (showEff) { ctx.fillStyle = '#16a34a'; ctx.beginPath(); ctx.arc(pxP, yAt(ptP.cosEff ?? 100), 4, 0, Math.PI * 2); ctx.fill(); }
+    if (showPv) { ctx.fillStyle = '#f59e0b'; ctx.beginPath(); ctx.arc(pxP, yAtPv(ptP.pvW ?? 0), 4.5, 0, Math.PI * 2); ctx.fill(); }
   }
 
   // Video-Editor Playhead Crosshair & Floating Tooltip on Hover/Scrub
@@ -563,8 +630,6 @@ function drawChart() {
     const idx = Math.max(startIdx, Math.min(endIdx, Math.round(startIdx + ratio * span)));
     const pt = allPts[idx];
     const px = xAt(idx);
-    const py1 = yAt(pt.p1);
-    const py2 = yAt(pt.p2);
 
     // Playhead vertical line
     ctx.strokeStyle = 'rgba(0, 122, 255, 0.75)';
@@ -584,22 +649,37 @@ function drawChart() {
     ctx.fill();
 
     // Active point dots
-    ctx.fillStyle = '#007aff';
-    ctx.beginPath(); ctx.arc(px, py1, 4, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#515154';
-    ctx.beginPath(); ctx.arc(px, py2, 3.5, 0, Math.PI * 2); ctx.fill();
+    if (showL1) {
+      ctx.fillStyle = '#007aff';
+      ctx.beginPath(); ctx.arc(px, yAt(pt.p1), 4, 0, Math.PI * 2); ctx.fill();
+    }
+    if (showL2) {
+      ctx.fillStyle = '#515154';
+      ctx.beginPath(); ctx.arc(px, yAt(pt.p2), 3.5, 0, Math.PI * 2); ctx.fill();
+    }
+    if (showEff) {
+      ctx.fillStyle = '#16a34a';
+      ctx.beginPath(); ctx.arc(px, yAt(pt.cosEff ?? 100), 3.5, 0, Math.PI * 2); ctx.fill();
+    }
+    if (showPv) {
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath(); ctx.arc(px, yAtPv(pt.pvW ?? 0), 4, 0, Math.PI * 2); ctx.fill();
+    }
 
     // Frosted macOS tooltip box
     const timeStr = fmtTs(pt.ts) || `#${idx + 1}`;
     const line1 = `${timeStr}`;
     const line2 = `LDR1: ${pt.p1}%  ·  LDR2: ${pt.p2}%`;
-    const line3 = (typeof pt.deg === 'number') ? `Servo: ${pt.deg}°${typeof pt.tempC === 'number' ? ` · ${pt.tempC}°C` : ''}` : '';
-    const boxW = 172;
-    const boxH = line3 ? 52 : 38;
+    const pvTxt = (typeof pt.pvW === 'number') ? `PV: ${Number(pt.pvW).toFixed(2)}W` : '';
+    const effTxt = (typeof pt.cosEff === 'number') ? `Eff: ${Number(pt.cosEff).toFixed(1)}%` : '';
+    const line3 = [pvTxt, effTxt].filter(Boolean).join(' · ');
+    const line4 = (typeof pt.deg === 'number') ? `Servo: ${pt.deg}°${typeof pt.tempC === 'number' && pt.tempC > 0 ? ` · ${pt.tempC}°C` : ''}` : '';
+    const boxW = 192;
+    const boxH = line3 && line4 ? 66 : (line3 || line4 ? 52 : 38);
     const bx = (px + 12 + boxW > w - rightPad) ? (px - boxW - 12) : (px + 12);
     const by = topPad + 8;
 
-    ctx.fillStyle = 'rgba(29, 29, 31, 0.88)';
+    ctx.fillStyle = 'rgba(29, 29, 31, 0.90)';
     ctx.beginPath();
     ctx.roundRect(bx, by, boxW, boxH, 8);
     ctx.fill();
@@ -610,10 +690,17 @@ function drawChart() {
     ctx.fillStyle = '#ffffff';
     ctx.font = '600 11px "SF Mono", "JetBrains Mono", monospace';
     ctx.fillText(line2, bx + 9, by + 29);
+    let nextY = by + 44;
     if (line3) {
+      ctx.fillStyle = '#fcd34d';
+      ctx.font = '600 10.5px "SF Mono", "JetBrains Mono", monospace';
+      ctx.fillText(line3, bx + 9, nextY);
+      nextY += 14;
+    }
+    if (line4) {
       ctx.fillStyle = '#93c5fd';
       ctx.font = '10px "SF Mono", "JetBrains Mono", monospace';
-      ctx.fillText(line3, bx + 9, by + 44);
+      ctx.fillText(line4, bx + 9, nextY);
     }
   }
 }
@@ -638,13 +725,23 @@ function renderChecklist(items) {
     const stClass = it.status === 'ok' ? 'st-ok' : (it.status === 'err' ? 'st-err' : 'st-warn');
     const div = document.createElement('div');
     div.className = 'check-row';
-    div.innerHTML = `
-      <div class="check-row-head">
-        <span class="check-row-title">${it.title}</span>
-        <span class="status-pill ${stClass}"><span class="status-dot"></span><span>${it.badge}</span></span>
-      </div>
-      <div class="check-row-detail">${it.detail}</div>
-    `;
+    const head = document.createElement('div');
+    head.className = 'check-row-head';
+    const titleEl = document.createElement('span');
+    titleEl.className = 'check-row-title';
+    titleEl.textContent = it.title || '';
+    const pill = document.createElement('span');
+    pill.className = `status-pill ${stClass}`;
+    const dot = document.createElement('span');
+    dot.className = 'status-dot';
+    const badgeEl = document.createElement('span');
+    badgeEl.textContent = it.badge || '';
+    pill.append(dot, badgeEl);
+    head.append(titleEl, pill);
+    const detailEl = document.createElement('div');
+    detailEl.className = 'check-row-detail';
+    detailEl.textContent = it.detail || '';
+    div.append(head, detailEl);
     frag.appendChild(div);
   }
   box.replaceChildren(frag);
@@ -683,7 +780,7 @@ function renderStatus(d) {
     }
   }
 
-  const isV3 = /^(SIM-)?0\.[345]\./.test(d.firmwareVersion || '');
+  const isV3 = /^(SIM-)?([1-9]\d*|0\.[3-9]|0\.\d{2,})\./.test(d.firmwareVersion || '');
   setPill('fwPill', 'fwPillText', isV3 ? 'st-ok' : 'st-warn', d.firmwareVersion || '--');
   document.getElementById('rtcTopChip').textContent = d.rtc.time || '--';
   if (activeChartRange === 'live') {
@@ -736,8 +833,8 @@ function renderStatus(d) {
   if (rangeEl) rangeEl.textContent = `${sMin}°–${sMax}°`;
   const minLbl = document.getElementById('sliderMinLbl');
   const maxLbl = document.getElementById('sliderMaxLbl');
-  if (minLbl) minLbl.textContent = `${sMin}°`;
-  if (maxLbl) maxLbl.textContent = `${sMax}°`;
+  if (minLbl) minLbl.textContent = `${sMin}° Timur`;
+  if (maxLbl) maxLbl.textContent = `${sMax}° Barat`;
   const goCtrBtn = document.getElementById('btnGoCenter');
   if (goCtrBtn) goCtrBtn.textContent = `Ke Tengah (${sCtr}°)`;
   const trimVal = srv.trim || 0;
@@ -801,14 +898,27 @@ function renderStatus(d) {
   if (faultsKey !== lastFaultsKey) {
     lastFaultsKey = faultsKey;
     const fp = document.getElementById('faultPills');
+    const frag = document.createDocumentFragment();
     if (faults.length === 0) {
-      fp.innerHTML = '<span class="status-pill st-ok"><span class="status-dot"></span>NO FAULTS</span>';
+      const pill = document.createElement('span');
+      pill.className = 'status-pill st-ok';
+      const dot = document.createElement('span');
+      dot.className = 'status-dot';
+      pill.append(dot, document.createTextNode('NO FAULTS'));
+      frag.appendChild(pill);
     } else {
-      fp.innerHTML = faults.map((f) => {
-        const cls = (f.includes('BROWNOUT') || f.includes('WIRING') || f.includes('WRONG') || f.includes('NO_RESPONSE')) ? 'st-err' : 'st-warn';
-        return `<span class="status-pill ${cls}"><span class="status-dot"></span>${f}</span>`;
-      }).join('');
+      for (const f of faults) {
+        const txt = String(f);
+        const cls = (txt.includes('BROWNOUT') || txt.includes('WIRING') || txt.includes('WRONG') || txt.includes('NO_RESPONSE')) ? 'st-err' : 'st-warn';
+        const pill = document.createElement('span');
+        pill.className = `status-pill ${cls}`;
+        const dot = document.createElement('span');
+        dot.className = 'status-dot';
+        pill.append(dot, document.createTextNode(txt));
+        frag.appendChild(pill);
+      }
     }
+    fp.replaceChildren(frag);
   }
 
   document.getElementById('explainText').textContent = d.explain || '';
@@ -885,55 +995,71 @@ function renderStatus(d) {
   // INA219 12V Power & VRLA Battery Card
   const ina = d.ina;
   if (document.getElementById('inaBusV')) {
+    let verdictTone = 'is-neutral';
+    let verdictMsg = 'Menunggu data sensor daya INA219 — status kelistrikan akan muncul otomatis saat perangkat terhubung.';
+    let liveLoadW = 0;
+    let liveBusV = 0;
+    let liveSoc = null;
+    let liveNo12v = true;
+    let liveCarPctTxt = '--%';
+    let liveUpsPctTxt = '--%';
+
     if (!ina || !ina.ok) {
-      setPill('inaStatePill', 'inaStateText', 'st-neutral', 'INA219 TIDAK TERDETEKSI (0x40)');
+      setPill('inaStatePill', 'inaStateText', 'st-neutral', 'INA219 Tidak Terdeteksi');
       document.getElementById('inaBusV').textContent = '-- V';
       document.getElementById('inaMinMaxV').textContent = 'Cek I2C SDA=21/SCL=22 & VCC 3.3V';
       document.getElementById('inaMa').textContent = '-- mA';
       document.getElementById('inaPeakMa').textContent = 'Peak: -- mA · Shunt -- mV';
       document.getElementById('inaW').textContent = '-- W';
-      document.getElementById('inaSrv6Ma').textContent = 'Peak: -- W · 6V≈-- mA';
+      document.getElementById('inaSrv6Ma').textContent = 'Peak: -- W · 6.5V≈-- mA';
       document.getElementById('inaSoc').textContent = '--%';
       document.getElementById('inaSocBar').style.width = '0%';
       document.getElementById('inaRunH').textContent = 'Est. sisa: -- jam';
       document.getElementById('inaCumTxt').textContent = 'Total lewat: -- mAh · -- Wh · Menunggu sensor INA219 (0x40)...';
       const chgBadge = document.getElementById('inaChgBadge');
       if (chgBadge) { chgBadge.textContent = 'MENUNGGU'; chgBadge.className = 'batt-badge batt-badge-idle'; }
-      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
       setTxt('inaNeedPctTxt', '--%');
       setTxt('inaNeedWhTxt', '(~-- Wh)');
       setTxt('inaLastChgVal', '--');
       setTxt('inaDailyVal', '-- mAh · -- Wh');
       setTxt('inaChgEffVal', '-- mnt · -- mWh/step');
       setTxt('inaSunYieldVal', '~-- W (~-- Wh)');
+      renderChargeAcceptanceUi(null, true);
+      verdictTone = 'is-warn';
+      verdictMsg = 'Sensor daya INA219 (0x40) belum terdeteksi — periksa sambungan kabel I2C (SDA=21, SCL=22) atau tunggu perangkat menyala.';
     } else {
       const no12v = (ina.st === 'NO_12V' || Number(ina.busV || 0) < 5.0);
+      liveNo12v = no12v;
+      liveBusV = Number(ina.busV || 0);
+      liveLoadW = no12v ? 0 : Number(ina.w || 0);
       const stMap = {
-        CHARGING:  ['st-ok', 'CHARGING (BULK)'],
-        FLOAT:     ['st-ok', 'FLOAT (PENUH)'],
-        SOLAR_CHG: ['st-ok', 'CAS SURYA (SOLAR)'],
-        NORMAL:    ['st-ok', 'DISCHARGING'],
-        LOW:       ['st-warn', 'AKI LEMAH'],
-        CRITICAL:  ['st-err', 'AKI KRITIS!'],
-        NO_12V:    ['st-warn', 'AKI 12V OFF / BELUM COLOK']
+        CHARGING:  ['st-ok', 'Sedang Cas (Bulk)'],
+        FLOAT:     ['st-ok', 'Penuh (Float)'],
+        SOLAR_CHG: ['st-ok', 'Cas Surya'],
+        NORMAL:    ['st-ok', 'Normal (Beban Aki)'],
+        LOW:       ['st-warn', 'Aki Lemah'],
+        CRITICAL:  ['st-err', 'Aki Kritis!'],
+        NO_12V:    ['st-warn', 'Aki 12V Off']
       };
       let [iCls, iLbl] = stMap[ina.st] || ['st-neutral', ina.st || 'OK'];
-      if (!no12v && ina.stall) { iCls = 'st-err'; iLbl = 'STALL PROTECT!'; }
-      else if (!no12v && ina.bSave) { iCls = 'st-warn'; iLbl = 'LOW-BATT SAVE'; }
+      if (!no12v && ina.stall) { iCls = 'st-err'; iLbl = 'Proteksi Stall!'; }
+      else if (!no12v && ina.bSave) { iCls = 'st-warn'; iLbl = 'Mode Hemat Aki'; }
       setPill('inaStatePill', 'inaStateText', iCls, iLbl);
-      document.getElementById('inaBusV').textContent = `${Number(ina.busV || 0).toFixed(2)} V`;
+      document.getElementById('inaBusV').textContent = `${liveBusV.toFixed(2)} V`;
       document.getElementById('inaMinMaxV').textContent = no12v
         ? 'Colok aki 12V / nyalakan LOAD SCC'
-        : `Min/Max: ${Number(ina.minV || 0).toFixed(2)} / ${Number(ina.maxV || 0).toFixed(2)} V`;
+        : `${Number(ina.minV || 0).toFixed(2)} / ${Number(ina.maxV || 0).toFixed(2)} V`;
       document.getElementById('inaMa').textContent = no12v ? '0 mA' : `${ina.ma ?? 0} mA`;
       document.getElementById('inaPeakMa').textContent = no12v
         ? 'Rail 12V belum aktif (< 5V)'
-        : `Peak ${ina.peakMa ?? 0} mA · ${Number(ina.shuntMv || 0).toFixed(1)} mV`;
-      document.getElementById('inaW').textContent = no12v ? '0.00 W' : `${Number(ina.w || 0).toFixed(2)} W`;
+        : `Peak ${ina.peakMa ?? 0} mA · Shunt ${Number(ina.shuntMv || 0).toFixed(1)} mV`;
+      document.getElementById('inaW').textContent = no12v ? '0.00 W' : `${liveLoadW.toFixed(2)} W`;
+      const xl1V = Number(ina.xl1V || 6.5).toFixed(1);
       document.getElementById('inaSrv6Ma').textContent = no12v
-        ? 'XL4015 6V belum aktif'
-        : `Peak: ${Number(ina.peakW || 0).toFixed(2)} W · 6V≈${ina.srv6Ma ?? 0} mA`;
+        ? `XL4015 #1 (~${xl1V}V) belum aktif`
+        : `Peak ${Number(ina.peakW || 0).toFixed(2)} W · ${xl1V}V≈${ina.srv6Ma ?? 0} mA`;
       const soc = Math.max(0, Math.min(100, ina.soc ?? 0));
+      liveSoc = no12v ? null : soc;
       document.getElementById('inaSoc').textContent = no12v ? '--%' : `${soc}%`;
       const bar = document.getElementById('inaSocBar');
       bar.style.width = no12v ? '0%' : `${soc}%`;
@@ -949,33 +1075,208 @@ function renderStatus(d) {
         chgBadge.textContent = no12v ? '12V OFF' : (ina.isChg ? 'SEDANG CAS' : 'TIDAK CAS');
         chgBadge.className = `batt-badge ${(!no12v && ina.isChg) ? 'batt-badge-chg' : 'batt-badge-idle'}`;
       }
-      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
       const needPct = ina.needPct ?? (100 - soc);
       setTxt('inaNeedPctTxt', no12v ? '--%' : `+${needPct}%`);
       setTxt('inaNeedWhTxt', no12v ? '(aki 12V belum aktif)' : `(~${Number(ina.needWh || 0).toFixed(1)} Wh)`);
       setTxt('inaLastChgVal', ina.lastChg || '--');
       setTxt('inaDailyVal', `${Number(ina.tMah || 0).toFixed(1)} mAh · ${Number(ina.tWh || 0).toFixed(2)} Wh`);
       setTxt('inaChgEffVal', `${ina.chgMin ?? 0} mnt · ${Number(ina.mwhMv || 0).toFixed(1)} mWh/step`);
-      setTxt('inaSunYieldVal', `~${Number(ina.sunW || 0).toFixed(1)} W (~${Number(ina.sunWh || 0).toFixed(1)} Wh)`);
+      const pv = d.pv;
+      const pvMeasured = !!(pv && pv.ok);
+      const pvW = pvMeasured ? Number(pv.w || 0) : Number(ina.sunW || pv?.w || 0);
+      const pvTWh = pvMeasured ? Number(pv.tWh || 0) : Number(ina.sunWh || pv?.tWh || 0);
+      setTxt('inaSunYieldVal', pvMeasured
+        ? `${pvW.toFixed(2)} W (${pvTWh.toFixed(2)} Wh · Terukur)`
+        : `~${pvW.toFixed(1)} W (~${pvTWh.toFixed(2)} Wh · Est)`);
+      const carObj = ina.car || (window.SolarEnergyMath ? window.SolarEnergyMath.computeChargeAcceptance({
+        startV: ina.minV || ina.busV,
+        currentV: ina.busV,
+        pvInWh: pvTWh,
+        usableWh: 138.6,
+        isCharging: !!ina.isChg
+      }) : null);
+      renderChargeAcceptanceUi(carObj, no12v);
+      if (!no12v && carObj && carObj.grade !== 'OFFLINE') {
+        liveCarPctTxt = `${Math.max(0, Math.min(100, Number(carObj.acceptancePct || 0))).toFixed(0)}%`;
+      }
+      if (pvMeasured) {
+        document.getElementById('inaCumTxt').textContent =
+          `Beban: ${Number(ina.mah || 0).toFixed(1)} mAh · ${Number(ina.wh || 0).toFixed(2)} Wh · PV Total: ${Number(pv.wh || 0).toFixed(2)} Wh · ΔV PV→Aki: ${Number(pv.dropV || 0).toFixed(2)} V · 12V Sag: ${ina.sagMv ?? 0} mV`;
+      }
+
+      // Compute plain-Indonesian 3-second health verdict
+      const diffW = pvW - liveLoadW;
+      if (no12v) {
+        verdictTone = 'is-warn';
+        verdictMsg = 'Aki 12V belum aktif (< 5 V) — pastikan kabel aki terpasang dan sakelar LOAD pada SCC dalam posisi menyala.';
+      } else if (ina.stall) {
+        verdictTone = 'is-err';
+        verdictMsg = 'Proteksi arus berlebih aktif — motor servo kemungkinan tertahan. Periksa mekanisme penggerak panel.';
+      } else if (ina.st === 'CRITICAL' || ina.bSave) {
+        verdictTone = 'is-err';
+        verdictMsg = `Kapasitas aki 12V kritis (${soc}%, ${liveBusV.toFixed(2)} V) — alat membatasi gerak servo agar aki tidak rusak.`;
+      } else if (ina.st === 'LOW') {
+        verdictTone = 'is-warn';
+        verdictMsg = `Kapasitas aki 12V mulai rendah (${soc}%, ${liveBusV.toFixed(2)} V) — butuh pengisian dari panel surya (saat ini ${pvW.toFixed(1)} W).`;
+      } else if (ina.isChg || diffW > 0.08) {
+        verdictTone = 'is-ok';
+        verdictMsg = `Kondisi sehat & surplus (+${Math.max(0, diffW).toFixed(2)} W): Panel surya mencukupi beban alat dan mengisi aki 12V (${soc}% · ${liveBusV.toFixed(2)} V).`;
+      } else {
+        verdictTone = 'is-neutral';
+        verdictMsg = `Kondisi normal: Alat memakai ${liveLoadW.toFixed(2)} W dari aki 12V (sisa ${soc}% · estimasi bertahan ${runFmt}).`;
+      }
     }
+
+    function renderChargeAcceptanceUi(car, no12v) {
+      const gradeEl = document.getElementById('inaCarGradePill');
+      const barEl = document.getElementById('inaCarBarFill');
+      const progEl = document.getElementById('inaCarProgress');
+      const pvBarEl = document.getElementById('inaCarPvBar');
+      const storedBarEl = document.getElementById('inaCarStoredBar');
+      if (no12v || !car || car.grade === 'OFFLINE') {
+        setTxt('inaCarPctVal', '--%');
+        setTxt('inaCarPvWhVal', '-- Wh');
+        setTxt('inaCarStoredWhVal', '-- Wh');
+        setTxt('inaCarDeltaVVal', '-- V');
+        setTxt('inaCarVoltRangeVal', '-- → -- V');
+        if (gradeEl) { gradeEl.textContent = 'OFFLINE'; gradeEl.className = 'car-grade-pill car-grade-idle'; }
+        if (barEl) barEl.style.width = '0%';
+        if (progEl) progEl.setAttribute('aria-valuenow', '0');
+        if (pvBarEl) pvBarEl.style.width = '0%';
+        if (storedBarEl) storedBarEl.style.width = '0%';
+        return;
+      }
+      const pct = Math.max(0, Math.min(100, Number(car.acceptancePct || 0)));
+      const gradeMap = {
+        OPTIMAL:   ['OPTIMAL', 'car-grade-ok', 'linear-gradient(90deg, #34c759, #16a34a)'],
+        FAIR:      ['SEDANG', 'car-grade-warn', 'linear-gradient(90deg, #f59e0b, #fbbf24)'],
+        LOW:       ['RENDAH', 'car-grade-low', 'linear-gradient(90deg, #ef4444, #f87171)'],
+        WAITING:   ['TUNGGU ΔV', 'car-grade-idle', 'linear-gradient(90deg, #94a3b8, #cbd5e1)'],
+        DISCHARGE: ['DISCHARGE', 'car-grade-low', 'linear-gradient(90deg, #ef4444, #f87171)'],
+        IDLE:      ['SIAGA', 'car-grade-idle', 'linear-gradient(90deg, #94a3b8, #cbd5e1)']
+      };
+      const [gTxt, gCls, barBg] = gradeMap[car.grade] || gradeMap.IDLE;
+      if (gradeEl) {
+        gradeEl.textContent = car.overNominal ? `${gTxt} · POL` : gTxt;
+        gradeEl.className = `car-grade-pill ${gCls}`;
+      }
+      setTxt('inaCarPctVal', `${pct.toFixed(1)}%`);
+      if (barEl) {
+        barEl.style.width = `${pct.toFixed(1)}%`;
+        barEl.style.background = barBg;
+      }
+      if (progEl) progEl.setAttribute('aria-valuenow', String(Math.round(pct)));
+
+      const pvWh = Math.max(0, Number(car.pvInWh || 0));
+      const stWh = Math.max(0, Number(car.storedWh || 0));
+      const maxWh = Math.max(0.001, pvWh, stWh);
+      if (pvBarEl) pvBarEl.style.width = `${pvWh > 0 ? Math.max(4, (pvWh / maxWh) * 100).toFixed(1) : 0}%`;
+      if (storedBarEl) {
+        storedBarEl.style.width = `${stWh > 0 ? Math.max(4, (stWh / maxWh) * 100).toFixed(1) : 0}%`;
+        storedBarEl.style.background = barBg;
+      }
+      const fmtWhShort = (w) => w < 0.1 ? `${(w * 1000).toFixed(0)} mWh` : `${w.toFixed(2)} Wh`;
+      setTxt('inaCarPvWhVal', fmtWhShort(pvWh));
+      setTxt('inaCarStoredWhVal', fmtWhShort(stWh));
+
+      const dv = Number(car.deltaV || 0);
+      const dvMv = Math.round(dv * 1000);
+      setTxt('inaCarDeltaVVal', `${dv >= 0 ? '+' : ''}${dv.toFixed(3)} V (${dv >= 0 ? '+' : ''}${dvMv} mV)`);
+      setTxt('inaCarVoltRangeVal', `${Number(car.startV || 0).toFixed(2)} → ${Number(car.currentV || 0).toFixed(2)} V`);
+    }
+
+    // Panel Surya (PV) & Auto-Tracking Efficiency inside #inaPowerCard
+    const pv = d.pv || null;
+    const pvMeasured = !!(pv && pv.ok);
+    const livePvW = pvMeasured ? Number(pv.w || 0) : Number(pv?.w ?? ina?.sunW ?? 0);
+    const pvTagEl = document.getElementById('pvSourceTag');
+    if (pvTagEl) {
+      if (pvMeasured) {
+        pvTagEl.textContent = `Sumber PV: Sensor INA219 0x41 (Terukur) · ${pv.st || 'OK'}`;
+        pvTagEl.className = 'pv-src-meta mono pv-src-measured';
+      } else {
+        pvTagEl.textContent = `Sumber PV: Estimasi Optik CIE · ${pv?.st || (d.sun?.ok ? 'Cerah' : 'Gelap/Siaga')}`;
+        pvTagEl.className = 'pv-src-meta mono pv-src-est';
+      }
+    }
+    if (pvMeasured) {
+      setTxt('pvVolt', `${Number(pv.busV || 0).toFixed(2)} V`);
+      setTxt('pvMaSub', `${pv.ma ?? 0} mA · Peak ${pv.peakMa ?? 0} mA`);
+      setTxt('pvPowerW', `${livePvW.toFixed(2)} W`);
+      setTxt('pvEnergySub', `Hari ini: ${Number(pv.tWh || 0).toFixed(2)} Wh · Peak ${Number(pv.peakW || 0).toFixed(2)} W`);
+    } else {
+      const estWh = Number(pv?.tWh ?? ina?.sunWh ?? 0);
+      setTxt('pvVolt', '-- V');
+      setTxt('pvMaSub', '0x41 belum terpasang · mode estimasi');
+      setTxt('pvPowerW', `~${livePvW.toFixed(1)} W`);
+      setTxt('pvEnergySub', `Hari ini: ~${estWh.toFixed(2)} Wh · Est 20W`);
+    }
+    const cosEff = Number(d.astro?.eff ?? 100);
+    const aoiDeg = Number(d.astro?.aoi ?? 0);
+    const wm2 = Number(d.light?.wm2 ?? 0);
+    const clrWm2 = Number(d.astro?.clrWm2 ?? 0);
+    setTxt('pvCosEff', `${cosEff.toFixed(1)}% cos`);
+    setTxt('pvTrackSub', clrWm2 > 0
+      ? `AOI ${aoiDeg.toFixed(1)}° · ${wm2.toFixed(0)} / ${clrWm2} W/m²`
+      : `AOI ${aoiDeg.toFixed(1)}° · ${wm2.toFixed(0)} W/m²`);
+
+    const loadTWh = Number(ina?.tWh || 0);
+    const activeSunWh = pvMeasured ? Number(pv?.tWh || 0) : Number(pv?.tWh ?? ina?.sunWh ?? 0);
+    const netWh = (pv && typeof pv.netWh === 'number') ? pv.netWh : (activeSunWh - loadTWh);
+    const netEl = document.getElementById('pvNetWh');
+    if (netEl) {
+      const prefix = netWh >= 0 ? '+' : '';
+      netEl.textContent = `${prefix}${netWh.toFixed(2)} Wh`;
+      netEl.className = `ina-v2-val mono ${netWh >= 0 ? 'pv-net-pos' : 'pv-net-neg'}`;
+    }
+    const parTxt = (pv && pv.parPct > 0) ? ` · Parasitik ${Number(pv.parPct).toFixed(0)}%` : '';
+    setTxt('pvNetSub', `Beban ${loadTWh.toFixed(2)} Wh · ${Number(ina?.mwhMv || 0).toFixed(1)} mWh/step${parTxt}`);
+
     if (d.ups) {
       const u = d.ups;
       const uPct = Math.max(0, Math.min(100, u.pct ?? 100));
-      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      const upsHw = !!(u.hw || u.est === false);
+      const batV = Number(u.batV || 0);
+      liveUpsPctTxt = upsHw && batV > 0 ? `${uPct}% (${batV.toFixed(2)}V)` : `${uPct}%`;
       setTxt('upsPctBig', `${uPct}%`);
+      const uSrcTag = document.getElementById('upsSourceTag');
+      if (uSrcTag) {
+        if (upsHw && batV > 0) {
+          uSrcTag.textContent = `GPIO32 · ${batV.toFixed(2)}V${u.chg ? ' · CAS' : ''}`;
+          uSrcTag.className = 'eff-mini-tag measured';
+        } else {
+          uSrcTag.textContent = 'Estimasi';
+          uSrcTag.className = 'eff-mini-tag';
+        }
+      }
       const uBar = document.getElementById('upsBarFill');
       if (uBar) {
         uBar.style.width = `${uPct}%`;
         uBar.style.background = uPct < 25 ? '#ff3b30' : (uPct < 50 ? '#ff9f0a' : 'linear-gradient(90deg,#34c759,#30d158)');
       }
-      setTxt('upsMaVal', `~${u.ma ?? 145} mA`);
-      setTxt('upsRemHVal', `~${Number(u.remH || 0).toFixed(1)} jam`);
+      setTxt('upsMaVal', upsHw && batV > 0 ? `${batV.toFixed(2)} V · ~${u.ma ?? 145} mA` : `~${u.ma ?? 145} mA`);
+      setTxt('upsRemHVal', u.chg ? 'Sedang Cas USB-C' : `~${Number(u.remH || 0).toFixed(1)} jam`);
       setTxt('upsNeedVal', `+${u.needPct ?? (100 - uPct)}%`);
       setTxt('upsUsedTxt', `${u.usedMah ?? 0} / ${u.capMah ?? 4400} mAh`);
       setTxt('upsLastFullVal', u.lastFull || '--');
-      pushUpsPowerSample(uPct, Number(ina?.w || 0));
-      if (activeViewName === 'live') drawUpsPowerChart();
+      pushUpsPowerSample(uPct, liveLoadW);
+      const accBody = document.getElementById('inaDetailsBody');
+      if (activeViewName === 'live' && accBody && !accBody.hidden) drawUpsPowerChart();
     }
+
+    // Update 3-second verdict, live delta, accordion preview, and interactive area chart
+    updateInaVerdictBanner(verdictTone, verdictMsg);
+    updateInaChartLiveDelta(livePvW, liveLoadW, !!(ina && ina.ok));
+    setTxt('inaDetailsPreview', `CAR ${liveCarPctTxt} · Tracking ${cosEff.toFixed(0)}% · UPS ${liveUpsPctTxt}`);
+    pushInaPowerTrendSample({
+      ts: Date.now(),
+      pvW: Number(livePvW.toFixed(2)),
+      loadW: Number(liveLoadW.toFixed(2)),
+      busV: liveNo12v ? null : Number(liveBusV.toFixed(2)),
+      soc: liveSoc,
+      pvMeasured
+    });
+    if (activeViewName === 'live') scheduleInaAreaChartDraw();
   }
   const elPubMov = document.getElementById('pubMoves');
   if (elPubMov) {
@@ -1015,11 +1316,17 @@ function renderStatus(d) {
 
   if (d.checklist) renderChecklist(d.checklist);
 
+  const chartPvW = (d.pv && d.pv.ok) ? Number(d.pv.w || 0) : Number(d.pv?.w ?? d.ina?.sunW ?? 0);
+  const chartCosEff = Number(d.astro?.eff ?? 100);
   chartPts.push({
     ts: Date.now(),
     p1: d.ldr1.pct, p2: d.ldr2.pct,
     r1: d.ldr1.raw, r2: d.ldr2.raw,
     mv1: d.ldr1.mv, mv2: d.ldr2.mv,
+    pvW: Number(chartPvW.toFixed(2)),
+    pvOk: !!(d.pv && d.pv.ok),
+    cosEff: Number(chartCosEff.toFixed(1)),
+    aoi: Number(d.astro?.aoi ?? 0),
     deg: srv.deg,
     tempC: d.tempC,
     rssi: d.wifi?.ok ? d.wifi.rssi : 0
@@ -1036,6 +1343,7 @@ function renderStatus(d) {
   } else {
     chartDirty = true;
   }
+  recordClientEnergySample(d);
   if (window.SolarRig3D) window.SolarRig3D.updateFromStatus(d);
 }
 
@@ -1067,10 +1375,26 @@ function renderLogs() {
   box.scrollTop = box.scrollHeight;
 }
 
-async function pollStatus() {
-  if (!IS_LOCAL || webSerialActive || mqttConnected) return;
+let pollStatusInFlight = false;
+let pollLogsInFlight = false;
+let energyFetchInFlight = false;
+
+async function fetchWithTimeout(url, opts = {}, timeoutMs = 4000) {
+  if (typeof AbortController === 'undefined') return fetch(url, opts);
+  const ctrl = new AbortController();
+  const tid = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const r = await fetch(API_BASE + '/api/status', { cache: 'no-store' });
+    return await fetch(url, { ...opts, signal: ctrl.signal });
+  } finally {
+    clearTimeout(tid);
+  }
+}
+
+async function pollStatus() {
+  if (!IS_LOCAL || webSerialActive || mqttConnected || pollStatusInFlight) return;
+  pollStatusInFlight = true;
+  try {
+    const r = await fetchWithTimeout(API_BASE + '/api/status', { cache: 'no-store' }, 3500);
     if (!r.ok) throw new Error();
     const data = await r.json();
     if (!localServerOnline) {
@@ -1086,13 +1410,16 @@ async function pollStatus() {
       localServerOnline = false;
       pushEvent('ERROR', 'CONN', 'Live server (localhost) OFFLINE / tidak merespons');
     }
+  } finally {
+    pollStatusInFlight = false;
   }
 }
 
 async function pollLogs() {
-  if (!IS_LOCAL || webSerialActive || mqttConnected || paused) return;
+  if (!IS_LOCAL || webSerialActive || mqttConnected || paused || pollLogsInFlight) return;
+  pollLogsInFlight = true;
   try {
-    const r = await fetch(API_BASE + '/api/logs?since=' + lastLogId, { cache: 'no-store' });
+    const r = await fetchWithTimeout(API_BASE + '/api/logs?since=' + lastLogId, { cache: 'no-store' }, 3500);
     if (!r.ok) return;
     const d = await r.json();
     if (d.logs && d.logs.length > 0) {
@@ -1103,7 +1430,9 @@ async function pollLogs() {
       while (allLogs.length > 300) allLogs.shift();
       renderLogs();
     }
-  } catch {}
+  } catch {} finally {
+    pollLogsInFlight = false;
+  }
 }
 
 function handleDirectTelem(j, transportLabel) {
@@ -1216,6 +1545,7 @@ function handleDirectTelem(j, transportLabel) {
     clk: j.clk || null,
     astro: j.astro || null,
     ina: j.ina || null,
+    pv: j.pv || null,
     ups: j.ups || null,
     rtc: {
       time: j.rtc?.t || '--',
@@ -1262,13 +1592,13 @@ function handleDirectTelem(j, transportLabel) {
           : `Reset terakhir: ${j.rst || '--'} · Free Heap: ${Math.round((j.heap || 0) / 1024)} KB`
       },
       {
-        title: '3. Sensor LDR 1 (GPIO34 · Kiri)',
+        title: '3. Sensor LDR 1 (GPIO34 · Timur)',
         status: j.l1?.h === 'CHECK WIRING' ? 'err' : (j.l1?.h === 'OK' ? 'ok' : 'warn'),
         badge: j.l1?.h || '--',
         detail: `Raw ${j.l1?.raw ?? 0} · ${j.l1?.mv ?? 0} mV · ${j.l1?.pct ?? 0}% · SD ${j.l1?.sd ?? 0}`
       },
       {
-        title: '4. Sensor LDR 2 (GPIO35 · Kanan)',
+        title: '4. Sensor LDR 2 (GPIO35 · Barat)',
         status: j.l2?.h === 'CHECK WIRING' ? 'err' : (j.l2?.h === 'OK' ? 'ok' : 'warn'),
         badge: j.l2?.h || '--',
         detail: `Raw ${j.l2?.raw ?? 0} · ${j.l2?.mv ?? 0} mV · ${j.l2?.pct ?? 0}% · SD ${j.l2?.sd ?? 0}`
@@ -1288,17 +1618,17 @@ function handleDirectTelem(j, transportLabel) {
         detail: `Waktu: ${j.rtc?.t || '--'} · Running: ${j.rtc?.r ? 'Ya' : 'Tidak'}`
       },
       {
-        title: '7. Servo MG996R (GPIO18 · 6V via XL4015)',
+        title: '7. Servo MG996R (GPIO18 · ~6.5V via XL4015 #1)',
         status: (faults.includes('WRONG_DIRECTION_SUSPECTED') || faults.includes('SERVO_NO_RESPONSE') || srv.lock) ? 'err' : (srv.lim ? 'warn' : 'ok'),
         badge: srv.lock ? 'SAFE-LOCK' : (faults.includes('SERVO_NO_RESPONSE') ? 'NO RESPONSE' : `${srv.deg ?? 90}° (${srv.mode || 'AUTO'})`),
         detail: srv.lock
           ? (faults.includes('SERVO_STALL_PROTECT')
             ? 'Servo dikunci oleh STALL PROTECT (arus 12V tinggi > 1.5 dtk). Cek mekanik macet lalu klik AUTO / servo unlock.'
             : (faults.includes('BROWNOUT_RESET')
-              ? 'PWM dimatikan otomatis pasca BROWNOUT untuk cegah boot-loop. Cek output 6V XL4015 & Common GND lalu klik AUTO / servo unlock.'
+              ? 'PWM dimatikan otomatis pasca BROWNOUT untuk cegah boot-loop. Cek output ~6.5V XL4015 #1 & Common GND lalu klik AUTO / servo unlock.'
               : 'Servo dalam mode SAFE-LOCK (PWM OFF). Klik AUTO atau kirim "servo unlock" untuk membuka.'))
           : (faults.includes('SERVO_NO_RESPONSE')
-            ? 'Servo MG996R tidak merespons saat AUTO! Cek kabel sinyal P18, output 6V XL4015, atau tuas macet.'
+            ? 'Servo MG996R tidak merespons saat AUTO! Cek kabel sinyal P18, output ~6.5V XL4015 #1, atau tuas macet.'
             : `Target ${srv.target ?? 90}° · Trim ${(srv.trim ?? 0) >= 0 ? '+' : ''}${srv.trim ?? 0}° · Fisik ${srv.phys ?? (srv.deg ?? 90)}° · Soft-start aktif`)
       }
     ],
@@ -1328,11 +1658,17 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
     if (nextView === 'live') {
       chartDirty = false;
       scheduleChartDraw();
+      scheduleInaAreaChartDraw();
+      const accBody = document.getElementById('inaDetailsBody');
+      if (accBody && !accBody.hidden) drawUpsPowerChart();
       if (lastRenderedStatus?.servo) {
         const srv = lastRenderedStatus.servo;
         const lightEst = estimateLightSource(lastRenderedStatus.ldr1?.pct || 0, lastRenderedStatus.ldr2?.pct || 0, srv.deg, srv.invert, lastRenderedStatus.light);
         drawServoGauge(srv.deg, srv.target, lightEst.deg);
       }
+    } else if (nextView === 'energy') {
+      renderEnergyAnalytics();
+      fetchServerEnergy();
     } else if (nextView === 'debug' && logsDirty) {
       renderLogs();
     } else if (nextView === 'check' && checklistDirty && lastRenderedStatus?.checklist) {
@@ -1435,17 +1771,61 @@ slider.addEventListener('change', () => {
 async function copyAiDebug(btn) {
   const orig = btn.textContent;
   try {
+    const view = getMergedEnergyView();
+    const curBucket = view.horizons[activeEnergyHorizon] || view.horizons['1h'] || {};
+    const uiSnapshot = {
+      activeHorizon: activeEnergyHorizon,
+      activeChartMode: activeEnergyChartMode,
+      calculatorMode: activeEffCalcMode,
+      displayedPct: document.getElementById('effPctBig')?.textContent || '--',
+      displayedHealth: document.getElementById('effHealthText')?.textContent || '--',
+      displayedPv: document.getElementById('effPvVal')?.textContent || '--',
+      displayedLoad: document.getElementById('effLoadVal')?.textContent || '--'
+    };
+    const clientEnergyReport = {
+      ok: true,
+      horizon: activeEnergyHorizon,
+      instant: view.inst,
+      horizons: view.horizons,
+      rates: view.rates,
+      rawSeries: getActiveRawRows().slice(0, 15)
+    };
+    const clientDiag = EM ? EM.buildEnergyDebugDiagnostics({
+      status: lastRenderedStatus || {},
+      energyReport: clientEnergyReport,
+      horizon: activeEnergyHorizon,
+      calcMode: activeEffCalcMode,
+      manualInputs: getManualEffInputs()
+    }) : null;
+    if (clientDiag) {
+      clientDiag.uiSnapshot = uiSnapshot;
+      clientDiag.activeBucket = curBucket;
+    }
+
     let bundle;
     if (isDirectTransport() || !IS_LOCAL) {
       bundle = {
         generatedAt: new Date().toISOString(),
         source: mqttConnected ? 'mqtt-wss' : 'web-serial',
         status: lastRenderedStatus,
+        energyDiagnostics: clientDiag,
         events: eventLog.slice(-60),
         recentLogs: allLogs.slice(-60).map((x) => x.txt)
       };
     } else {
-      bundle = await (await fetch(API_BASE + '/api/debug-bundle', { cache: 'no-store' })).json();
+      bundle = await (await fetch(`${API_BASE}/api/debug-bundle?horizon=${encodeURIComponent(activeEnergyHorizon)}`, { cache: 'no-store' })).json();
+      if (clientDiag) {
+        if (!bundle.energyDiagnostics) {
+          bundle.energyDiagnostics = clientDiag;
+        } else {
+          bundle.energyDiagnostics.calculatorMode = activeEffCalcMode;
+          bundle.energyDiagnostics.manualInputs = activeEffCalcMode === 'manual' ? getManualEffInputs() : null;
+          bundle.energyDiagnostics.uiSnapshot = uiSnapshot;
+          if (activeEffCalcMode === 'manual') {
+            bundle.energyDiagnostics.efficiencyComparison = clientDiag.efficiencyComparison;
+          }
+        }
+      }
     }
     await navigator.clipboard.writeText('```json\n' + JSON.stringify(bundle, null, 2) + '\n```');
     btn.textContent = 'Tersalin!';
@@ -1487,14 +1867,19 @@ document.getElementById('btnReconnect').addEventListener('click', () => {
   if (!IS_LOCAL) { connectWebSerial(); return; }
   fetch(API_BASE + '/api/pio/reconnect', { method: 'POST' });
 });
-document.getElementById('btnCsv').addEventListener('click', () => {
+function triggerThesisCsvDownload() {
   if (!IS_LOCAL) {
     const r = activeChartRange === 'live' ? '7d' : activeChartRange;
     window.location = `${CF_API_BASE}/api/history.csv?dev=${encodeURIComponent(mqttDevId)}&range=${encodeURIComponent(r)}`;
     return;
   }
   window.location = API_BASE + '/api/export.csv';
-});
+}
+document.getElementById('btnCsv').addEventListener('click', triggerThesisCsvDownload);
+const btnInaThesisCsv = document.getElementById('btnInaThesisCsv');
+if (btnInaThesisCsv) {
+  btnInaThesisCsv.addEventListener('click', triggerThesisCsvDownload);
+}
 document.getElementById('btnJsonl').addEventListener('click', () => {
   if (!IS_LOCAL) { alert('Export JSONL tersedia di server lokal (npm run dev).'); return; }
   window.location = API_BASE + '/api/export.jsonl';
@@ -1714,29 +2099,38 @@ async function connectWebSerial() {
     serialWriter = serialPort.writable.getWriter();
     setPill('connPill', 'connText', 'st-ok', 'WEB SERIAL');
     const decoder = new TextDecoderStream();
-    serialPort.readable.pipeTo(decoder.writable);
+    serialPort.readable.pipeTo(decoder.writable).catch(() => {});
     const reader = decoder.readable.getReader();
     let buf = '';
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += value;
-      const lines = buf.split(/\r?\n/);
-      buf = lines.pop() || '';
-      for (const rawLine of lines) {
-        const l = rawLine.trim();
-        if (!l) continue;
-        if (l.startsWith('[TELEM] ')) {
-          try { handleDirectTelem(JSON.parse(l.slice(8)), 'WEB SERIAL'); } catch {}
-          continue;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += value;
+        const lines = buf.split(/\r?\n/);
+        buf = lines.pop() || '';
+        for (const rawLine of lines) {
+          const l = rawLine.trim();
+          if (!l) continue;
+          const telemIdx = l.indexOf('[TELEM] {');
+          if (telemIdx !== -1) {
+            try { handleDirectTelem(JSON.parse(l.slice(telemIdx + 8)), 'WEB SERIAL'); } catch {}
+            continue;
+          }
+          pushClientLog(l.includes('[ERROR]') ? 0 : (l.includes('[WARN') ? 1 : 2), l);
         }
-        pushClientLog(l.includes('[ERROR]') ? 0 : (l.includes('[WARN') ? 1 : 2), l);
       }
+    } finally {
+      try { reader.releaseLock(); } catch {}
+      try { serialWriter?.releaseLock(); } catch {}
+      serialWriter = null;
     }
     webSerialActive = false;
     markEspOffline('Koneksi Web Serial USB terputus');
   } catch (err) {
     console.warn('Web Serial:', err);
+    try { serialWriter?.releaseLock(); } catch {}
+    serialWriter = null;
     if (webSerialActive) {
       webSerialActive = false;
       markEspOffline('Koneksi Web Serial USB terputus');
@@ -1801,6 +2195,8 @@ function connectMqtt(cfg) {
     username: cfg.user || undefined,
     password: cfg.pass || undefined,
     clean: true,
+    keepalive: 20,
+    resubscribe: true,
     reconnectPeriod: 4000,
     connectTimeout: 10000
   });
@@ -1817,6 +2213,11 @@ function connectMqtt(cfg) {
       `solartracker/${mqttDevId}/log`
     ], { qos: 0 });
     pushClientLog(2, `[MQTT] Terhubung ke ${cfg.url} (device: ${mqttDevId})`);
+  });
+
+  mqttClient.on('reconnect', () => {
+    setPill('mqttModalPill', 'mqttModalStatus', 'st-warn', 'Menghubungkan ulang...');
+    setPill('connPill', 'connText', 'st-warn', 'MQTT RECONNECT...');
   });
 
   mqttClient.on('message', (topic, payload) => {
@@ -1887,7 +2288,7 @@ function setAdminRole(flag) {
   document.body.classList.toggle('role-admin', isAdmin);
   document.body.classList.toggle('role-public', !isAdmin);
   const dbgLbl = document.getElementById('debugTabLabel');
-  if (dbgLbl) dbgLbl.textContent = isAdmin ? '2. Serial & Diagnostik' : '2. Serial & Log';
+  if (dbgLbl) dbgLbl.textContent = isAdmin ? '3. Serial & Diagnostik' : '3. Serial & Log';
   const btn = document.getElementById('btnAdminAuth');
   if (btn) {
     btn.textContent = isAdmin ? 'Admin · Keluar' : 'Login Admin';
@@ -1934,6 +2335,24 @@ async function loadCloudflareHistory(range) {
   }
 }
 
+document.querySelectorAll('.chart-series-btn[data-series]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const key = btn.dataset.series;
+    if (!key || !(key in chartOverlays)) return;
+    chartOverlays[key] = !chartOverlays[key];
+    btn.classList.toggle('active', chartOverlays[key]);
+    const noteEl = document.getElementById('chartAxisNote');
+    if (noteEl) {
+      const hasLeft = chartOverlays.ldr1 || chartOverlays.ldr2 || chartOverlays.cosEff;
+      const parts = [];
+      if (hasLeft) parts.push('Kiri: %');
+      if (chartOverlays.pvW) parts.push('Kanan: W');
+      noteEl.textContent = parts.join(' · ') || 'Semua seri tersembunyi';
+    }
+    drawChart();
+  });
+});
+
 document.querySelectorAll('.range-btn[data-range]').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.range-btn[data-range]').forEach((b) => b.classList.remove('active'));
@@ -1977,7 +2396,8 @@ if (chartCanvas) {
     if (tlZoom !== prevZoom && tlZoom > 1) {
       const rect = chartCanvas.getBoundingClientRect();
       const cx = canvasXFromClient(e.clientX);
-      const frac = Math.max(0, Math.min(1, (cx - 40) / Math.max(1, rect.width - 52)));
+      const rPad = chartOverlays.pvW ? 44 : 12;
+      const frac = Math.max(0, Math.min(1, (cx - 40) / Math.max(1, rect.width - 40 - rPad)));
       tlPan = Math.max(0, Math.min(1, tlPan + (frac - 0.5) * (1 - prevZoom / tlZoom)));
       clampTimeline();
     }
@@ -2010,7 +2430,8 @@ if (chartCanvas) {
       if (allPts.length >= 2) {
         const rect = chartCanvas.getBoundingClientRect();
         const cx = e.clientX - rect.left;
-        const plotW = Math.max(1, rect.width - 52);
+        const rPad = chartOverlays.pvW ? 44 : 12;
+        const plotW = Math.max(1, rect.width - 40 - rPad);
         const visCount = Math.max(2, Math.round(allPts.length / tlZoom));
         const maxStart = Math.max(0, allPts.length - visCount);
         const startIdx = Math.round(tlPan * maxStart);
@@ -2187,3 +2608,1655 @@ if (IS_LOCAL) {
   verifySavedAdminToken();
   connectMqtt(DEFAULT_MQTT_CFG);
 }
+
+// ==================== MULTI-HORIZON ENERGY FLOW & COMPONENT ANALYTICS ====================
+const EM = window.SolarEnergyMath;
+let activeEnergyHorizon = '1h'; // '1s' | '1m' | '1h' | '24h' | '7d' | '30d'
+let activeEnergyChartMode = 'flow'; // 'flow' | 'components' | 'battery' | 'waste' | 'raw'
+let activeEffCalcMode = 'live'; // 'live' | 'manual'
+let manualEffSyncedOnce = false;
+let serverEnergyReport = null;
+let energyHoverX = null;
+let energyPinnedIdx = null;
+let energyKeyIdx = null;
+let lastEnergyRenderedSeries = [];
+const clientRawSamples = [];
+let lastRawPushMs = 0;
+let lastRawRenderKey = '';
+
+function setTxt(id, v) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = v;
+}
+
+const clientEnergyLedger = {
+  lastMs: 0,
+  secSamples: [], // last 150s @ 1s buckets
+  minBuckets: [], // last 180m @ 1m buckets
+  hourBuckets: [] // last 744h @ 1h buckets
+};
+
+function makeClientEmptyAcc() {
+  return EM.makeEmptyEnergyAcc();
+}
+
+function computeFlowsFromStatus(d) {
+  return EM.computeInstantPowerFlows(d);
+}
+
+function accumulateClientFlows(b, flows, dtH) {
+  return EM.addFlowsToBucket(b, flows, dtH);
+}
+
+function sumClientSince(list, sinceMs, untilMs = Infinity) {
+  return EM.sumBucketsSince(list, sinceMs, untilMs);
+}
+
+function recordClientEnergySample(d) {
+  const now = Date.now();
+  const dtSec = (clientEnergyLedger.lastMs > 0 && now > clientEnergyLedger.lastMs)
+    ? Math.min(10, (now - clientEnergyLedger.lastMs) / 1000)
+    : (IS_LOCAL ? 0.25 : 1.0);
+  clientEnergyLedger.lastMs = now;
+  const dtH = dtSec / 3600;
+  const flows = computeFlowsFromStatus(d);
+
+  const secKey = Math.floor(now / 1000) * 1000;
+  let lastSec = clientEnergyLedger.secSamples[clientEnergyLedger.secSamples.length - 1];
+  if (!lastSec || lastSec.ts !== secKey) {
+    lastSec = { ts: secKey, ...makeClientEmptyAcc() };
+    clientEnergyLedger.secSamples.push(lastSec);
+    if (clientEnergyLedger.secSamples.length > 150) clientEnergyLedger.secSamples.shift();
+  }
+  accumulateClientFlows(lastSec, flows, dtH);
+
+  const minKey = Math.floor(now / 60000) * 60000;
+  let lastMin = clientEnergyLedger.minBuckets[clientEnergyLedger.minBuckets.length - 1];
+  if (!lastMin || lastMin.ts !== minKey) {
+    lastMin = { ts: minKey, ...makeClientEmptyAcc() };
+    clientEnergyLedger.minBuckets.push(lastMin);
+    if (clientEnergyLedger.minBuckets.length > 180) clientEnergyLedger.minBuckets.shift();
+  }
+  accumulateClientFlows(lastMin, flows, dtH);
+
+  const hrKey = Math.floor(now / 3600000) * 3600000;
+  let lastHr = clientEnergyLedger.hourBuckets[clientEnergyLedger.hourBuckets.length - 1];
+  if (!lastHr || lastHr.ts !== hrKey) {
+    lastHr = { ts: hrKey, ...makeClientEmptyAcc() };
+    clientEnergyLedger.hourBuckets.push(lastHr);
+    if (clientEnergyLedger.hourBuckets.length > 744) clientEnergyLedger.hourBuckets.shift();
+  }
+  accumulateClientFlows(lastHr, flows, dtH);
+
+  if ((now - lastRawPushMs) >= 950 || clientRawSamples.length === 0) {
+    lastRawPushMs = now;
+    clientRawSamples.unshift({
+      tsMs: now,
+      tsIso: new Date(now).toISOString(),
+      raw1: d.ldr1?.raw ?? 0,
+      mv1: d.ldr1?.mv ?? 0,
+      pct1: d.ldr1?.pct ?? 0,
+      raw2: d.ldr2?.raw ?? 0,
+      mv2: d.ldr2?.mv ?? 0,
+      pct2: d.ldr2?.pct ?? 0,
+      loadV: Number(d.ina?.busV || 0),
+      shuntMv: Number(d.ina?.shuntMv || 0),
+      loadMa: Number(d.ina?.ma || 0),
+      loadW: Number(d.ina?.w || 0),
+      pvOk: !!(d.pv && d.pv.ok),
+      pvV: Number(d.pv?.busV || 0),
+      pvShuntMv: Number(d.pv?.shuntMv || 0),
+      pvW: Number(d.pv?.ok ? (d.pv.w || 0) : (d.pv?.w ?? d.ina?.sunW ?? 0)),
+      v33BaseMv: Number(d.pwr?.baseMv || 0),
+      sag3v3: Number(d.pwr?.sagMv || 0),
+      deg: Number(d.servo?.deg ?? 90),
+      aoi: Number(d.astro?.aoi ?? 0)
+    });
+    if (clientRawSamples.length > 120) clientRawSamples.pop();
+  }
+
+  if (activeViewName === 'energy') renderEnergyAnalytics();
+}
+
+function fmtEnergyVal(wh) {
+  const v = Number(wh || 0);
+  const av = Math.abs(v);
+  if (av === 0) return '0.00 Wh';
+  if (av < 0.1) return `${(v * 1000).toFixed(1)} mWh`;
+  if (av < 10) return `${v.toFixed(2)} Wh`;
+  return `${v.toFixed(1)} Wh`;
+}
+
+function getMergedEnergyView() {
+  const now = Date.now();
+  const inst = lastRenderedStatus ? computeFlowsFromStatus(lastRenderedStatus) : computeFlowsFromStatus({});
+  const srv = serverEnergyReport;
+
+  const c1m = sumClientSince(clientEnergyLedger.secSamples, now - 60000);
+  const c1mPrev = sumClientSince(clientEnergyLedger.secSamples, now - 120000, now - 60000);
+  const c1h = sumClientSince(clientEnergyLedger.minBuckets, now - 3600000);
+  const c24h = sumClientSince(clientEnergyLedger.hourBuckets, now - 86400000);
+  const c7d = sumClientSince(clientEnergyLedger.hourBuckets, now - 7 * 86400000);
+  const c30d = sumClientSince(clientEnergyLedger.hourBuckets, now - 30 * 86400000);
+
+  const pickBetter = (sVal, cVal) => {
+    if (!sVal) return cVal;
+    return (sVal.activeHours >= cVal.activeHours || sVal.pvWh > cVal.pvWh) ? sVal : cVal;
+  };
+
+  const horizons = {
+    '1m': pickBetter(srv?.horizons?.['1m'], c1m),
+    '1mPrev': pickBetter(srv?.horizons?.['1mPrev'], c1mPrev),
+    '1h': pickBetter(srv?.horizons?.['1h'], c1h),
+    '24h': pickBetter(srv?.horizons?.['24h'], c24h),
+    '7d': pickBetter(srv?.horizons?.['7d'], c7d),
+    '30d': pickBetter(srv?.horizons?.['30d'], c30d)
+  };
+
+  const lastSec = clientEnergyLedger.secSamples[clientEnergyLedger.secSamples.length - 1];
+  const fallback1s = {
+    ...makeClientEmptyAcc(),
+    pvWh: inst.pvW / 3600,
+    pvPotentialWh: inst.pvPotentialW / 3600,
+    load12vWh: inst.load12vW / 3600,
+    servoWh: inst.servoW / 3600,
+    idle12vWh: inst.idle12vW / 3600,
+    esp32Wh: inst.esp32W / 3600,
+    sensorsWh: inst.sensorsW / 3600,
+    upsOutWh: inst.upsOutW / 3600,
+    trackerWh: inst.trackerTotalW / 3600,
+    battInWh: inst.battInW / 3600,
+    battOutWh: inst.battOutW / 3600,
+    lossAoiWh: inst.lossAoiW / 3600,
+    lossBuckWh: inst.lossBuckW / 3600,
+    lossSccWh: inst.lossSccW / 3600,
+    lossBattWh: inst.lossBattW / 3600,
+    lossUpsWh: inst.lossUpsW / 3600,
+    wasteWh: inst.wasteW / 3600,
+    activeHours: 1 / 3600
+  };
+  horizons['1s'] = srv?.horizons?.['1s'] ? pickBetter(srv.horizons['1s'], lastSec || fallback1s) : (lastSec || fallback1s);
+
+  let series = [];
+  if (activeEnergyHorizon === '1s' || activeEnergyHorizon === '1m') {
+    const clientSec = clientEnergyLedger.secSamples.filter((b) => b.ts >= now - 60000);
+    const useSrv = srv && (srv.horizon === '1s' || srv.horizon === '1m') && Array.isArray(srv.series) && srv.series.length >= clientSec.length;
+    series = useSrv ? srv.series : clientSec;
+  } else if (srv && srv.horizon === activeEnergyHorizon && Array.isArray(srv.series) && srv.series.length > 0) {
+    series = srv.series;
+  } else if (activeEnergyHorizon === '1h') {
+    series = clientEnergyLedger.minBuckets.filter((b) => b.ts >= now - 3600000);
+  } else if (activeEnergyHorizon === '24h') {
+    const endHr = Math.floor(now / 3600000) * 3600000;
+    const map = new Map(clientEnergyLedger.hourBuckets.map((b) => [b.ts, b]));
+    for (let t = endHr - 23 * 3600000; t <= endHr; t += 3600000) {
+      series.push(map.get(t) || { ts: t, ...makeClientEmptyAcc() });
+    }
+  } else {
+    const days = activeEnergyHorizon === '30d' ? 30 : 7;
+    const cutoff = now - days * 86400000;
+    const dayMap = new Map();
+    for (const b of clientEnergyLedger.hourBuckets) {
+      if (b.ts < cutoff) continue;
+      const dKey = new Date(b.ts + 7 * 3600000).toISOString().slice(0, 10);
+      const cur = dayMap.get(dKey) || { ts: b.ts, label: dKey, ...makeClientEmptyAcc() };
+      for (const k of Object.keys(makeClientEmptyAcc())) {
+        if (k === 'peakPvW') cur[k] = Math.max(cur[k], b[k] || 0);
+        else cur[k] += (b[k] || 0);
+      }
+      dayMap.set(dKey, cur);
+    }
+    series = [...dayMap.values()];
+  }
+
+  const rates = (srv?.rates && typeof srv.rates.loadPerDayWh === 'number') ? srv.rates : EM.computeEnergyRates(horizons);
+  return { inst, horizons, rates, series };
+}
+
+function renderLedgerRows(containerId, items, totalRefWh, isInstantMode) {
+  const box = document.getElementById(containerId);
+  if (!box) return;
+  const frag = document.createDocumentFragment();
+  const denom = Math.max(0.0001, totalRefWh);
+  for (const it of items) {
+    const row = document.createElement('div');
+    row.className = 'ledger-row';
+    if (it.tip) row.setAttribute('data-tip', it.tip);
+
+    const top = document.createElement('div');
+    top.className = 'ledger-row-top';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'ledger-name';
+    const dot = document.createElement('span');
+    dot.className = 'ledger-dot';
+    dot.style.background = it.color;
+    nameEl.appendChild(dot);
+    nameEl.appendChild(document.createTextNode(it.label));
+
+    const numEl = document.createElement('span');
+    numEl.className = 'ledger-nums mono';
+    const wVal = Number(it.w || 0);
+    const wStr = `${wVal.toFixed(wVal < 0.1 && wVal > 0 ? 3 : 2)} W`;
+    numEl.textContent = isInstantMode ? `${wStr}` : `${fmtEnergyVal(it.wh)} · ${wStr}`;
+    top.appendChild(nameEl);
+    top.appendChild(numEl);
+
+    const mid = document.createElement('div');
+    mid.className = 'ledger-row-mid';
+    const descEl = document.createElement('span');
+    descEl.className = 'ledger-desc';
+    descEl.textContent = it.desc;
+    const shareEl = document.createElement('span');
+    shareEl.className = 'ledger-share mono';
+    const pct = Math.min(100, Math.max(0, (Math.abs(isInstantMode ? wVal : it.wh) / denom) * 100));
+    shareEl.textContent = `${pct.toFixed(1)}%`;
+    mid.appendChild(descEl);
+    mid.appendChild(shareEl);
+
+    const track = document.createElement('div');
+    track.className = 'ledger-bar-track';
+    const fill = document.createElement('div');
+    fill.className = 'ledger-bar-fill';
+    fill.style.width = `${Math.min(100, pct).toFixed(1)}%`;
+    fill.style.background = it.color;
+    track.appendChild(fill);
+
+    row.appendChild(top);
+    row.appendChild(mid);
+    row.appendChild(track);
+    frag.appendChild(row);
+  }
+  box.replaceChildren(frag);
+}
+
+function fmtBucketLabel(b) {
+  const pad2 = (n) => String(n).padStart(2, '0');
+  if (b.label && (activeEnergyHorizon === '7d' || activeEnergyHorizon === '30d')) return b.label.slice(5);
+  const dt = new Date(b.ts || Date.now());
+  if (activeEnergyHorizon === '1s' || activeEnergyHorizon === '1m') {
+    return `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}:${pad2(dt.getSeconds())}`;
+  }
+  return `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+}
+
+function updateEnergyInspectorBar(p, unit) {
+  const bar = document.getElementById('energyChartInspector');
+  if (!bar) return;
+  if (!p) {
+    bar.style.display = 'none';
+    return;
+  }
+  bar.style.display = 'flex';
+  const b = p.raw;
+  const scale = p.scale;
+  const fmtV = (v) => `${(v >= 10 ? v.toFixed(1) : v.toFixed(2))} ${unit}`;
+  const pvV = (b.pvWh || 0) * scale;
+  const trkV = ((b.servoWh || 0) + (b.idle12vWh || 0) + (b.esp32Wh || 0) + (b.sensorsWh || 0)) * scale;
+  const bIn = (b.battInWh || 0) * scale;
+  const bOut = (b.battOutWh || 0) * scale;
+  const wst = (b.wasteWh || 0) * scale;
+  setTxt('enInspTime', fmtBucketLabel(b));
+  setTxt('enInspPv', `PV: ${fmtV(pvV)}`);
+  setTxt('enInspLoad', `Tracker: ${fmtV(trkV)} (Srv ${fmtV((b.servoWh || 0) * scale)} · ESP ${fmtV((b.esp32Wh || 0) * scale)})`);
+  setTxt('enInspBatt', bIn >= bOut ? `Aki +${fmtV(bIn)}` : `Aki -${fmtV(bOut)}`);
+  setTxt('enInspWaste', `Terbuang: ${fmtV(wst)}`);
+}
+
+function drawEnergyDetailChart(series) {
+  const c = document.getElementById('energyDetailChart');
+  if (!c) return;
+  const { ctx, w, h } = setupHiDpiCanvas(c);
+  ctx.clearRect(0, 0, w, h);
+
+  const leftPad = 52, rightPad = 14, topPad = 14, botPad = 26;
+  const plotW = Math.max(40, w - leftPad - rightPad);
+  const plotH = Math.max(40, h - topPad - botPad);
+  const isSecMode = activeEnergyHorizon === '1s';
+
+  const getBucketVals = (b) => {
+    const scale = isSecMode
+      ? ((b.activeHours && b.activeHours > 0.00006) ? (1 / b.activeHours) : 3600)
+      : (activeEnergyHorizon === '1m' ? 1000 : 1);
+    const val = (k) => (Number(b[k] || 0) * scale);
+
+    if (activeEnergyChartMode === 'components') {
+      return {
+        scale,
+        items: [
+          { key: 'servo', label: 'Servo MG996R', v: val('servoWh'), color: '#007aff' },
+          { key: 'idle12v', label: 'Standby XL4015', v: val('idle12vWh'), color: '#60a5fa' },
+          { key: 'esp32', label: 'ESP32 MCU', v: val('esp32Wh'), color: '#7c3aed' },
+          { key: 'sensors', label: 'Komponen Sensor', v: val('sensorsWh'), color: '#14b8a6' },
+          { key: 'scc', label: 'Panel/SCC Drop', v: val('lossSccWh'), color: '#f97316' },
+          { key: 'waste', label: 'Terbuang Lain', v: val('lossAoiWh') + val('lossBuckWh') + val('lossBattWh') + val('lossUpsWh'), color: '#9ca3af' }
+        ]
+      };
+    }
+    if (activeEnergyChartMode === 'battery') {
+      return {
+        scale,
+        items: [
+          { key: 'pv', label: 'PV Masuk', v: val('pvWh'), color: '#f59e0b' },
+          { key: 'battIn', label: 'Masuk Cas Aki (+)', v: val('battInWh'), color: '#16a34a' },
+          { key: 'battOut', label: 'Dari Aki 12V (-)', v: val('battOutWh'), color: '#ef4444' },
+          { key: 'upsOut', label: 'Dari UPS 5V', v: val('upsOutWh') || (val('esp32Wh') + val('sensorsWh') + val('lossUpsWh')), color: '#8b5cf6' },
+          { key: 'tracker', label: 'Dipakai Tracker', v: val('servoWh') + val('idle12vWh') + val('esp32Wh') + val('sensorsWh'), color: '#007aff' }
+        ]
+      };
+    }
+    if (activeEnergyChartMode === 'waste') {
+      return {
+        scale,
+        items: [
+          { key: 'aoi', label: 'Rugi Sudut AOI', v: val('lossAoiWh'), color: '#f59e0b' },
+          { key: 'buck', label: 'Buck XL4015', v: val('lossBuckWh'), color: '#ef4444' },
+          { key: 'scc', label: 'SCC & PV Drop', v: val('lossSccWh'), color: '#f97316' },
+          { key: 'batt', label: 'Cas Aki VRLA', v: val('lossBattWh'), color: '#8b5cf6' },
+          { key: 'ups', label: 'Boost UPS 5V', v: val('lossUpsWh'), color: '#64748b' }
+        ]
+      };
+    }
+    return {
+      scale,
+      items: [
+        { key: 'pv', label: 'PV Masuk', v: val('pvWh'), color: '#f59e0b' },
+        { key: 'load', label: 'Dipakai Tracker', v: val('servoWh') + val('idle12vWh') + val('esp32Wh') + val('sensorsWh'), color: '#007aff' },
+        { key: 'batt', label: (b.battInWh || 0) >= (b.battOutWh || 0) ? 'Masuk Aki (+)' : 'Dari Aki (-)', v: (b.battInWh || 0) >= (b.battOutWh || 0) ? val('battInWh') : val('battOutWh'), color: (b.battInWh || 0) >= (b.battOutWh || 0) ? '#16a34a' : '#ef4444' },
+        { key: 'waste', label: 'Terbuang', v: val('wasteWh'), color: '#6b7280' }
+      ]
+    };
+  };
+
+  const rawUnit = isSecMode ? 'W' : (activeEnergyHorizon === '1m' ? 'mWh' : 'Wh');
+  const isGrouped = activeEnergyChartMode === 'flow' || activeEnergyChartMode === 'battery';
+  let rawMax = 0;
+  const rawParsed = series.map((b) => {
+    const { scale, items } = getBucketVals(b);
+    const total = isGrouped
+      ? Math.max(...items.map((x) => x.v), 0)
+      : items.reduce((s, x) => s + x.v, 0);
+    if (total > rawMax) rawMax = total;
+    return { raw: b, scale, items, total };
+  });
+
+  // Auto-promote Wh -> mWh when hourly/minute bars are < 0.25 Wh so bars stay tall & readable
+  const promoteToMwh = !isSecMode && rawUnit === 'Wh' && rawMax > 0 && rawMax < 0.25;
+  const unitMul = promoteToMwh ? 1000 : 1;
+  const unit = promoteToMwh ? 'mWh' : rawUnit;
+  const parsed = promoteToMwh
+    ? rawParsed.map((p) => ({
+        raw: p.raw,
+        scale: p.scale * 1000,
+        items: p.items.map((it) => ({ ...it, v: it.v * 1000 })),
+        total: p.total * 1000
+      }))
+    : rawParsed;
+
+  let maxY = isSecMode ? 1.5 : (unit === 'mWh' ? 10 : 0.5);
+  for (const p of parsed) {
+    if (p.total > maxY) maxY = p.total;
+  }
+  lastEnergyRenderedSeries = parsed;
+  maxY = maxY <= 1 ? Math.ceil(maxY * 4) / 4 : (maxY <= 10 ? Math.ceil(maxY * 2) / 2 : Math.ceil(maxY * 1.15));
+  if (maxY <= 0) maxY = 1;
+
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.065)';
+  ctx.lineWidth = 1;
+  ctx.fillStyle = '#86868b';
+  ctx.font = '10px "SF Mono", "JetBrains Mono", monospace';
+  [maxY, maxY / 2, 0].forEach((yv, idx) => {
+    const py = topPad + plotH * (idx / 2);
+    ctx.beginPath();
+    ctx.moveTo(leftPad, py);
+    ctx.lineTo(w - rightPad, py);
+    ctx.stroke();
+    const lbl = yv >= 10 ? `${Math.round(yv)}${unit}` : `${yv.toFixed(1)}${unit}`;
+    ctx.fillText(lbl, 4, py + 4);
+  });
+
+  if (parsed.length === 0) {
+    ctx.fillStyle = '#86868b';
+    ctx.font = '12.5px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('Mengumpulkan sampel energi...', leftPad + 12, topPad + plotH / 2);
+    updateEnergyInspectorBar(null, unit);
+    updateEnChartTooltip(null);
+    return;
+  }
+
+  const slotW = plotW / parsed.length;
+  const barGroupW = Math.max(4, Math.min(30, slotW * 0.72));
+
+  parsed.forEach((p, idx) => {
+    const cx = leftPad + (idx + 0.5) * slotW;
+    if (energyPinnedIdx === idx) {
+      ctx.fillStyle = 'rgba(0, 122, 255, 0.08)';
+      ctx.fillRect(leftPad + idx * slotW, topPad, slotW, plotH);
+    }
+    if (isGrouped) {
+      const subW = Math.max(2, Math.min(7, (barGroupW - p.items.length) / p.items.length));
+      const totalBarW = subW * p.items.length + (p.items.length - 1);
+      let x0 = cx - totalBarW / 2;
+      for (const it of p.items) {
+        const bh = Math.max(0, (it.v / maxY) * plotH);
+        if (bh > 0.4) {
+          ctx.fillStyle = it.color;
+          ctx.fillRect(x0, topPad + plotH - bh, subW, bh);
+        }
+        x0 += subW + 1;
+      }
+    } else {
+      let curY = topPad + plotH;
+      for (const it of p.items) {
+        const bh = Math.max(0, (it.v / maxY) * plotH);
+        if (bh > 0.4) {
+          ctx.fillStyle = it.color;
+          ctx.fillRect(cx - barGroupW / 2, curY - bh, barGroupW, bh);
+          curY -= bh;
+        }
+      }
+    }
+  });
+
+  // Draw smooth PV line overlay in grouped modes
+  if (isGrouped && parsed.length > 1) {
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    parsed.forEach((p, idx) => {
+      const cx = leftPad + (idx + 0.5) * slotW;
+      const pvVal = (p.raw.pvWh || 0) * p.scale;
+      const py = topPad + plotH - Math.max(0, Math.min(plotH, (pvVal / maxY) * plotH));
+      if (idx === 0) ctx.moveTo(cx, py);
+      else ctx.lineTo(cx, py);
+    });
+    ctx.stroke();
+  }
+
+  // X-axis time labels
+  ctx.fillStyle = '#86868b';
+  ctx.font = '10px "SF Mono", "JetBrains Mono", monospace';
+  const tickCount = Math.min(6, parsed.length);
+  for (let m = 0; m < tickCount; m++) {
+    const idx = tickCount === 1 ? 0 : Math.round((parsed.length - 1) * (m / (tickCount - 1)));
+    const cx = leftPad + (idx + 0.5) * slotW;
+    const lbl = fmtBucketLabel(parsed[idx].raw);
+    const drawX = m === tickCount - 1 ? Math.min(cx - 22, w - rightPad - 46) : Math.max(leftPad, cx - 18);
+    ctx.fillText(lbl, drawX, topPad + plotH + 15);
+  }
+
+  let activeIdx = null;
+  if (energyHoverX !== null && energyHoverX >= leftPad && energyHoverX <= w - rightPad) {
+    activeIdx = Math.max(0, Math.min(parsed.length - 1, Math.floor((energyHoverX - leftPad) / slotW)));
+  } else if (energyKeyIdx !== null && parsed[energyKeyIdx]) {
+    activeIdx = energyKeyIdx;
+  } else if (energyPinnedIdx !== null && parsed[energyPinnedIdx]) {
+    activeIdx = energyPinnedIdx;
+  }
+
+  if (activeIdx !== null) {
+    const p = parsed[activeIdx];
+    const cx = leftPad + (activeIdx + 0.5) * slotW;
+    ctx.save();
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = 'rgba(29, 29, 31, 0.38)';
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.moveTo(cx, topPad);
+    ctx.lineTo(cx, topPad + plotH);
+    ctx.stroke();
+    ctx.restore();
+
+    updateEnChartTooltip(p, unit, cx, w, energyPinnedIdx === activeIdx);
+    updateEnergyInspectorBar(p, unit);
+  } else {
+    updateEnChartTooltip(null);
+    updateEnergyInspectorBar(null, unit);
+  }
+}
+
+function updateEnChartTooltip(p, unit, cx, wCss, isPinned) {
+  const tip = document.getElementById('enChartTooltip');
+  const wrap = document.getElementById('energyCanvasWrap');
+  if (!tip || !wrap || !p) {
+    if (tip) tip.hidden = true;
+    return;
+  }
+  const timeTxt = `${fmtBucketLabel(p.raw)}${isPinned ? ' · PIN' : ''}`;
+  const rows = p.items.map((it) => {
+    const valTxt = it.v >= 10 ? it.v.toFixed(1) : it.v.toFixed(2);
+    return `<div class="ina-tip-row"><span class="ina-tip-key"><span class="ina-swatch" style="background:${it.color}"></span>${it.label}</span><span class="ina-tip-val mono">${valTxt} ${unit}</span></div>`;
+  });
+  tip.innerHTML = `<div class="ina-tip-time mono">${timeTxt}</div>${rows.join('')}`;
+  tip.hidden = false;
+
+  const wrapW = wrap.clientWidth || wCss || 640;
+  const tipW = tip.offsetWidth || 205;
+  const preferRight = cx + 16 + tipW <= wrapW - 10;
+  const left = preferRight ? (cx + 16) : Math.max(10, cx - tipW - 16);
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = '12px';
+}
+
+function getManualEffInputs() {
+  return {
+    pvWh: Math.max(0, Number(document.getElementById('effInPv')?.value || 0)),
+    servoWh: Math.max(0, Number(document.getElementById('effInServo')?.value || 0)),
+    esp32Wh: Math.max(0, Number(document.getElementById('effInEsp')?.value || 0)),
+    sensorsWh: Math.max(0, Number(document.getElementById('effInSensor')?.value || 0))
+  };
+}
+
+function syncManualInputsFromLive(liveEff) {
+  if (!liveEff) return;
+  const setVal = (id, v) => {
+    const el = document.getElementById(id);
+    if (el) el.value = Number(v || 0).toFixed(3);
+  };
+  setVal('effInPv', liveEff.pvWh);
+  setVal('effInServo', liveEff.servoTotalWh);
+  setVal('effInEsp', liveEff.esp32Wh);
+  setVal('effInSensor', liveEff.sensorsWh);
+}
+
+function getCurrentLiveEfficiency() {
+  const view = getMergedEnergyView();
+  const isInst = activeEnergyHorizon === '1s';
+  const curH = view.horizons[activeEnergyHorizon] || view.horizons['1h'] || makeClientEmptyAcc();
+  return EM.computePvLoadEfficiency({
+    pvWh: isInst ? view.inst.pvW : curH.pvWh,
+    servoWh: isInst ? view.inst.servoW : curH.servoWh,
+    idle12vWh: isInst ? view.inst.idle12vW : curH.idle12vWh,
+    esp32Wh: isInst ? view.inst.esp32W : curH.esp32Wh,
+    sensorsWh: isInst ? view.inst.sensorsW : curH.sensorsWh,
+    wasteWh: isInst ? view.inst.wasteW : curH.wasteWh,
+    isInstant: isInst
+  });
+}
+
+function renderEfficiencyCalculator(view, isInst, pvOk, hShortLbl) {
+  const curH = view.horizons[activeEnergyHorizon] || view.horizons['1h'] || makeClientEmptyAcc();
+  const liveEff = EM.computePvLoadEfficiency({
+    pvWh: isInst ? view.inst.pvW : curH.pvWh,
+    servoWh: isInst ? view.inst.servoW : curH.servoWh,
+    idle12vWh: isInst ? view.inst.idle12vW : curH.idle12vWh,
+    esp32Wh: isInst ? view.inst.esp32W : curH.esp32Wh,
+    sensorsWh: isInst ? view.inst.sensorsW : curH.sensorsWh,
+    wasteWh: isInst ? view.inst.wasteW : curH.wasteWh,
+    isInstant: isInst
+  });
+
+  if (!manualEffSyncedOnce && (liveEff.pvWh >= 0.01 || liveEff.loadTotalWh >= 0.01)) {
+    syncManualInputsFromLive(liveEff);
+    manualEffSyncedOnce = true;
+  }
+
+  const eff = activeEffCalcMode === 'manual'
+    ? EM.computePvLoadEfficiency({
+        ...getManualEffInputs(),
+        idle12vWh: 0,
+        isInstant: isInst
+      })
+    : liveEff;
+
+  const fmtMeasure = (val) => isInst ? `${Number(val || 0).toFixed(2)} W` : fmtEnergyVal(val);
+  setTxt('effHorizonChip', activeEffCalcMode === 'manual' ? `Simulasi (${hShortLbl})` : hShortLbl);
+  setTxt('effManualUnitLbl', isInst ? 'W (Watt)' : 'Wh (Watt-jam)');
+
+  const pillClsMap = { ok: 'st-ok', warn: 'st-warn', err: 'st-err', neutral: 'st-neutral' };
+  setPill('effHealthPill', 'effHealthText', pillClsMap[eff.statusTone] || 'st-neutral', eff.statusLabel);
+
+  const verdictBanner = document.getElementById('enVerdictBanner');
+  if (verdictBanner) {
+    const toneCls = { ok: 'is-ok', warn: 'is-warn', err: 'is-err', neutral: 'is-neutral' }[eff.statusTone] || 'is-neutral';
+    verdictBanner.className = `ina-v2-verdict en-v2-verdict ${toneCls}`;
+  }
+
+  const pctEl = document.getElementById('effPctBig');
+  if (pctEl) pctEl.textContent = `${eff.harvestToLoadPct.toFixed(1)}%`;
+
+  const netPrefix = eff.netBalanceWh >= 0 ? '+' : '';
+  const netStr = `${netPrefix}${fmtMeasure(eff.netBalanceWh)}`;
+  setTxt('effLoadShareTxt', eff.pvWh > 0.00001
+    ? `Beban: ${eff.loadOfPvPct.toFixed(1)}% dari PV · Sisa ${netStr}`
+    : `Defisit: ${netStr} (Tanpa PV)`);
+
+  const barEl = document.getElementById('effBarFill');
+  const progEl = document.getElementById('effProgress');
+  if (barEl) {
+    barEl.style.width = `${eff.barFillPct.toFixed(1)}%`;
+    const bgMap = {
+      ok: 'linear-gradient(90deg, #34c759, #16a34a)',
+      warn: 'linear-gradient(90deg, #f59e0b, #fbbf24)',
+      err: 'linear-gradient(90deg, #ef4444, #f87171)',
+      neutral: 'linear-gradient(90deg, #94a3b8, #cbd5e1)'
+    };
+    barEl.style.background = bgMap[eff.statusTone] || bgMap.neutral;
+  }
+  if (progEl) progEl.setAttribute('aria-valuenow', String(Math.round(Math.min(200, eff.harvestToLoadPct))));
+
+  setTxt('effHealthDesc', eff.statusSummary);
+
+  const srcBadge = document.getElementById('effPvSrcBadge');
+  if (srcBadge) {
+    if (activeEffCalcMode === 'manual') {
+      srcBadge.textContent = 'Simulasi Manual';
+      srcBadge.className = 'eff-mini-tag';
+    } else if (pvOk) {
+      srcBadge.textContent = 'Sensor PV 0x41';
+      srcBadge.className = 'eff-mini-tag measured';
+    } else {
+      srcBadge.textContent = 'Perkiraan Cahaya';
+      srcBadge.className = 'eff-mini-tag';
+    }
+  }
+
+  setTxt('effPvVal', fmtMeasure(eff.pvWh));
+  setTxt('effLoadVal', fmtMeasure(eff.loadTotalWh));
+  setTxt('effServoVal', fmtMeasure(eff.servoTotalWh));
+  setTxt('effEspVal', fmtMeasure(eff.esp32Wh));
+  setTxt('effSensorVal', fmtMeasure(eff.sensorsWh));
+
+  const pvBar = document.getElementById('effPvBar');
+  const loadBar = document.getElementById('effLoadBar');
+  if (pvBar) pvBar.style.width = `${eff.pvBarPct.toFixed(1)}%`;
+  if (loadBar) loadBar.style.width = `${eff.loadBarPct.toFixed(1)}%`;
+
+  const drawer = document.getElementById('effManualDrawer');
+  if (drawer) drawer.style.display = activeEffCalcMode === 'manual' ? 'flex' : 'none';
+}
+
+function renderEnergyAnalytics() {
+  const view = getMergedEnergyView();
+  const { inst, horizons, rates, series } = view;
+  const pvOk = !!(lastRenderedStatus?.pv?.ok);
+  const isSim = lastRenderedStatus?.sourceMode === 'sim';
+  const srcMetaEl = document.getElementById('enSourceMeta');
+  if (srcMetaEl) {
+    srcMetaEl.textContent = isSim
+      ? 'Sumber: Data Simulator Komputer · Sensor Aki & Perkiraan Cahaya Panel'
+      : (pvOk
+        ? 'Sumber: Sensor Listrik Panel (0x41) + Sensor Aki (0x40) + Estimasi ESP32'
+        : 'Sumber: Sensor Aki (0x40) + Perkiraan Cahaya Panel (belum ada sensor PV 0x41)');
+  }
+
+  // Projection Rate Ribbon (PV & Load per hour / day / week / month)
+  setTxt('enRateHour', `${Number(rates.perHourWh || 0).toFixed(2)} Wh/jam`);
+  setTxt('enRateHourSub', `Pakai: ${Number(rates.loadPerHourWh || 0).toFixed(2)} Wh/jam`);
+  setTxt('enRateDay', `${Number(rates.perDayWh || 0).toFixed(1)} Wh/hari`);
+  setTxt('enRateDaySub', `Pakai: ${Number(rates.loadPerDayWh || 0).toFixed(1)} · Sisa ${Number(rates.netPerDayWh || 0) >= 0 ? '+' : ''}${Number(rates.netPerDayWh || 0).toFixed(1)}`);
+  setTxt('enRateWeek', `${Number(rates.perWeekWh || 0).toFixed(1)} Wh/minggu`);
+  setTxt('enRateWeekSub', `Pakai: ${Number(rates.loadPerWeekWh || 0).toFixed(1)} Wh/mgg`);
+  setTxt('enRateMonth', `${Number(rates.perMonthWh || 0).toFixed(0)} Wh/bulan`);
+  setTxt('enRateMonthSub', `Pakai: ${Number(rates.loadPerMonthWh || 0).toFixed(0)} Wh/bln`);
+
+  const curH = horizons[activeEnergyHorizon] || horizons['1h'];
+  const usefulOutWh = curH.servoWh + curH.idle12vWh + curH.esp32Wh + curH.sensorsWh + curH.battInWh;
+  const upsTotalWh = curH.upsOutWh || (curH.esp32Wh + curH.sensorsWh + curH.lossUpsWh);
+  const totalPotWh = Math.max(0.0001, curH.pvPotentialWh || curH.pvWh + curH.lossAoiWh || (usefulOutWh + curH.wasteWh));
+  const effDenom = usefulOutWh + curH.wasteWh;
+  const sysEffPct = effDenom > 0 ? Math.min(100, (usefulOutWh / effDenom) * 100) : 0;
+  setTxt('enSysEff', `${sysEffPct.toFixed(1)}%`);
+  setTxt('enSysEffSub', `Guna ${fmtEnergyVal(usefulOutWh)} · Rugi ${fmtEnergyVal(curH.wasteWh)}`);
+
+  const hLabelMap = {
+    '1s': 'Saat Ini (Live)',
+    '1m': '1 Menit Terakhir',
+    '1h': '1 Jam Terakhir',
+    '24h': 'Hari Ini (24 Jam)',
+    '7d': '1 Minggu (7 Hari)',
+    '30d': '1 Bulan (30 Hari)'
+  };
+  const hShortMap = {
+    '1s': 'Saat Ini',
+    '1m': '1 Menit',
+    '1h': '1 Jam',
+    '24h': 'Hari Ini',
+    '7d': '1 Minggu',
+    '30d': '1 Bulan'
+  };
+  const hLbl = hLabelMap[activeEnergyHorizon] || '1 Jam Terakhir';
+  setTxt('enChartTitle', `Aliran Energi · ${hLbl}`);
+  setTxt('enCompLedgerTitle', `Aliran Listrik & Pemakaian Alat (${hLbl})`);
+  setTxt('enWasteLedgerTitle', `Energi yang Hilang / Susut (${hLbl})`);
+
+  const isInst = activeEnergyHorizon === '1s';
+  renderEfficiencyCalculator(view, isInst, pvOk, hShortMap[activeEnergyHorizon] || '1 Jam');
+
+  const legendMap = {
+    flow: 'Kuning: Panel · Biru: Alat · Hijau/Merah: Aki · Abu: Hilang · Arahkan kursor, sentuh, atau panah keyboard',
+    components: 'Susunan: Biru Servo · Biru Muda Siaga · Ungu ESP32 · Toska Sensor · Oranye SCC · Abu Rugi Lain',
+    battery: 'Kuning: Panel · Hijau: Isi Aki (+) · Merah: Pakai Aki (-) · Ungu: UPS 5V · Biru: Dipakai Alat',
+    waste: 'Susunan Rugi: Kuning Sudut Matahari · Merah Buck ~6.5V · Oranye SCC/Kabel · Ungu Isi Aki · Abu Boost 5V',
+    raw: 'Tabel angka mentah ADC 12-bit (0–4095), tegangan sensor (mV), Aki 12V, dan kestabilan rel 3.3V'
+  };
+  if (activeEnergyChartMode === 'raw') {
+    setTxt('enChartTitle', `Data Mentah ADC & Tegangan Sensor · ${hLbl}`);
+  }
+  setTxt('enChartLegendTxt', legendMap[activeEnergyChartMode] || legendMap.flow);
+
+  const compLoadWh = curH.servoWh + curH.idle12vWh + curH.esp32Wh + curH.sensorsWh;
+  const compLoadW = inst.trackerTotalW;
+  const compTxt = isInst ? `${compLoadW.toFixed(2)} W` : fmtEnergyVal(compLoadWh);
+  const wasteTxt = isInst ? `${inst.wasteW.toFixed(2)} W` : fmtEnergyVal(curH.wasteWh);
+  setTxt('enCompTotalBadge', `Dipakai Alat: ${compTxt}`);
+  setTxt('enWasteTotalBadge', `Total Hilang: ${wasteTxt}`);
+  setTxt('enSimPreview', `Proyeksi: ${Number(rates.perDayWh || 0).toFixed(1)} Wh/hari · ${activeEffCalcMode === 'manual' ? 'Simulasi Manual' : 'Mode Live'}`);
+  setTxt('enLedgerPreview', `Dipakai: ${compTxt} · Hilang: ${wasteTxt}`);
+
+  const battGrossInW = inst.battChargeGrossW || (inst.battInW + inst.lossBattW);
+  const battGrossInWh = curH.battInWh + curH.lossBattWh;
+  const refFlow = isInst
+    ? Math.max(inst.pvW, compLoadW, battGrossInW, inst.battOutW, inst.upsOutW, 0.1)
+    : Math.max(curH.pvWh, compLoadWh, battGrossInWh, curH.battOutWh, upsTotalWh, 0.00001);
+
+  renderLedgerRows('enComponentRows', [
+    { label: 'Listrik Masuk Panel Surya', w: inst.pvW, wh: curH.pvWh, color: '#f59e0b', desc: pvOk ? 'Diukur langsung oleh sensor PV' : 'Diperkirakan dari terang cahaya matahari', tip: pvOk ? 'Terukur langsung dari INA219 alamat I2C 0x41.' : 'Estimasi optik CIE (Lux / 110 W/m²) × 20W × cos(AOI) karena sensor PV 0x41 belum terpasang.' },
+    { label: 'Total Pemakaian Semua Alat', w: compLoadW, wh: compLoadWh, color: '#0284c7', desc: 'Gabungan motor servo + otak ESP32 + sensor', tip: 'Total beban operasional penggerak panel, mikrokontroler, dan modul sensor.' },
+    { label: 'Motor Penggerak Panel (Servo)', w: inst.servoW, wh: curH.servoWh, color: '#007aff', desc: 'Tenaga gerak saat panel memutar arah', tip: 'Daya dinamis Servo MG996R ~6.5V lewat buck XL4015 #1 (efisiensi ~88%).' },
+    { label: 'Siaga Regulator Motor (~6.5V Idle)', w: inst.idle12vW, wh: curH.idle12vWh, color: '#60a5fa', desc: 'Listrik kecil saat motor diam menunggu', tip: 'Arus baseline ~45 mA pada rel 12V untuk standby XL4015 #1 dan holding servo.' },
+    { label: 'Otak Alat (ESP32 & WiFi)', w: inst.esp32W, wh: curH.esp32Wh, color: '#7c3aed', desc: 'Proses data, hitung posisi matahari & kirim WiFi', tip: 'Estimasi dari jalur 5V (~145 mA total rel 5V dikurangi 39 mW sensor).' },
+    { label: 'Sensor Cahaya, Jam & Daya', w: inst.sensorsW, wh: curH.sensorsWh, color: '#14b8a6', desc: 'Sensor LDR timur/barat, jam RTC & dual INA219', tip: 'Rincian tetap: 2×LDR/LM393 (~23mW) + RTC DS1307/AT24C32 (~10mW) + Dual INA219 (~12mW).' },
+    { label: 'Mengalir Mengisi Aki 12V (+)', w: battGrossInW, wh: battGrossInWh, color: '#16a34a', desc: `Tersimpan bersih ${isInst ? inst.battInW.toFixed(2) + 'W' : fmtEnergyVal(curH.battInWh)} ke aki`, tip: 'Kelebihan listrik panel setelah dikurangi beban alat (memperhitungkan efisiensi cas VRLA ~88%).' },
+    { label: 'Keluar dari Aki 12V (-)', w: inst.battOutW, wh: curH.battOutWh, color: '#ef4444', desc: 'Cadangan aki dipakai saat cahaya redup/malam', tip: 'Arus keluar dari aki VRLA 12V saat hasil panel surya lebih kecil dari pemakaian.' },
+    { label: 'Dipakai Kontroler Cas (SCC)', w: inst.lossSccW, wh: curH.lossSccWh, color: '#f97316', desc: 'Pemakaian internal kontroler & susut kabel panel', tip: 'Drop tegangan jalur PV→Aki (~4%) ditambah daya operasi PWM SCC (~0.14W).' },
+    { label: 'Dari Baterai Cadangan UPS 5V', w: inst.upsOutW, wh: upsTotalWh, color: '#a855f7', desc: 'Penopang daya khusus otak ESP32 & sensor', tip: 'Total tarikan dari 2 sel baterai 18650 modul QF-M6001-2 menuju rel 5V.' }
+  ], refFlow, isInst);
+
+  const refWaste = isInst ? Math.max(inst.pvPotentialW || inst.pvW, inst.wasteW, 0.1) : Math.max(totalPotWh, curH.wasteWh, 0.00001);
+  renderLedgerRows('enWasteRows', [
+    { label: 'Hilang Karena Sudut Matahari', w: inst.lossAoiW, wh: curH.lossAoiWh, color: '#f59e0b', desc: 'Cahaya terlewat saat posisi panel belum tegak lurus', tip: 'Kerugian Hukum Kosinus (1 - cos AOI): makin lurus panel ke matahari, angka ini mendekati 0.' },
+    { label: 'Panas Penurun Tegangan (12.6V→6.5V)', w: inst.lossBuckW, wh: curH.lossBuckWh, color: '#ef4444', desc: 'Panas wajar saat menurunkan listrik ke motor servo', tip: 'Rugi konversi step-down modul buck XL4015 #1 sekitar ~12% dari daya 12V.' },
+    { label: 'Susut Kontroler Cas & Kabel PV', w: inst.lossSccW, wh: curH.lossSccWh, color: '#f97316', desc: 'Susut di kabel panel & rangkaian kontroler surya', tip: 'Kombinasi drop kabel/diode (~4%) dan arus siaga kontroler SCC.' },
+    { label: 'Panas Pengisian Aki 12V', w: inst.lossBattW, wh: curH.lossBattWh, color: '#8b5cf6', desc: 'Energi berubah jadi hangat saat mengisi kimia aki', tip: 'In-efisiensi kimia baterai timbal-asam VRLA (~12%) saat proses pengisian.' },
+    { label: 'Panas Penguat Daya UPS 5V', w: inst.lossUpsW, wh: curH.lossUpsWh, color: '#64748b', desc: 'Panas wajar saat menaikkan tegangan ke 5V ESP32', tip: 'Rugi step-up konverter QF-M6001-2 dari 3.7V ke 5V (~15%).' }
+  ], refWaste, isInst);
+
+  const canvasWrap = document.getElementById('energyCanvasWrap');
+  const inspBar = document.getElementById('energyChartInspector');
+  const rawWrap = document.getElementById('energyRawTableWrap');
+  if (activeEnergyChartMode === 'raw') {
+    if (canvasWrap) canvasWrap.style.display = 'none';
+    if (inspBar) inspBar.style.display = 'none';
+    if (rawWrap) rawWrap.style.display = 'flex';
+    updateEnChartTooltip(null);
+    renderEnergyRawTable();
+  } else {
+    if (rawWrap) rawWrap.style.display = 'none';
+    if (canvasWrap) canvasWrap.style.display = 'block';
+    drawEnergyDetailChart(series);
+  }
+}
+
+function getActiveRawRows() {
+  const srvRaw = (serverEnergyReport && serverEnergyReport.horizon === activeEnergyHorizon && Array.isArray(serverEnergyReport.rawSeries))
+    ? serverEnergyReport.rawSeries
+    : [];
+  const rows = srvRaw.length > 0 ? srvRaw : clientRawSamples;
+  // Filter clientRawSamples by horizon if server rawSeries isn't available yet
+  if (srvRaw.length > 0) return srvRaw;
+  const now = Date.now();
+  const winMs = activeEnergyHorizon === '1s' ? 15000 : (activeEnergyHorizon === '1m' ? 60000 : 3600000);
+  const sliced = rows.filter((r) => (r.tsMs || now) >= now - winMs);
+  return (sliced.length > 0 ? sliced : rows).slice(0, 80);
+}
+
+function renderEnergyRawTable() {
+  const rows = getActiveRawRows();
+  const sum = EM.summarizeRawTelemetry(rows);
+  setTxt('rawSumCount', String(sum.count));
+  setTxt('rawSumL1', sum.count ? `${sum.avgRaw1} · ${sum.avgMv1} mV` : '-- / -- mV');
+  setTxt('rawSumL2', sum.count ? `${sum.avgRaw2} · ${sum.avgMv2} mV` : '-- / -- mV');
+  setTxt('rawSumBus', sum.count ? `${sum.minBusV.toFixed(2)}–${sum.maxBusV.toFixed(2)} V` : '-- V');
+  setTxt('rawSumShunt', sum.count ? `${sum.peakShuntMv.toFixed(1)} mV` : '-- mV');
+  setTxt('rawSumSag', sum.count ? `${sum.maxSagMv} mV` : '-- mV');
+
+  const firstTs = rows[0]?.tsMs || rows[0]?.tsIso || 0;
+  const key = `${activeEnergyHorizon}|${rows.length}|${firstTs}`;
+  if (key === lastRawRenderKey) return;
+  lastRawRenderKey = key;
+
+  const tbody = document.getElementById('energyRawTbody');
+  if (!tbody) return;
+  if (!rows.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 12;
+    td.className = 'raw-empty-cell';
+    td.textContent = 'Menunggu sampel telemetri mentah...';
+    tr.appendChild(td);
+    tbody.replaceChildren(tr);
+    return;
+  }
+
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const frag = document.createDocumentFragment();
+  for (const r of rows) {
+    const tr = document.createElement('tr');
+    const dt = new Date(r.tsMs || Date.parse(r.tsIso || '') || Date.now());
+    const tStr = `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}:${pad2(dt.getSeconds())}`;
+    const r1 = Number(r.raw1 ?? 0);
+    const m1 = Number(r.mv1 ?? 0);
+    const r2 = Number(r.raw2 ?? 0);
+    const m2 = Number(r.mv2 ?? 0);
+    const dAdc = r1 - r2;
+    const loadV = Number(r.loadV ?? 0);
+    const shuntMv = Number(r.shuntMv ?? 0);
+    const loadMa = Math.round(Number(r.loadMa ?? 0));
+    const loadW = Number(r.loadW ?? 0);
+    const pvStr = r.pvOk
+      ? `${Number(r.pvV || 0).toFixed(2)}V · ${Number(r.pvShuntMv || 0).toFixed(1)}mV`
+      : `Est ${Number(r.pvW || 0).toFixed(2)}W`;
+    const v33 = Math.round(Number(r.v33BaseMv || 0));
+    const sag = Math.round(Number(r.sag3v3 || 0));
+    const deg = Math.round(Number(r.deg ?? 90));
+    const aoi = Number(r.aoi ?? 0).toFixed(1);
+
+    const cells = [
+      { txt: tStr },
+      { txt: `${r1} / 4095` },
+      { txt: `${m1} mV` },
+      { txt: `${r2} / 4095` },
+      { txt: `${m2} mV` },
+      { txt: `${dAdc >= 0 ? '+' : ''}${dAdc}`, cls: Math.abs(dAdc) > 150 ? 'raw-warn' : '' },
+      { txt: `${loadV.toFixed(3)} V`, cls: loadV >= 12.4 ? 'raw-pos' : (loadV > 0 && loadV < 11.8 ? 'raw-neg' : '') },
+      { txt: `${shuntMv.toFixed(2)} mV` },
+      { txt: `${loadMa} mA · ${loadW.toFixed(2)} W` },
+      { txt: pvStr },
+      { txt: `${v33 > 0 ? v33 + 'mV' : '--'} · Sag ${sag}mV`, cls: sag >= 150 ? 'raw-neg' : '' },
+      { txt: `${deg}° · ${aoi}°` }
+    ];
+    for (const c of cells) {
+      const td = document.createElement('td');
+      if (c.cls) td.className = c.cls;
+      td.textContent = c.txt;
+      tr.appendChild(td);
+    }
+    frag.appendChild(tr);
+  }
+  tbody.replaceChildren(frag);
+}
+
+async function fetchServerEnergy() {
+  if (energyFetchInFlight) return;
+  energyFetchInFlight = true;
+  const url = IS_LOCAL
+    ? `${API_BASE}/api/energy?horizon=${encodeURIComponent(activeEnergyHorizon)}`
+    : `${CF_API_BASE}/api/energy?dev=${encodeURIComponent(mqttDevId)}&horizon=${encodeURIComponent(activeEnergyHorizon)}`;
+  try {
+    const r = await fetchWithTimeout(url, { cache: 'no-store' }, 4500);
+    if (!r.ok) return;
+    const data = await r.json();
+    if (data && data.ok) {
+      serverEnergyReport = data;
+      if (activeViewName === 'energy') renderEnergyAnalytics();
+    }
+  } catch {} finally {
+    energyFetchInFlight = false;
+  }
+}
+
+function setEnergyHorizon(h) {
+  activeEnergyHorizon = h;
+  energyPinnedIdx = null;
+  energyKeyIdx = null;
+  document.querySelectorAll('[data-ehorizon]').forEach((b) => b.classList.toggle('active', b.dataset.ehorizon === h));
+  renderEnergyAnalytics();
+  fetchServerEnergy();
+}
+
+document.querySelectorAll('[data-ehorizon]').forEach((btn) => {
+  btn.addEventListener('click', () => setEnergyHorizon(btn.dataset.ehorizon));
+});
+document.querySelectorAll('[data-echartmode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    activeEnergyChartMode = btn.dataset.echartmode || 'flow';
+    energyKeyIdx = null;
+    document.querySelectorAll('[data-echartmode]').forEach((b) => b.classList.toggle('active', b.dataset.echartmode === activeEnergyChartMode));
+    renderEnergyAnalytics();
+  });
+});
+
+function wireCollapsibleAccordion(btnId, bodyId) {
+  const btn = document.getElementById(btnId);
+  const body = document.getElementById(bodyId);
+  if (!btn || !body) return;
+  btn.addEventListener('click', () => {
+    const nextOpen = body.hidden;
+    body.hidden = !nextOpen;
+    btn.setAttribute('aria-expanded', String(nextOpen));
+  });
+}
+wireCollapsibleAccordion('btnEnSimToggle', 'enSimBody');
+wireCollapsibleAccordion('btnEnLedgerToggle', 'enLedgerBody');
+
+document.querySelectorAll('[data-effmode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const nextMode = btn.dataset.effmode === 'manual' ? 'manual' : 'live';
+    if (nextMode === 'manual') {
+      const simBody = document.getElementById('enSimBody');
+      const simBtn = document.getElementById('btnEnSimToggle');
+      if (simBody && simBody.hidden) {
+        simBody.hidden = false;
+        if (simBtn) simBtn.setAttribute('aria-expanded', 'true');
+      }
+      if (activeEffCalcMode !== 'manual') {
+        const curIn = getManualEffInputs();
+        const allZero = curIn.pvWh === 0 && curIn.servoWh === 0 && curIn.esp32Wh === 0 && curIn.sensorsWh === 0;
+        if (allZero || !manualEffSyncedOnce) {
+          syncManualInputsFromLive(getCurrentLiveEfficiency());
+          manualEffSyncedOnce = true;
+        }
+      }
+    }
+    activeEffCalcMode = nextMode;
+    document.querySelectorAll('[data-effmode]').forEach((b) => b.classList.toggle('active', b.dataset.effmode === activeEffCalcMode));
+    renderEnergyAnalytics();
+  });
+});
+
+['effInPv', 'effInServo', 'effInEsp', 'effInSensor'].forEach((id) => {
+  const el = document.getElementById(id);
+  if (el) {
+    el.addEventListener('input', () => {
+      manualEffSyncedOnce = true;
+      if (activeEffCalcMode !== 'manual') {
+        activeEffCalcMode = 'manual';
+        document.querySelectorAll('[data-effmode]').forEach((b) => b.classList.toggle('active', b.dataset.effmode === 'manual'));
+      }
+      renderEnergyAnalytics();
+    });
+  }
+});
+
+const btnEffSyncLive = document.getElementById('btnEffSyncLive');
+if (btnEffSyncLive) {
+  btnEffSyncLive.addEventListener('click', () => {
+    syncManualInputsFromLive(getCurrentLiveEfficiency());
+    manualEffSyncedOnce = true;
+    renderEnergyAnalytics();
+  });
+}
+
+const energyCanvas = document.getElementById('energyDetailChart');
+if (energyCanvas) {
+  const pickIdxFromClientX = (clientX) => {
+    if (!lastEnergyRenderedSeries.length) return null;
+    const rect = energyCanvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const leftPad = 52, rightPad = 14;
+    const plotW = Math.max(40, rect.width - leftPad - rightPad);
+    if (x < leftPad || x > rect.width - rightPad) return null;
+    const slotW = plotW / lastEnergyRenderedSeries.length;
+    return Math.max(0, Math.min(lastEnergyRenderedSeries.length - 1, Math.floor((x - leftPad) / slotW)));
+  };
+  energyCanvas.addEventListener('pointermove', (e) => {
+    const rect = energyCanvas.getBoundingClientRect();
+    energyHoverX = e.clientX - rect.left;
+    energyKeyIdx = null;
+    renderEnergyAnalytics();
+  });
+  energyCanvas.addEventListener('pointerdown', (e) => {
+    const rect = energyCanvas.getBoundingClientRect();
+    energyHoverX = e.clientX - rect.left;
+    const idx = pickIdxFromClientX(e.clientX);
+    if (idx !== null) {
+      energyPinnedIdx = (energyPinnedIdx === idx) ? null : idx;
+      renderEnergyAnalytics();
+    }
+  });
+  energyCanvas.addEventListener('pointerleave', () => {
+    energyHoverX = null;
+    renderEnergyAnalytics();
+  });
+  energyCanvas.addEventListener('keydown', (e) => {
+    const len = lastEnergyRenderedSeries.length;
+    if (len === 0) return;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      energyHoverX = null;
+      energyKeyIdx = energyKeyIdx === null ? len - 1 : Math.max(0, energyKeyIdx - 1);
+      renderEnergyAnalytics();
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      energyHoverX = null;
+      energyKeyIdx = energyKeyIdx === null ? len - 1 : Math.min(len - 1, energyKeyIdx + 1);
+      renderEnergyAnalytics();
+    } else if (e.key === 'Escape') {
+      energyKeyIdx = null;
+      energyPinnedIdx = null;
+      renderEnergyAnalytics();
+    }
+  });
+  energyCanvas.addEventListener('blur', () => {
+    if (energyKeyIdx !== null) {
+      energyKeyIdx = null;
+      renderEnergyAnalytics();
+    }
+  });
+  const enWrap = document.getElementById('energyCanvasWrap');
+  if (enWrap && typeof ResizeObserver !== 'undefined') {
+    const enRo = new ResizeObserver(() => {
+      if (activeViewName === 'energy' && activeEnergyChartMode !== 'raw') renderEnergyAnalytics();
+    });
+    enRo.observe(enWrap);
+  }
+  window.addEventListener('resize', () => {
+    if (activeViewName === 'energy') renderEnergyAnalytics();
+  });
+}
+
+const btnEnInspClose = document.getElementById('btnEnInspClose');
+if (btnEnInspClose) {
+  btnEnInspClose.addEventListener('click', () => {
+    energyPinnedIdx = null;
+    renderEnergyAnalytics();
+  });
+}
+
+const btnExportRawCsv = document.getElementById('btnExportRawCsv');
+if (btnExportRawCsv) {
+  btnExportRawCsv.addEventListener('click', () => {
+    const rows = getActiveRawRows();
+    const csv = EM.buildRawTelemetryCsv(rows);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `solartracker-raw-adc-${activeEnergyHorizon}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  });
+}
+
+fetchServerEnergy();
+setInterval(fetchServerEnergy, IS_LOCAL ? 2000 : 15000);
+
+// ==================== SIMPLIFIED #inaPowerCard MODULE ====================
+// Interactive PV vs 12V Load Area Chart (Crosshair + Tooltip + A11y),
+// Collapsible Technical Accordion, and Plain-Indonesian Info Popovers.
+
+const INA_HELP_CATALOG = {
+  status: {
+    title: 'Status Kelistrikan & Sensor INA219',
+    desc: 'Menampilkan kondisi listrik utama alat secara langsung. Sensor INA219 (0x40) mengukur daya dari Aki 12V ke penggerak servo, sedangkan sensor PV (0x41) bersifat opsional untuk mengukur panel surya secara langsung (bila belum terpasang, daya surya diperkirakan dari intensitas cahaya matahari).',
+    range: 'Normal: Cas Surya / Penuh (Float) / Normal (Beban Aki).'
+  },
+  aki: {
+    title: 'Kapasitas & Tegangan Aki 12V',
+    desc: 'Persentase sisa tenaga di aki utama 12V VRLA (22 Ah) yang menggerakkan motor servo panel surya, beserta perkiraan berapa lama lagi aki bisa bertahan pada pemakaian saat ini.',
+    range: 'Normal: 12.0 V – 13.8 V (Aman > 50%). Waspada di bawah 11.8 V (< 25%).'
+  },
+  pv: {
+    title: 'Daya Panel Surya (PV)',
+    desc: 'Jumlah listrik (Watt) yang sedang dihasilkan panel surya detik ini dan total panen energi sepanjang hari ini (Wh). Semakin cerah matahari dan tepat arah panel, angka ini semakin tinggi.',
+    range: 'Normal siang cerah: 5 W – 20 W · Mendung: 1 W – 5 W · Malam: 0 W.'
+  },
+  load: {
+    title: 'Beban Alat 12V (Servo & Regulator)',
+    desc: 'Listrik (Watt & mA) yang sedang dipakai oleh motor penggerak panel (servo ~6.5V via penurun tegangan XL4015 #1). Angka akan naik sesaat ketika panel bergerak mengikuti matahari, lalu turun saat diam.',
+    range: 'Normal diam (standby): 0.2 W – 1.2 W · Saat servo bergerak: 2 W – 8 W.'
+  },
+  net: {
+    title: 'Neraca Energi Hari Ini',
+    desc: 'Selisih antara total listrik yang dipanen panel surya hari ini dikurangi total listrik yang dipakai alat. Tanda plus (+) berarti surplus dan aki untung energi; tanda minus (−) berarti alat lebih banyak memakai simpanan aki.',
+    range: 'Sehat / Mandiri energi: positif (+ Wh) dan status SEDANG CAS saat siang.'
+  },
+  chart: {
+    title: 'Cara Membaca Grafik Daya (W)',
+    desc: 'Area kuning menunjukkan listrik masuk dari Panel Surya, sedangkan area biru menunjukkan pemakaian alat 12V. Jika garis kuning berada di atas biru, listrik sedang surplus dan mengisi aki. Arahkan kursor, sentuh grafik, atau tekan panah kiri/kanan untuk memeriksa angka tepat di setiap detik.',
+    range: 'Ideal siang hari: kurva kuning (PV) konsisten di atas kurva biru (Beban).'
+  },
+  car: {
+    title: 'Efisiensi Pengisian Aki (CAR) & Detail Aki',
+    desc: 'CAR mengukur seberapa efektif energi dari panel surya benar-benar tersimpan ke dalam aki berdasarkan kenaikan tegangan (Delta Voltase / ΔV). Di sini juga tampil arus puncak, tegangan shunt, dan sisa energi yang dibutuhkan sampai aki 100% penuh.',
+    range: 'CAR Optimal: > 80% · Sedang: 50% – 80% · Rendah: < 50%.'
+  },
+  tracking: {
+    title: 'Sensor PV 0x41 & Efisiensi Tracking Optik',
+    desc: 'Efisiensi Tracking (% cos) menunjukkan seberapa tegak lurus panel menghadap matahari (AOI = sudut kemiringan cahaya). Semakin mendekati 100% (AOI mendekati 0°), semakin maksimal cahaya matahari yang tertangkap panel.',
+    range: 'Tracking sangat baik: 90% – 100% cos (AOI < 25°).'
+  },
+  ups: {
+    title: 'Baterai UPS 5V (Otak Alat ESP32)',
+    desc: 'Sisa baterai 2×18650 (4400 mAh) yang khusus menyalakan ESP32, WiFi, dan sensor agar alat tetap online walaupun aki 12V sedang dimatikan. Jika kabel pembagi tegangan 10kΩ/10kΩ terpasang di GPIO32 & GPIO33 (sesuai Rendering 3D Tahap c6), voltase baterai & cas USB-C terbaca otomatis; bila belum dipasang, sistem memakai estimasi arus (~145 mA).',
+    range: 'Aman: > 30% (> 3.55 V / > 5 jam). Penuh: ~4.15–4.20 V.'
+  },
+  en_overview: {
+    title: 'Ringkasan Energi & Efisiensi Panel',
+    desc: 'Membandingkan total listrik yang dipanen panel surya terhadap seluruh listrik yang dipakai motor servo, otak ESP32, dan sensor pada rentang waktu yang dipilih.',
+    range: 'Mandiri energi: rasio Panen vs Beban ≥ 100% di siang hari.'
+  },
+  en_ratio: {
+    title: 'Rasio Panen PV vs Beban Alat',
+    desc: 'Rumus: (Listrik Panen Panel ÷ Total Beban Alat) × 100%. Garis tengah bar menandakan 100% (pas). Di atas 100% berarti surplus dan sisa listrik bisa disimpan ke aki 12V.',
+    range: 'Sehat Surplus: ≥ 125% · Seimbang: 95% – 124% · Defisit: < 95%.'
+  },
+  en_pv: {
+    title: 'Energi Terpanen (Panel PV)',
+    desc: 'Jumlah listrik yang masuk dari panel surya. Jika sensor INA219 (0x41) terpasang, angka diukur langsung dari kabel panel; jika belum, diperkirakan dari intensitas cahaya matahari (lux) & sudut panel.',
+    range: 'Siang cerah: 4 – 18 Wh/jam (tergantung cuaca & sudut matahari).'
+  },
+  en_load: {
+    title: 'Total Konsumsi Beban Alat',
+    desc: 'Gabungan pemakaian listrik dari motor penggerak panel (servo MG996R + standby regulator ~6.5V), otak mikrokontroler ESP32 + WiFi, serta sensor LDR timur/barat, RTC, dan dual INA219.',
+    range: 'Normal operasional: ~1.1 – 2.2 Wh/jam (stabil & hemat daya).'
+  },
+  en_conv: {
+    title: 'Efisiensi Konversi Perangkat Keras',
+    desc: 'Persentase energi yang benar-benar berguna (dipakai alat + tersimpan bersih di aki) dibandingkan total susut akibat sudut matahari (AOI) dan panas wajar konverter listrik.',
+    range: 'Baik: 65% – 85%. Menurun jika panel sering miring jauh dari matahari.'
+  },
+  en_chart: {
+    title: 'Cara Membaca Grafik Aliran Energi',
+    desc: 'Gunakan tombol mode di kanan untuk melihat Ringkasan, rincian Per Komponen, aliran Aki & Panel, Energi Hilang, atau Raw Data mentah. Arahkan kursor, sentuh batang grafik, atau tekan panah kiri/kanan untuk memeriksa nilai detail tiap waktu.',
+    range: 'Klik batang grafik untuk mengunci (pin) angka inspeksi.'
+  },
+  en_sim: {
+    title: 'Simulasi Hitung Manual & Proyeksi Tarif',
+    desc: 'Pilih "Coba Hitung" untuk memasukkan angka uji coba (skenario mendung, tambah beban, atau ganti panel) tanpa mengubah data sensor asli. Di bawahnya tampil proyeksi rata-rata per jam, hari, minggu, dan bulan.',
+    range: 'Proyeksi harian memakai asumsi ~10 jam matahari efektif per hari.'
+  },
+  en_ledger: {
+    title: 'Rincian Aliran Komponen & Energi Hilang',
+    desc: 'Kolom kiri merinci ke mana listrik mengalir di tiap bagian alat. Kolom kanan menjelaskan energi yang hilang karena sudut kemiringan matahari maupun panas wajar penurun/penguat tegangan.',
+    range: 'Panas konverter 10–15% adalah hal normal pada elektronika daya.'
+  },
+  en_raw: {
+    title: 'Tabel Data Mentah (Raw ADC & Tegangan)',
+    desc: 'Menampilkan angka mentah langsung dari chip ESP32 (ADC 12-bit 0–4095), tegangan pin (mV), tegangan shunt INA219, dan drop rel 3.3V (sag) untuk verifikasi akurasi wiring & sensor.',
+    range: 'Normal: Rel 3.3V ~3300 mV (Sag < 40 mV), ADC LDR tidak mentok 0/4095.'
+  }
+};
+
+function updateInaVerdictBanner(tone, msg) {
+  const banner = document.getElementById('inaVerdictBanner');
+  const txt = document.getElementById('inaVerdictText');
+  if (txt) txt.textContent = msg;
+  if (banner) banner.className = `ina-v2-verdict ${tone || 'is-neutral'}`;
+}
+
+function updateInaChartLiveDelta(pvW, loadW, inaOk) {
+  const el = document.getElementById('inaChartLiveDelta');
+  if (!el) return;
+  if (!inaOk && pvW <= 0) {
+    el.textContent = 'Selisih: -- W';
+    el.className = 'ina-v2-delta mono';
+    return;
+  }
+  const diff = pvW - loadW;
+  if (Math.abs(diff) < 0.02) {
+    el.textContent = 'Seimbang 0.00 W';
+    el.className = 'ina-v2-delta mono';
+  } else if (diff > 0) {
+    el.textContent = `Surplus +${diff.toFixed(2)} W`;
+    el.className = 'ina-v2-delta mono is-pos';
+  } else {
+    el.textContent = `Defisit ${diff.toFixed(2)} W`;
+    el.className = 'ina-v2-delta mono is-neg';
+  }
+}
+
+const inaPowerTrendHistory = [];
+const INA_TREND_MAX_PTS = 120;
+let lastInaTrendSampleAt = 0;
+let inaAreaChartRafId = 0;
+const inaAreaSeries = { pv: true, load: true };
+let inaAreaHoverIdx = null;
+let inaAreaLayout = null;
+
+function pushInaPowerTrendSample(sample) {
+  const now = sample.ts || Date.now();
+  if (inaPowerTrendHistory.length > 0 && (now - lastInaTrendSampleAt) < 950) return;
+  lastInaTrendSampleAt = now;
+  inaPowerTrendHistory.push({
+    ts: now,
+    pvW: Math.max(0, Number(sample.pvW || 0)),
+    loadW: Math.max(0, Number(sample.loadW || 0)),
+    busV: sample.busV,
+    soc: sample.soc,
+    pvMeasured: !!sample.pvMeasured
+  });
+  if (inaPowerTrendHistory.length > INA_TREND_MAX_PTS) {
+    inaPowerTrendHistory.shift();
+    if (inaAreaHoverIdx !== null) {
+      inaAreaHoverIdx = Math.max(0, inaAreaHoverIdx - 1);
+    }
+  }
+}
+
+function scheduleInaAreaChartDraw() {
+  if (activeViewName !== 'live') return;
+  if (inaAreaChartRafId) return;
+  inaAreaChartRafId = requestAnimationFrame(() => {
+    inaAreaChartRafId = 0;
+    drawInaPowerAreaChart();
+  });
+}
+
+function fmtClockShort(tsMs) {
+  const d = new Date(tsMs);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function updateInaChartTooltip(idx) {
+  const tip = document.getElementById('inaChartTooltip');
+  const wrap = document.getElementById('inaPowerChartWrap');
+  if (!tip || !wrap || idx === null || !inaAreaLayout || !inaPowerTrendHistory[idx]) {
+    if (tip) tip.hidden = true;
+    return;
+  }
+  const pt = inaPowerTrendHistory[idx];
+  const diff = pt.pvW - pt.loadW;
+  const diffSign = diff >= 0 ? '+' : '';
+  const diffLabel = diff >= 0 ? 'Surplus' : 'Defisit';
+  const diffCls = diff >= 0 ? 'ina-tip-pos' : 'ina-tip-neg';
+  const pvPrefix = pt.pvMeasured ? '' : '~';
+  const akiTxt = (pt.busV !== null && pt.busV !== undefined)
+    ? `${pt.busV.toFixed(2)} V${pt.soc !== null ? ` (${pt.soc}%)` : ''}`
+    : 'Belum aktif';
+
+  tip.innerHTML = [
+    `<div class="ina-tip-time mono">${fmtClockShort(pt.ts)}</div>`,
+    `<div class="ina-tip-row"><span class="ina-tip-key"><span class="ina-swatch sw-pv"></span>Panel Surya</span><span class="ina-tip-val mono">${pvPrefix}${pt.pvW.toFixed(2)} W</span></div>`,
+    `<div class="ina-tip-row"><span class="ina-tip-key"><span class="ina-swatch sw-load"></span>Beban 12V</span><span class="ina-tip-val mono">${pt.loadW.toFixed(2)} W</span></div>`,
+    `<div class="ina-tip-row ina-tip-sep"><span class="ina-tip-key">${diffLabel}</span><span class="ina-tip-val mono ${diffCls}">${diffSign}${diff.toFixed(2)} W</span></div>`,
+    `<div class="ina-tip-row"><span class="ina-tip-key">Aki 12V</span><span class="ina-tip-val mono">${akiTxt}</span></div>`
+  ].join('');
+  tip.hidden = false;
+
+  const { xAt, wCss } = inaAreaLayout;
+  const px = xAt(idx);
+  const tipW = tip.offsetWidth || 190;
+  const preferRight = px + 14 + tipW <= wCss - 8;
+  const left = preferRight ? (px + 14) : Math.max(8, px - tipW - 14);
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = '10px';
+}
+
+function drawInaPowerAreaChart() {
+  const c = document.getElementById('inaPowerAreaChart');
+  const wrap = document.getElementById('inaPowerChartWrap');
+  if (!c || !wrap) return;
+  const wCss = Math.max(220, Math.floor(wrap.clientWidth || c.clientWidth || 640));
+  const hCss = Math.max(140, Math.floor(wrap.clientHeight || 176));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (c.width !== wCss * dpr || c.height !== hCss * dpr) {
+    c.width = wCss * dpr;
+    c.height = hCss * dpr;
+  }
+
+  const ctx = c.getContext('2d');
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, wCss, hCss);
+
+  const lPad = 42;
+  const rPad = 14;
+  const tPad = 14;
+  const bPad = 24;
+  const plotW = Math.max(40, wCss - lPad - rPad);
+  const plotH = Math.max(40, hCss - tPad - bPad);
+
+  const pts = inaPowerTrendHistory;
+  const showPv = !!inaAreaSeries.pv;
+  const showLoad = !!inaAreaSeries.load;
+
+  // Empty / waiting state
+  if (pts.length < 2) {
+    ctx.strokeStyle = 'rgba(60, 60, 67, 0.08)';
+    ctx.lineWidth = 1;
+    [0, 0.5, 1].forEach((frac) => {
+      const y = tPad + frac * plotH;
+      ctx.beginPath();
+      ctx.moveTo(lPad, y);
+      ctx.lineTo(wCss - rPad, y);
+      ctx.stroke();
+    });
+    ctx.fillStyle = '#86868b';
+    ctx.font = '500 12px -apple-system, BlinkMacSystemFont, Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Menunggu sampel daya live (terisi otomatis setiap 1 detik)...', lPad + plotW / 2, tPad + plotH / 2 + 4);
+    ctx.restore();
+    inaAreaLayout = null;
+    updateInaChartTooltip(null);
+    return;
+  }
+
+  if (!showPv && !showLoad) {
+    ctx.fillStyle = '#86868b';
+    ctx.font = '500 12px -apple-system, BlinkMacSystemFont, Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Aktifkan minimal satu seri (Panel PV atau Beban 12V) di atas.', wCss / 2, hCss / 2 + 4);
+    ctx.restore();
+    inaAreaLayout = null;
+    updateInaChartTooltip(null);
+    return;
+  }
+
+  let peakW = 1.0;
+  for (let i = 0; i < pts.length; i++) {
+    if (showPv && pts[i].pvW > peakW) peakW = pts[i].pvW;
+    if (showLoad && pts[i].loadW > peakW) peakW = pts[i].loadW;
+  }
+  const niceStep = peakW <= 2 ? 0.5 : (peakW <= 5 ? 1 : (peakW <= 12 ? 3 : 5));
+  const maxY = Math.ceil((peakW * 1.18) / niceStep) * niceStep;
+
+  const n = pts.length;
+  const xAt = (i) => lPad + (i / Math.max(1, n - 1)) * plotW;
+  const yAt = (val) => tPad + plotH - (Math.max(0, Math.min(maxY, val)) / maxY) * plotH;
+  inaAreaLayout = { lPad, rPad, tPad, bPad, plotW, plotH, wCss, hCss, xAt, yAt, n };
+
+  // Subtle horizontal gridlines + Y labels (Watts)
+  const ticks = 4;
+  ctx.font = '500 10.5px "JetBrains Mono", ui-monospace, monospace';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  for (let t = 0; t <= ticks; t++) {
+    const frac = t / ticks;
+    const val = maxY * (1 - frac);
+    const y = tPad + frac * plotH;
+    ctx.strokeStyle = t === ticks ? 'rgba(60, 60, 67, 0.14)' : 'rgba(60, 60, 67, 0.07)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(lPad, y);
+    ctx.lineTo(wCss - rPad, y);
+    ctx.stroke();
+
+    ctx.fillStyle = '#86868b';
+    const lbl = maxY < 4 ? `${val.toFixed(1)}W` : `${Math.round(val)}W`;
+    ctx.fillText(lbl, lPad - 6, y);
+  }
+
+  // X-axis time labels (start, middle, end)
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#86868b';
+  const xIdxs = n >= 6 ? [0, Math.floor((n - 1) / 2), n - 1] : [0, n - 1];
+  xIdxs.forEach((idx, pos) => {
+    ctx.textAlign = pos === 0 ? 'left' : (pos === xIdxs.length - 1 ? 'right' : 'center');
+    ctx.fillText(fmtClockShort(pts[idx].ts), xAt(idx), tPad + plotH + 7);
+  });
+
+  // Helper to draw filled area + stroke
+  const drawAreaSeries = (accessor, strokeColor, topFill, botFill) => {
+    const grad = ctx.createLinearGradient(0, tPad, 0, tPad + plotH);
+    grad.addColorStop(0, topFill);
+    grad.addColorStop(1, botFill);
+
+    ctx.beginPath();
+    ctx.moveTo(xAt(0), tPad + plotH);
+    for (let i = 0; i < n; i++) {
+      ctx.lineTo(xAt(i), yAt(accessor(pts[i])));
+    }
+    ctx.lineTo(xAt(n - 1), tPad + plotH);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const x = xAt(i);
+      const y = yAt(accessor(pts[i]));
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  };
+
+  if (showPv) {
+    drawAreaSeries((p) => p.pvW, '#d97706', 'rgba(245, 158, 11, 0.24)', 'rgba(245, 158, 11, 0.02)');
+  }
+  if (showLoad) {
+    drawAreaSeries((p) => p.loadW, '#007aff', 'rgba(0, 122, 255, 0.16)', 'rgba(0, 122, 255, 0.01)');
+  }
+
+  // Vertical crosshair & snapped markers
+  if (inaAreaHoverIdx !== null && pts[inaAreaHoverIdx]) {
+    const idx = inaAreaHoverIdx;
+    const cx = xAt(idx);
+    ctx.save();
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = 'rgba(29, 29, 31, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx, tPad);
+    ctx.lineTo(cx, tPad + plotH);
+    ctx.stroke();
+    ctx.restore();
+
+    const drawMarker = (y, fill) => {
+      ctx.beginPath();
+      ctx.arc(cx, y, 5, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = fill;
+      ctx.stroke();
+    };
+    if (showPv) drawMarker(yAt(pts[idx].pvW), '#d97706');
+    if (showLoad) drawMarker(yAt(pts[idx].loadW), '#007aff');
+    updateInaChartTooltip(idx);
+  } else {
+    updateInaChartTooltip(null);
+  }
+
+  ctx.restore();
+}
+
+function initInaPowerCardInteractions() {
+  // 1. Series filter toggles
+  document.querySelectorAll('.ina-series-btn[data-inaseries]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.inaseries;
+      if (!key || !(key in inaAreaSeries)) return;
+      inaAreaSeries[key] = !inaAreaSeries[key];
+      btn.classList.toggle('active', inaAreaSeries[key]);
+      btn.setAttribute('aria-pressed', String(inaAreaSeries[key]));
+      drawInaPowerAreaChart();
+    });
+  });
+
+  // 2. Interactive crosshair (pointer, touch & keyboard Left/Right/Escape)
+  const canvas = document.getElementById('inaPowerAreaChart');
+  if (canvas) {
+    const pickIdxFromClientX = (clientX) => {
+      if (!inaAreaLayout || inaPowerTrendHistory.length < 2) return null;
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const clamped = Math.max(inaAreaLayout.lPad, Math.min(inaAreaLayout.lPad + inaAreaLayout.plotW, x));
+      const frac = (clamped - inaAreaLayout.lPad) / Math.max(1, inaAreaLayout.plotW);
+      return Math.round(frac * (inaPowerTrendHistory.length - 1));
+    };
+
+    canvas.addEventListener('pointermove', (e) => {
+      const idx = pickIdxFromClientX(e.clientX);
+      if (idx !== inaAreaHoverIdx) {
+        inaAreaHoverIdx = idx;
+        drawInaPowerAreaChart();
+      }
+    });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      const idx = pickIdxFromClientX(e.clientX);
+      inaAreaHoverIdx = idx;
+      drawInaPowerAreaChart();
+    });
+
+    canvas.addEventListener('pointerleave', () => {
+      if (inaAreaHoverIdx !== null) {
+        inaAreaHoverIdx = null;
+        drawInaPowerAreaChart();
+      }
+    });
+
+    canvas.addEventListener('keydown', (e) => {
+      const len = inaPowerTrendHistory.length;
+      if (len < 2) return;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        inaAreaHoverIdx = inaAreaHoverIdx === null ? len - 1 : Math.max(0, inaAreaHoverIdx - 1);
+        drawInaPowerAreaChart();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        inaAreaHoverIdx = inaAreaHoverIdx === null ? len - 1 : Math.min(len - 1, inaAreaHoverIdx + 1);
+        drawInaPowerAreaChart();
+      } else if (e.key === 'Escape') {
+        inaAreaHoverIdx = null;
+        drawInaPowerAreaChart();
+      }
+    });
+
+    canvas.addEventListener('blur', () => {
+      if (inaAreaHoverIdx !== null) {
+        inaAreaHoverIdx = null;
+        drawInaPowerAreaChart();
+      }
+    });
+
+    const wrap = document.getElementById('inaPowerChartWrap');
+    if (wrap && typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => {
+        if (activeViewName === 'live') scheduleInaAreaChartDraw();
+      });
+      ro.observe(wrap);
+    }
+    window.addEventListener('resize', () => {
+      if (activeViewName === 'live') scheduleInaAreaChartDraw();
+    });
+  }
+
+  // 3. Collapsible Technical Details Accordion
+  const accBtn = document.getElementById('btnInaDetailsToggle');
+  const accBody = document.getElementById('inaDetailsBody');
+  if (accBtn && accBody) {
+    accBtn.addEventListener('click', () => {
+      const nextOpen = accBody.hidden;
+      accBody.hidden = !nextOpen;
+      accBtn.setAttribute('aria-expanded', String(nextOpen));
+      if (nextOpen) {
+        requestAnimationFrame(() => drawUpsPowerChart());
+      }
+    });
+  }
+
+  // 4. Unified Accessible Plain-Indonesian Info Popover (Zero Viewport Clipping)
+  let pop = document.getElementById('inaInfoPopover');
+  if (!pop) {
+    pop = document.createElement('div');
+    pop.id = 'inaInfoPopover';
+    pop.className = 'ina-info-popover';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-modal', 'false');
+    pop.hidden = true;
+    document.body.appendChild(pop);
+  }
+
+  let activeBtn = null;
+  let pinnedByClick = false;
+  let closeTimer = 0;
+
+  const hidePopover = () => {
+    clearTimeout(closeTimer);
+    if (activeBtn) {
+      activeBtn.setAttribute('aria-expanded', 'false');
+      activeBtn = null;
+    }
+    pinnedByClick = false;
+    pop.classList.remove('is-open');
+    pop.hidden = true;
+  };
+
+  const scheduleHide = () => {
+    if (pinnedByClick) return;
+    clearTimeout(closeTimer);
+    closeTimer = setTimeout(hidePopover, 150);
+  };
+
+  const showPopover = (btn, pin) => {
+    const key = btn.dataset.help;
+    const item = INA_HELP_CATALOG[key];
+    if (!item) return;
+    clearTimeout(closeTimer);
+    if (activeBtn && activeBtn !== btn) {
+      activeBtn.setAttribute('aria-expanded', 'false');
+    }
+    activeBtn = btn;
+    pinnedByClick = !!pin;
+    btn.setAttribute('aria-expanded', 'true');
+
+    pop.innerHTML = [
+      `<div class="ina-pop-head"><span class="ina-pop-title">${item.title}</span><button type="button" class="ina-pop-close" aria-label="Tutup penjelasan">×</button></div>`,
+      `<p class="ina-pop-desc">${item.desc}</p>`,
+      `<div class="ina-pop-range"><strong>Rentang Normal:</strong> ${item.range}</div>`
+    ].join('');
+
+    const closeBtn = pop.querySelector('.ina-pop-close');
+    if (closeBtn) closeBtn.addEventListener('click', hidePopover);
+
+    pop.hidden = false;
+    const rect = btn.getBoundingClientRect();
+    const popW = pop.offsetWidth || 290;
+    const popH = pop.offsetHeight || 130;
+    const margin = 12;
+    let left = rect.left + rect.width / 2 - popW / 2;
+    left = Math.max(margin, Math.min(window.innerWidth - popW - margin, left));
+    let top = rect.top - popH - 10;
+    if (top < margin) {
+      top = Math.min(window.innerHeight - popH - margin, rect.bottom + 10);
+    }
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+    requestAnimationFrame(() => pop.classList.add('is-open'));
+  };
+
+  pop.addEventListener('mouseenter', () => clearTimeout(closeTimer));
+  pop.addEventListener('mouseleave', scheduleHide);
+
+  document.querySelectorAll('.ina-info-btn[data-help]').forEach((btn) => {
+    btn.setAttribute('aria-expanded', 'false');
+    btn.addEventListener('mouseenter', () => {
+      if (!pinnedByClick) showPopover(btn, false);
+    });
+    btn.addEventListener('mouseleave', scheduleHide);
+    btn.addEventListener('focus', () => {
+      if (!pinnedByClick) showPopover(btn, false);
+    });
+    btn.addEventListener('blur', () => {
+      if (!pinnedByClick) scheduleHide();
+    });
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (activeBtn === btn && pinnedByClick) {
+        hidePopover();
+      } else {
+        showPopover(btn, true);
+      }
+    });
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!activeBtn) return;
+    if (pop.contains(e.target) || activeBtn.contains(e.target)) return;
+    hidePopover();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && activeBtn) {
+      const btnToFocus = activeBtn;
+      hidePopover();
+      btnToFocus.focus();
+    }
+  });
+
+  window.addEventListener('scroll', () => {
+    if (activeBtn) hidePopover();
+  }, true);
+
+  drawInaPowerAreaChart();
+}
+
+initInaPowerCardInteractions();
+
+

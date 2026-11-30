@@ -1,14 +1,14 @@
 // ============================================================================
-// ESP32 Solar-Tracker Sensor & Servo MG995 Rig — Single-File Firmware v0.5.1
-// Features: LDR1/2 + DS1307 RTC + MG995 Soft-Start/Slew + Brownout Safe-Lock + Captive Portal WiFi
-//           + Persistent Saved WiFi (NVS) + Low-Latency MQTT TLS + AI Logs
+// ESP32 Solar-Tracker Sensor & Servo MG996R Rig — Single-File Firmware v0.7.0-dual-ina-xl4015
+// Features: LDR1(Timur)/LDR2(Barat) + DS1307 RTC + Dual INA219 (0x40 Load / 0x41 PV)
+//           + Dual XL4015 (#1 ~6.5V Servo, #2 ~17.0V PV Clamp) + UPS 5V ADC (GPIO32/33)
+//           + MG996R Soft-Start/Slew + Brownout Safe-Lock + Captive Portal WiFi + MQTT TLS + NOAA Astro
 // Board: NodeMCU-32S / esp32dev on GOOUUU ESP32-S 38-Pin V4 Expansion Board
-// LDR1 AO -> GPIO34 (3.3V!) | LDR2 AO -> GPIO35 (3.3V!)
-// DS1307/DS3231 RTC -> SDA=21, SCL=22
-// Servo MG995 PWM -> GPIO18 (VCC -> 5V >=2A rail, GND -> GND shared with ESP32)
-// NOTE: MG995 start/stall current 1.2-2.5 A. If it shares the ESP32 5V rail with a
-//       weak USB source, the 3.3V regulator dips -> BROWNOUT reset. Firmware mitigates
-//       (soft-start, arm delay, brownout safe-lock) but cannot create missing current.
+// LDR1 (Timur / 15 deg) AO -> GPIO34 (3.3V!) | LDR2 (Barat / 165 deg) AO -> GPIO35 (3.3V!)
+// I2C Bus (SDA=21, SCL=22): DS1307 RTC (0x68), AT24C32 (0x50), INA219 #1 Load (0x40), INA219 #2 PV (0x41, A0)
+// Servo MG996R PWM -> GPIO18 (VCC -> XL4015 #1 ~6.5V ±0.3V, GND -> Common GND shared with ESP32)
+// NOTE: MG996R start/stall current 1.2-2.5 A. Powered via XL4015 #1 from SCC 12V LOAD
+//       while ESP32 runs isolated on QF-M6001-2 UPS 5V USB-C (prevents BROWNOUT reset).
 // ============================================================================
 
 #include <Arduino.h>
@@ -67,15 +67,17 @@
 // 1. Hardware Pins & Configuration Constants
 // ============================================================================
 namespace Config {
-constexpr const char* FIRMWARE_VERSION = "0.5.9-physics-opt";
+constexpr const char* FIRMWARE_VERSION = "0.7.0-dual-ina-xl4015";
 constexpr const char* PROJECT_NAME     = "Solar Tracker ESP32 + Optical & Solar Physics";
 
-constexpr uint8_t PIN_LDR1_AO   = 34; // ADC1_CH6 (input-only, WiFi-safe)
-constexpr uint8_t PIN_LDR2_AO   = 35; // ADC1_CH7 (input-only, WiFi-safe)
-constexpr uint8_t PIN_I2C_SDA   = 21; // I2C SDA
-constexpr uint8_t PIN_I2C_SCL   = 22; // I2C SCL
-constexpr uint8_t PIN_SERVO_PWM = 18; // MG995 PWM signal (safe GPIO, non-strapping)
-constexpr uint8_t PIN_BOOT_BTN  = 0;  // Built-in BOOT button (hold 3s -> WiFi Setup)
+constexpr uint8_t PIN_LDR1_AO     = 34; // ADC1_CH6 (input-only, WiFi-safe)
+constexpr uint8_t PIN_LDR2_AO     = 35; // ADC1_CH7 (input-only, WiFi-safe)
+constexpr uint8_t PIN_UPS_BAT_ADC = 32; // ADC1_CH4 (WiFi-safe, 1:1 divider -> UPS 18650 B+)
+constexpr uint8_t PIN_UPS_VIN_ADC = 33; // ADC1_CH5 (WiFi-safe, 1:1 divider -> UPS 5V+ IN USB-C)
+constexpr uint8_t PIN_I2C_SDA     = 21; // I2C SDA
+constexpr uint8_t PIN_I2C_SCL     = 22; // I2C SCL
+constexpr uint8_t PIN_SERVO_PWM   = 18; // MG996R PWM signal (safe GPIO, non-strapping)
+constexpr uint8_t PIN_BOOT_BTN    = 0;  // Built-in BOOT button (hold 3s -> WiFi Setup)
 
 constexpr bool isAdc1Pin(uint8_t pin) {
     return pin == 32 || pin == 33 || pin == 34 || pin == 35 || pin == 36 || pin == 39;
@@ -85,17 +87,23 @@ constexpr bool isForbiddenPin(uint8_t pin) {
 }
 static_assert(isAdc1Pin(PIN_LDR1_AO), "PIN_LDR1_AO harus pin ADC1 ESP32");
 static_assert(isAdc1Pin(PIN_LDR2_AO), "PIN_LDR2_AO harus pin ADC1 ESP32");
+static_assert(isAdc1Pin(PIN_UPS_BAT_ADC), "PIN_UPS_BAT_ADC harus pin ADC1 ESP32");
+static_assert(isAdc1Pin(PIN_UPS_VIN_ADC), "PIN_UPS_VIN_ADC harus pin ADC1 ESP32");
 static_assert(!isForbiddenPin(PIN_LDR1_AO), "PIN_LDR1_AO dilarang menggunakan pin strapping/flash");
 static_assert(!isForbiddenPin(PIN_LDR2_AO), "PIN_LDR2_AO dilarang menggunakan pin strapping/flash");
+static_assert(!isForbiddenPin(PIN_UPS_BAT_ADC), "PIN_UPS_BAT_ADC dilarang menggunakan pin strapping/flash");
+static_assert(!isForbiddenPin(PIN_UPS_VIN_ADC), "PIN_UPS_VIN_ADC dilarang menggunakan pin strapping/flash");
 static_assert(!isForbiddenPin(PIN_I2C_SDA), "PIN_I2C_SDA dilarang menggunakan pin strapping/flash");
 static_assert(!isForbiddenPin(PIN_I2C_SCL), "PIN_I2C_SCL dilarang menggunakan pin strapping/flash");
 static_assert(!isForbiddenPin(PIN_SERVO_PWM), "PIN_SERVO_PWM dilarang menggunakan pin strapping/flash");
 
 constexpr uint8_t  I2C_ADDR_DS1307   = 0x68;
 constexpr uint8_t  I2C_ADDR_AT24C32  = 0x50;
-constexpr uint8_t  I2C_ADDR_INA219   = 0x40; // INA219 High-Side 12V Shunt (SCC LOAD+ -> XL4015 IN+)
-constexpr float    BATT_USABLE_AH    = 11.0f; // INCOE SA-20 22Ah VRLA @ 50% safe DoD
+constexpr uint8_t  I2C_ADDR_INA219    = 0x40; // INA219 #1 High-Side 12V Load Shunt (SCC LOAD+ -> XL4015 #1 IN+, out ~6.5V servo)
+constexpr uint8_t  I2C_ADDR_INA219_PV = 0x41; // INA219 #2 High-Side PV Shunt (XL4015 #2 OUT+ ~17.0V clamp -> SCC PV+, pad A0 disolder)
+constexpr float    BATT_USABLE_AH     = 11.0f; // INCOE SA-20 22Ah VRLA @ 50% safe DoD
 constexpr uint32_t I2C_CLOCK_HZ      = 100000;
+constexpr uint16_t I2C_TIMEOUT_MS    = 50;    // Prevent stuck SDA/SCL from blocking loop()
 constexpr uint16_t RTC_MIN_YEAR      = 2024;
 constexpr uint16_t RTC_MAX_YEAR      = 2099;
 
@@ -117,7 +125,7 @@ constexpr int      DEADBAND_PCT       = 5;
 constexpr uint16_t GUIDE_MIN_DELTA    = 250;
 constexpr uint32_t GUIDE_WAIT_MS      = 5000;
 
-// MG995 Servo PWM & Smooth 50 Hz Microsecond Ramp Limits
+// MG996R Servo PWM & Smooth 50 Hz Microsecond Ramp Limits
 constexpr uint32_t SERVO_PWM_FREQ_HZ  = 50;
 constexpr uint8_t  SERVO_PWM_RES_BITS = 16;
 constexpr uint32_t SERVO_MIN_PULSE_US = 500;   // 0 deg
@@ -142,12 +150,15 @@ constexpr uint32_t NIGHT_WAKE_SUN_MS  = 10000; // 10 s sustained sunlight -> Aut
 constexpr uint32_t SAMPLE_MS          = 50;    // 20 Hz ADC sampling
 constexpr uint32_t REPORT_MS          = 1000;  // 1 Hz normal telemetry
 constexpr uint32_t REPORT_MOVING_MS   = 500;   // 2 Hz telemetry while servo moves
-constexpr uint32_t WIFI_CONNECT_MS    = 8000;  // Per-network connect timeout at boot
-constexpr uint32_t NET_RETRY_MS       = 5000;  // Non-blocking reconnect interval
-constexpr uint32_t CF_INGEST_MS       = 60000; // Push 1 routine history point / minute to Cloudflare D1
-constexpr uint32_t CF_SPIKE_MIN_MS    = 20000; // Min interval between spike-triggered D1 pushes (20 s, avoids TLS heap churn)
-constexpr int      CF_SPIKE_DELTA_PCT = 12;    // Immediate D1 capture if LDR1/LDR2 jumps >= 12%
-constexpr uint32_t BOOT_HOLD_SETUP_MS = 3000;  // Hold BOOT button 3 s -> Setup Portal
+constexpr uint32_t WIFI_CONNECT_MS        = 9000;  // Per-network connect timeout at boot
+constexpr uint32_t WIFI_RECONNECT_GRACE_MS= 12000; // Wait up to 12 s per STA reconnect attempt for DHCP
+constexpr uint8_t  WIFI_MAX_RETRIES       = 3;     // Retries before saved-WiFi failover -> Setup AP
+constexpr uint32_t NET_RETRY_MS           = 5000;  // Non-blocking reconnect base interval
+constexpr uint32_t MQTT_BACKOFF_MAX_MS    = 30000; // Cap MQTT reconnect backoff to avoid blocking loop()
+constexpr uint32_t CF_INGEST_MS           = 60000; // Push 1 routine history point / minute to Cloudflare D1
+constexpr uint32_t CF_SPIKE_MIN_MS        = 20000; // Min interval between spike-triggered D1 pushes (20 s, avoids TLS heap churn)
+constexpr int      CF_SPIKE_DELTA_PCT     = 12;    // Immediate D1 capture if LDR1/LDR2 jumps >= 12%
+constexpr uint32_t BOOT_HOLD_SETUP_MS     = 3000;  // Hold BOOT button 3 s -> Setup Portal
 
 constexpr const char* SETUP_AP_SSID   = "SolarTracker-Setup";
 constexpr const char* SETUP_AP_PASS   = "solar12345";
@@ -273,7 +284,7 @@ static bool isDatePlausible(uint16_t y, uint8_t m, uint8_t d, uint8_t hh, uint8_
 }
 
 // ============================================================================
-// 3. Global State, LDR Channel & SG90 Servo Controller
+// 3. Global State, LDR Channel & MG996R Servo Controller
 // ============================================================================
 struct SavedWifi {
     char ssid[36];
@@ -801,6 +812,12 @@ static float    gGeoLon         = 106.82f;  // Default Jakarta (E = positive)
 static float    gGeoTz          = 7.0f;     // Default WIB (UTC+7)
 static int      gCosineStepDeg  = 4;        // Lambert cos(4 deg)=99.76% -> saves ~75% servo power
 
+// Dual XL4015 calibrated output voltages (saved in NVS, editable via `buck <xl1V> [xl2V]`)
+// XL4015 #1 (Servo Buck): ~12.6V aki -> ~6.5V (+-0.3V) untuk MG996R
+// XL4015 #2 (PV Clamp, max 36V IN): panel ~25V Voc -> ~17.0V (+-0.5V) agar INA219 #2 (<26V) aman & SCC tetap cas aki 12V
+static float    gXl1OutV        = 6.5f;
+static float    gXl2OutV        = 17.0f;
+
 // Live Astronomical & Control Physics diagnostics
 static float    gAstroElevDeg   = 0.0f;     // True solar elevation above horizon (deg)
 static float    gAstroAzDeg     = 90.0f;    // True solar azimuth 0=N, 90=E, 180=S, 270=W (deg)
@@ -842,6 +859,7 @@ struct Ina219Monitor {
     float    minBusV      = 0.0f;   // Lowest 12V bus voltage seen
     float    maxBusV      = 0.0f;   // Highest 12V bus voltage seen
     float    idleBaseV      = 0.0f;   // Idle 12V baseline for 12V rail sag calculation
+    float    idleBaseMa     = 0.0f;   // Idle 12V standby current (mA) when servo PWM is OFF
     float    vocEma         = 0.0f;   // I*R compensated open-circuit voltage EMA for stable VRLA SoC
     float    prevTrendV     = 0.0f;   // 30-second resting voltage trend for dV/dt charge detection
     uint32_t trendTickMs    = 0;
@@ -867,12 +885,14 @@ struct Ina219Monitor {
     float    needFullWh     = 0.0f;   // Estimated Wh needed to reach 100% usable capacity
     bool     isCharging     = false;  // True when CHARGING or FLOAT
     char     lastChgStr[28] = "--";   // Last RTC timestamp (YYYY-MM-DD HH:MM:SS) when charging
-    int      estServo6vMa   = 0;      // Estimated 6V-side MG996R current (mA)
+    int      estServo6vMa   = 0;      // Estimated XL4015 #1 (~6.5V) MG996R current (mA)
     float    estRunH        = 0.0f;   // Estimated remaining runtime (hours @ 50% DoD = 11Ah)
     uint32_t sampleCount    = 0;
     uint32_t lastSampleMs   = 0;
+    uint32_t lastProbeMs    = 0;
     uint32_t lastSaveMs     = 0;
     uint32_t lastWarnMs     = 0;
+    uint8_t  i2cErrStreak   = 0;
     const char* battState   = "OFFLINE"; // CHARGING | FLOAT | NORMAL | LOW | CRITICAL | OFFLINE
 
     static bool writeReg16(uint8_t reg, uint16_t val) {
@@ -900,6 +920,7 @@ struct Ina219Monitor {
         // Cal = 4096 (0x1000) for R100 (0.1 ohm): Current_LSB = 0.1 mA, Power_LSB = 2 mW
         if (!writeReg16(0x05, 0x1000)) { present = false; battState = "OFFLINE"; return false; }
         present = true;
+        i2cErrStreak = 0;
         lastSampleMs = millis();
         lastSaveMs = lastSampleMs;
         return true;
@@ -936,20 +957,38 @@ struct Ina219Monitor {
     void sample(bool servoMoving, bool pwmActive, uint32_t moveCount,
                 uint8_t rtcDay, bool rtcValid, bool sunDetected,
                 uint32_t maxLux, float cosEffPct) {
-        if (!present) return;
-        uint16_t rawShunt = 0, rawBus = 0, rawCurr = 0;
-        if (!readReg16(0x01, &rawShunt) || !readReg16(0x02, &rawBus)) {
-            present = false;
-            battState = "OFFLINE";
+        uint32_t now = millis();
+        if (!present) {
+            // Auto-recover INA219 Load (0x40) every 5s after transient EMI/disconnect
+            if ((now - lastProbeMs) >= 5000UL) {
+                lastProbeMs = now;
+                Wire.beginTransmission(Config::I2C_ADDR_INA219);
+                if (Wire.endTransmission() == 0 && begin()) {
+                    logf(LogLevel::INFO, "I2C", "INA219 Load (0x%02X) pulih/terdeteksi kembali — pengukuran 12V aktif!", Config::I2C_ADDR_INA219);
+                }
+            }
             return;
         }
-        // Re-write cal register safely if INA219 ever brownout-reset on its own
-        (void)writeReg16(0x05, 0x1000);
-        (void)readReg16(0x04, &rawCurr);
+        uint16_t rawShunt = 0, rawBus = 0, rawCurr = 0;
+        if (!readReg16(0x01, &rawShunt) || !readReg16(0x02, &rawBus)) {
+            ++i2cErrStreak;
+            if (i2cErrStreak >= 3) {
+                present = false;
+                battState = "OFFLINE";
+                lastProbeMs = now;
+                logf(LogLevel::WARN, "I2C", "INA219 Load (0x%02X) gagal dibaca 3x berturut-turut — akan auto-probe ulang tiap 5 dtk.", Config::I2C_ADDR_INA219);
+            }
+            return;
+        }
+        i2cErrStreak = 0;
+        // Read current register; only rewrite calibration if INA219 unexpectedly reset its cal register
+        if (readReg16(0x04, &rawCurr) && rawCurr == 0 && abs(static_cast<int16_t>(rawShunt)) >= 30) {
+            (void)writeReg16(0x00, 0x3E67);
+            (void)writeReg16(0x05, 0x1000);
+        }
 
-        uint32_t now = millis();
         float dtH = (lastSampleMs > 0 && now > lastSampleMs) ? (static_cast<float>(now - lastSampleMs) / 3600000.0f) : 0.0f;
-        if (dtH > 0.05f) dtH = 0.0f; // guard against huge jump
+        if (!isfinite(dtH) || dtH > 0.05f || dtH < 0.0f) dtH = 0.0f; // guard against huge jump
         lastSampleMs = now;
 
         // Daily midnight auto-reset via DS1307 RTC
@@ -995,22 +1034,24 @@ struct Ina219Monitor {
         if (fabsf(currentMa) > peakMa) peakMa = fabsf(currentMa);
         if (powerW > peakW) peakW = powerW;
 
-        // 12V rail sag tracking (idle baseline vs active servo move; ignore unplugged cable < 8V!)
+        // 12V rail sag & idle current baseline tracking (idle vs active servo move; ignore unplugged cable < 8V!)
         if (!servoMoving && busV >= 8.0f) {
             idleBaseV = (idleBaseV < 8.0f) ? busV : (idleBaseV * 0.9f + busV * 0.1f);
+            if (!pwmActive) {
+                float absMa = fabsf(currentMa);
+                idleBaseMa = (idleBaseMa <= 0.1f) ? absMa : (idleBaseMa * 0.9f + absMa * 0.1f);
+            }
         } else if (servoMoving && idleBaseV >= 8.0f && busV >= 8.0f) {
             int dropMv = static_cast<int>(roundf((idleBaseV - busV) * 1000.0f));
             if (dropMv > sagMv) sagMv = dropMv;
         }
 
         // Cumulative & daily charge (mAh) & energy (Wh) passed through INA219
-        if (dtH > 0.0f) {
+        if (dtH > 0.0f && isfinite(currentMa) && isfinite(powerW)) {
             float dMah = fabsf(currentMa) * dtH;
             float dWh  = powerW * dtH;
-            totalMah += dMah;
-            totalWh  += dWh;
-            todayMah += dMah;
-            todayWh  += dWh;
+            if (isfinite(dMah) && dMah >= 0.0f) { totalMah += dMah; todayMah += dMah; }
+            if (isfinite(dWh)  && dWh  >= 0.0f) { totalWh  += dWh;  todayWh  += dWh; }
         }
         mwhPerMove = (moveCount > 0) ? ((todayWh * 1000.0f) / static_cast<float>(moveCount)) : 0.0f;
 
@@ -1111,8 +1152,8 @@ struct Ina219Monitor {
             }
         }
 
-        // Estimated 6V-side MG996R current (assuming ~88% XL4015 buck efficiency)
-        estServo6vMa = static_cast<int>(roundf((powerW * 0.88f / 6.0f) * 1000.0f));
+        // Estimated XL4015 #1 servo-rail current (assuming ~88% buck efficiency at calibrated gXl1OutV ~6.5V)
+        estServo6vMa = static_cast<int>(roundf((powerW * 0.88f / fmaxf(4.8f, gXl1OutV)) * 1000.0f));
 
         // Estimated remaining runtime on INCOE SA-20 22Ah (11Ah usable @ 50% DoD)
         float remAh = Config::BATT_USABLE_AH * (static_cast<float>(socPct) / 100.0f);
@@ -1140,12 +1181,194 @@ struct Ina219Monitor {
 static Ina219Monitor gIna;
 
 // ============================================================================
-// 4d. UPS 5V QF-M6001-2 (2x18650) Software Battery & Current Estimator
-//     Note: QF-M6001-2 has no telemetry wire to ESP32 ADC; values are runtime-based
-//     estimates (use 'ups full' after recharging UPS via USB-C to reset to 100%).
+// 4c-2. INA219 High-Side PV Solar Panel Shunt Monitor (0x41 · Plug-and-Play)
+//       Measures Panel Surya -> SCC PV+ directly when connected; falls back
+//       gracefully to optical irradiance + cos(AOI) estimate when absent.
+// ============================================================================
+struct PvIna219Monitor {
+    bool     present      = false;
+    bool     ovf          = false;
+    bool     overVolt     = false;
+    bool     overCurrent  = false;
+    float    busV         = 0.0f;   // Panel Surya voltage (V)
+    float    shuntMv      = 0.0f;   // Shunt voltage across 0.1 ohm R100 (mV)
+    float    currentMa    = 0.0f;   // Live PV current (mA)
+    float    avgMa        = 0.0f;   // Smoothed EMA PV current (mA)
+    float    powerW       = 0.0f;   // Live PV electrical power (W)
+    float    peakMa       = 0.0f;   // Peak PV current captured (mA)
+    float    peakW        = 0.0f;   // Peak PV power captured (W)
+    float    minBusV      = 0.0f;   // Min PV voltage while illuminated (>1V)
+    float    maxBusV      = 0.0f;   // Max PV voltage captured (Voc peak)
+    float    totalMah     = 0.0f;   // Cumulative PV charge (mAh)
+    float    totalWh      = 0.0f;   // Cumulative PV energy (Wh)
+    uint8_t  todayDay     = 0;      // RTC day-of-month for daily midnight reset
+    float    todayMah     = 0.0f;   // Today's PV charge (mAh)
+    float    todayWh      = 0.0f;   // Today's PV energy (Wh)
+    uint32_t sampleCount  = 0;
+    uint32_t lastSampleMs = 0;
+    uint32_t lastProbeMs  = 0;
+    uint32_t lastWarnMs   = 0;
+    uint8_t  i2cErrStreak = 0;
+    const char* pvState   = "OFFLINE"; // PRODUCING | OPEN_CIRCUIT | LOW_LIGHT | NIGHT_CUTOFF | OFFLINE
+
+    static bool writeReg16(uint8_t reg, uint16_t val) {
+        Wire.beginTransmission(Config::I2C_ADDR_INA219_PV);
+        Wire.write(reg);
+        Wire.write(static_cast<uint8_t>((val >> 8) & 0xFF));
+        Wire.write(static_cast<uint8_t>(val & 0xFF));
+        return (Wire.endTransmission() == 0);
+    }
+
+    static bool readReg16(uint8_t reg, uint16_t* out) {
+        Wire.beginTransmission(Config::I2C_ADDR_INA219_PV);
+        Wire.write(reg);
+        if (Wire.endTransmission() != 0) return false;
+        if (Wire.requestFrom(static_cast<int>(Config::I2C_ADDR_INA219_PV), 2) != 2) return false;
+        uint16_t hi = static_cast<uint16_t>(Wire.read());
+        uint16_t lo = static_cast<uint16_t>(Wire.read());
+        *out = static_cast<uint16_t>((hi << 8) | lo);
+        return true;
+    }
+
+    bool begin() {
+        // 32V bus range (26V chip safe max), +-320mV shunt, 12-bit 16-sample avg
+        if (!writeReg16(0x00, 0x3E67)) { present = false; pvState = "OFFLINE"; return false; }
+        // Cal = 4096 (0x1000) for R100 (0.1 ohm)
+        if (!writeReg16(0x05, 0x1000)) { present = false; pvState = "OFFLINE"; return false; }
+        present = true;
+        i2cErrStreak = 0;
+        lastSampleMs = millis();
+        pvState = "LOW_LIGHT";
+        return true;
+    }
+
+    void resetCounters() {
+        totalMah = 0.0f;
+        totalWh  = 0.0f;
+        todayMah = 0.0f;
+        todayWh  = 0.0f;
+        peakMa   = 0.0f;
+        peakW    = 0.0f;
+        minBusV  = busV;
+        maxBusV  = busV;
+        sampleCount = 0;
+    }
+
+    void sample(uint8_t rtcDay, bool rtcValid) {
+        uint32_t now = millis();
+        if (!present) {
+            // Non-blocking hot-detect every 5s in case PV INA219 is plugged in at runtime
+            if ((now - lastProbeMs) >= 5000UL) {
+                lastProbeMs = now;
+                Wire.beginTransmission(Config::I2C_ADDR_INA219_PV);
+                if (Wire.endTransmission() == 0 && begin()) {
+                    logf(LogLevel::INFO, "I2C", "INA219 PV (0x%02X) terdeteksi aktif — pengukuran panel surya nyata dimulai!", Config::I2C_ADDR_INA219_PV);
+                }
+            }
+            return;
+        }
+
+        uint16_t rawShunt = 0, rawBus = 0, rawCurr = 0;
+        if (!readReg16(0x01, &rawShunt) || !readReg16(0x02, &rawBus)) {
+            ++i2cErrStreak;
+            if (i2cErrStreak >= 3) {
+                present = false;
+                busV = 0.0f;
+                shuntMv = 0.0f;
+                currentMa = 0.0f;
+                powerW = 0.0f;
+                avgMa = 0.0f;
+                ovf = false;
+                pvState = "OFFLINE";
+                lastProbeMs = now;
+            }
+            return;
+        }
+        i2cErrStreak = 0;
+        if (readReg16(0x04, &rawCurr) && rawCurr == 0 && abs(static_cast<int16_t>(rawShunt)) >= 30) {
+            (void)writeReg16(0x00, 0x3E67);
+            (void)writeReg16(0x05, 0x1000);
+        }
+
+        float dtH = (lastSampleMs > 0 && now > lastSampleMs) ? (static_cast<float>(now - lastSampleMs) / 3600000.0f) : 0.0f;
+        if (!isfinite(dtH) || dtH > 0.05f || dtH < 0.0f) dtH = 0.0f;
+        lastSampleMs = now;
+
+        if (rtcValid && rtcDay >= 1 && rtcDay <= 31) {
+            if (todayDay == 0) {
+                todayDay = rtcDay;
+            } else if (rtcDay != todayDay) {
+                todayDay = rtcDay;
+                todayMah = 0.0f;
+                todayWh  = 0.0f;
+                logf(LogLevel::INFO, "PWR", "Reset statistik harian INA219 PV otomatis (tanggal %u).", static_cast<unsigned>(rtcDay));
+            }
+        }
+
+        ovf     = (rawBus & 0x0001) != 0;
+        busV    = static_cast<float>(rawBus >> 3) * 0.004f;
+        shuntMv = static_cast<float>(static_cast<int16_t>(rawShunt)) * 0.01f;
+
+        if (busV < 1.0f) {
+            shuntMv   = 0.0f;
+            currentMa = 0.0f;
+            powerW    = 0.0f;
+            avgMa     = 0.0f;
+            ovf       = false;
+            pvState   = "NIGHT_CUTOFF";
+        } else {
+            // Absolute magnitude tolerates either wiring polarity on PV+ shunt
+            currentMa = fabsf(shuntMv * 10.0f);
+            if (currentMa < 1.5f) currentMa = 0.0f;
+            powerW = busV * currentMa / 1000.0f;
+            if (minBusV < 1.0f || busV < minBusV) minBusV = busV;
+            if (busV > maxBusV) maxBusV = busV;
+            avgMa = (sampleCount == 0 || avgMa <= 0.1f) ? currentMa : ((avgMa * 0.85f) + (currentMa * 0.15f));
+
+            if (busV >= 5.0f && currentMa >= 15.0f) pvState = "PRODUCING";
+            else if (busV >= 15.0f && currentMa < 15.0f) pvState = "OPEN_CIRCUIT";
+            else pvState = "LOW_LIGHT";
+        }
+        ++sampleCount;
+
+        if (currentMa > peakMa) peakMa = currentMa;
+        if (powerW > peakW) peakW = powerW;
+
+        if (dtH > 0.0f && powerW > 0.0f) {
+            float dMah = currentMa * dtH;
+            float dWh  = powerW * dtH;
+            totalMah += dMah;
+            totalWh  += dWh;
+            todayMah += dMah;
+            todayWh  += dWh;
+        }
+
+        overVolt    = (busV > 24.5f);
+        overCurrent = (currentMa > 3100.0f);
+        if ((overVolt || overCurrent) && (now - lastWarnMs) >= 10000UL) {
+            lastWarnMs = now;
+            if (overVolt) logf(LogLevel::ERROR, "PWR", "INA219 PV OVERVOLTAGE! %.2f V mendekati batas 26V — turunkan trimpot XL4015 #2 ke ~%.1fV!", busV, gXl2OutV);
+            else logf(LogLevel::ERROR, "PWR", "INA219 PV OVERCURRENT! %.0f mA mendekati batas 3.2A shunt R100!", currentMa);
+        }
+    }
+};
+static PvIna219Monitor gPvIna;
+
+// ============================================================================
+// 4d. UPS 5V QF-M6001-2 (2x18650) Auto-Detect ADC Voltage + Software Estimator
+//     Matches 3D rig Stage c6 (ups_sense):
+//       - GPIO32 (ADC1_CH4): 1:1 divider (2x 10k) -> UPS 18650 B+ (3.0..4.2V)
+//       - GPIO33 (ADC1_CH5): 1:1 divider (2x 10k) -> UPS 5V+ IN USB-C (~5V)
+//     Auto-detects stable divider presence; safely falls back to runtime
+//     software estimation on Stage c1-c5 rigs without divider wiring.
 // ============================================================================
 struct UpsEstimator {
     static constexpr float CAP_CELL_MAH = 4400.0f; // 2x 18650 parallel (~2200mAh each @ 3.7V)
+    static constexpr float DIV_RATIO    = 2.0f;    // 10k / 10k 1:1 resistor divider
+    bool     hwDetected   = false;                 // True when GPIO32 divider reads stable 18650 voltage
+    bool     charging     = false;                 // True when GPIO33 divider reads >= 4.1V USB-C input
+    float    batV         = 0.0f;                  // Measured 18650 cell voltage (V) when hwDetected
+    float    vinV         = 0.0f;                  // Measured UPS 5V USB-C input (V) when wired
     float    usedCellMah  = 0.0f;
     int      estMa5v      = 145;
     int      pct          = 100;
@@ -1153,11 +1376,53 @@ struct UpsEstimator {
     float    remH         = 19.0f;
     char     lastFullStr[28] = "--";
     uint32_t lastTickMs   = 0;
+    uint8_t  hwConfirmCnt = 0;
+    uint8_t  hwLossCnt    = 0;
+
+    void begin() {
+        pinMode(Config::PIN_UPS_BAT_ADC, INPUT);
+        pinMode(Config::PIN_UPS_VIN_ADC, INPUT);
+        analogSetPinAttenuation(Config::PIN_UPS_BAT_ADC, ADC_11db);
+        analogSetPinAttenuation(Config::PIN_UPS_VIN_ADC, ADC_11db);
+    }
+
+    static uint16_t readPinMvFiltered(uint8_t pin, uint16_t* outSpreadMv) {
+        uint16_t s[32];
+        for (size_t i = 0; i < 32; ++i) {
+            uint32_t mv = analogReadMilliVolts(pin);
+            s[i] = static_cast<uint16_t>(mv > 3300UL ? 3300UL : mv);
+        }
+        for (size_t i = 1; i < 32; ++i) {
+            uint16_t key = s[i];
+            size_t j = i;
+            while (j > 0 && s[j - 1] > key) { s[j] = s[j - 1]; --j; }
+            s[j] = key;
+        }
+        if (outSpreadMv) *outSpreadMv = static_cast<uint16_t>(s[24] - s[8]);
+        uint32_t sum = 0;
+        for (size_t i = 8; i < 24; ++i) sum += s[i];
+        return static_cast<uint16_t>((sum + 8UL) / 16UL);
+    }
+
+    static int estimateLiIon18650Soc(float v, bool isCharging) {
+        // Compensate slight charging polarization rise (~80mV) while USB-C charger is active
+        float vc = isCharging ? (v - 0.08f) : v;
+        if (vc <= 3.00f) return 0;
+        if (vc >= 4.18f) return 100;
+        if (vc < 3.30f) return static_cast<int>(roundf((vc - 3.00f) / 0.30f * 10.0f));
+        if (vc < 3.55f) return 10 + static_cast<int>(roundf((vc - 3.30f) / 0.25f * 15.0f));
+        if (vc < 3.70f) return 25 + static_cast<int>(roundf((vc - 3.55f) / 0.15f * 25.0f));
+        if (vc < 3.85f) return 50 + static_cast<int>(roundf((vc - 3.70f) / 0.15f * 20.0f));
+        if (vc < 4.00f) return 70 + static_cast<int>(roundf((vc - 3.85f) / 0.15f * 15.0f));
+        return 85 + static_cast<int>(roundf((vc - 4.00f) / 0.18f * 15.0f));
+    }
 
     void markFull(bool rtcValid) {
         usedCellMah = 0.0f;
-        pct = 100;
-        needFullPct = 0;
+        if (!hwDetected) {
+            pct = 100;
+            needFullPct = 0;
+        }
         if (rtcValid) {
             snprintf(lastFullStr, sizeof(lastFullStr), "%04u-%02u-%02u %02u:%02u:%02u",
                      static_cast<unsigned>(gRtcY), static_cast<unsigned>(gRtcMo),
@@ -1166,24 +1431,83 @@ struct UpsEstimator {
         }
     }
 
-    void update(uint32_t now, bool wifiOk, bool setupMode) {
+    void update(uint32_t now, bool wifiOk, bool setupMode, bool rtcValid = false) {
         estMa5v = setupMode ? 175 : (wifiOk ? 145 : 85);
         // Convert 5V draw to 3.7V cell draw assuming ~85% boost efficiency
         float cellMa = static_cast<float>(estMa5v) * (5.0f / 3.7f) / 0.85f;
+        float dtH = 0.0f;
         if (lastTickMs > 0 && now > lastTickMs) {
-            float dtH = static_cast<float>(now - lastTickMs) / 3600000.0f;
-            if (dtH > 0.0f && dtH < 0.05f) {
+            dtH = static_cast<float>(now - lastTickMs) / 3600000.0f;
+            if (!isfinite(dtH) || dtH < 0.0f || dtH >= 0.05f) dtH = 0.0f;
+        }
+        lastTickMs = now;
+
+        // Sample GPIO32 (UPS B+ / 2) and GPIO33 (UPS 5V IN / 2) with floating-pin noise rejection
+        uint16_t batSpread = 0, vinSpread = 0;
+        uint16_t batPinMv = readPinMvFiltered(Config::PIN_UPS_BAT_ADC, &batSpread);
+        uint16_t vinPinMv = readPinMvFiltered(Config::PIN_UPS_VIN_ADC, &vinSpread);
+
+        bool batPlausible = (batPinMv >= 1300U && batPinMv <= 2250U && batSpread <= 90U);
+        if (batPlausible) {
+            hwLossCnt = 0;
+            if (hwConfirmCnt < 3) ++hwConfirmCnt;
+            float instBatV = (static_cast<float>(batPinMv) / 1000.0f) * DIV_RATIO;
+            batV = (batV < 2.0f) ? instBatV : (batV * 0.80f + instBatV * 0.20f);
+            if (!hwDetected && hwConfirmCnt >= 3) {
+                hwDetected = true;
+                logf(LogLevel::INFO, "UPS", "Sensor pembagi tegangan UPS (GPIO32/33) terdeteksi! B+=%.2fV", batV);
+            }
+        } else {
+            hwConfirmCnt = 0;
+            if (hwDetected) {
+                ++hwLossCnt;
+                if (hwLossCnt >= 5) {
+                    hwDetected = false;
+                    batV = 0.0f;
+                    vinV = 0.0f;
+                    charging = false;
+                    logf(LogLevel::WARN, "UPS", "Sinyal divider UPS GPIO32 hilang -> kembali ke estimasi software.");
+                }
+            } else {
+                batV = 0.0f;
+            }
+        }
+
+        bool vinPlausible = (vinPinMv >= 2050U && vinPinMv <= 2950U && vinSpread <= 120U);
+        if (hwDetected && vinSpread <= 120U) {
+            float instVinV = (static_cast<float>(vinPinMv) / 1000.0f) * DIV_RATIO;
+            vinV = (vinV < 0.5f || instVinV < 2.0f) ? instVinV : (vinV * 0.75f + instVinV * 0.25f);
+            charging = (vinPlausible && vinV >= 4.10f);
+        } else {
+            if (!hwDetected || vinSpread > 120U) vinV = 0.0f;
+            charging = false;
+        }
+
+        if (hwDetected) {
+            pct = estimateLiIon18650Soc(batV, charging);
+            if (pct < 0) pct = 0;
+            if (pct > 100) pct = 100;
+            usedCellMah = CAP_CELL_MAH * (static_cast<float>(100 - pct) / 100.0f);
+            if (charging && pct >= 99 && rtcValid) {
+                snprintf(lastFullStr, sizeof(lastFullStr), "%04u-%02u-%02u %02u:%02u:%02u",
+                         static_cast<unsigned>(gRtcY), static_cast<unsigned>(gRtcMo),
+                         static_cast<unsigned>(gRtcD), static_cast<unsigned>(gRtcH),
+                         static_cast<unsigned>(gRtcMi), static_cast<unsigned>(gRtcS));
+            }
+        } else {
+            if (dtH > 0.0f) {
                 usedCellMah += cellMa * dtH;
                 if (usedCellMah > CAP_CELL_MAH) usedCellMah = CAP_CELL_MAH;
             }
+            float remMahEst = CAP_CELL_MAH - usedCellMah;
+            if (remMahEst < 0.0f) remMahEst = 0.0f;
+            pct = static_cast<int>(roundf((remMahEst / CAP_CELL_MAH) * 100.0f));
+            if (pct < 0) pct = 0;
+            if (pct > 100) pct = 100;
         }
-        lastTickMs = now;
-        float remMah = CAP_CELL_MAH - usedCellMah;
-        if (remMah < 0.0f) remMah = 0.0f;
-        pct = static_cast<int>(roundf((remMah / CAP_CELL_MAH) * 100.0f));
-        if (pct < 0) pct = 0;
-        if (pct > 100) pct = 100;
+
         needFullPct = 100 - pct;
+        float remMah = CAP_CELL_MAH * (static_cast<float>(pct) / 100.0f);
         remH = (cellMa > 1.0f) ? (remMah / cellMa) : 0.0f;
     }
 };
@@ -1285,6 +1609,9 @@ static void logf(LogLevel lvl, const char* tag, const char* fmt, ...) {
 static uint8_t  gLastWifiDiscReason = 0;
 static uint8_t  gWifiRetryCount     = 0;
 static uint8_t  gWifiFailoverCycles = 0;
+static uint32_t gWifiLastAttemptMs  = 0;
+static uint32_t gMqttNextRetryMs    = 0;
+static uint32_t gMqttBackoffMs      = Config::NET_RETRY_MS;
 static uint32_t gLastSetupRetryMs   = 0;
 
 static const char* wifiReasonToString(uint8_t r) {
@@ -1308,10 +1635,15 @@ static void onWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
     if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
         gWifiRetryCount = 0;
         gWifiFailoverCycles = 0;
+        gWifiLastAttemptMs = 0;
         gLastWifiDiscReason = 0;
+        gMqttBackoffMs = Config::NET_RETRY_MS;
+        gMqttNextRetryMs = 0;
         logf(LogLevel::INFO, "WIFI", "GOT_IP=%s GW=%s RSSI=%d dBm CH=%ld",
              WiFi.localIP().toString().c_str(), WiFi.gatewayIP().toString().c_str(),
              WiFi.RSSI(), static_cast<long>(WiFi.channel()));
+    } else if (event == ARDUINO_EVENT_WIFI_STA_LOST_IP) {
+        logf(LogLevel::WARN, "WIFI", "LOST_IP (DHCP lease hilang, akan mencoba pulih otomatis)");
     } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
         ++gWifiDiscCount;
         gLastWifiDiscReason = info.wifi_sta_disconnected.reason;
@@ -1411,6 +1743,7 @@ static void scanI2c() {
     gRtcPresent = false;
     gEepromPresent = false;
     gIna.present = false;
+    gPvIna.present = false;
     uint8_t count = 0;
     logf(LogLevel::INFO, "I2C", "Memindai bus I2C (SDA=%u, SCL=%u)...", Config::PIN_I2C_SDA, Config::PIN_I2C_SCL);
     for (uint8_t a = 1; a < 127; ++a) {
@@ -1424,7 +1757,11 @@ static void scanI2c() {
                 logf(LogLevel::INFO, "I2C", "Ditemukan 0x%02X (AT24C32 EEPROM)", a);
             } else if (a == Config::I2C_ADDR_INA219) {
                 if (gIna.begin()) {
-                    logf(LogLevel::INFO, "I2C", "Ditemukan 0x%02X (INA219 12V Shunt 0.1ohm)", a);
+                    logf(LogLevel::INFO, "I2C", "Ditemukan 0x%02X (INA219 Load 12V Shunt 0.1ohm)", a);
+                }
+            } else if (a == Config::I2C_ADDR_INA219_PV) {
+                if (gPvIna.begin()) {
+                    logf(LogLevel::INFO, "I2C", "Ditemukan 0x%02X (INA219 PV Panel Surya Shunt 0.1ohm)", a);
                 }
             } else {
                 logf(LogLevel::INFO, "I2C", "Ditemukan perangkat di 0x%02X", a);
@@ -1498,6 +1835,10 @@ static void loadCalAndCounters() {
         gCosineStepDeg = gPrefs.getInt("cos_stp", 4);
         if (gCosineStepDeg < 1) gCosineStepDeg = 1;
         if (gCosineStepDeg > 15) gCosineStepDeg = 15;
+        gXl1OutV       = gPrefs.getFloat("xl1v", 6.5f);
+        gXl2OutV       = gPrefs.getFloat("xl2v", 17.0f);
+        if (isnan(gXl1OutV) || gXl1OutV < 4.8f || gXl1OutV > 7.2f) gXl1OutV = 6.5f;
+        if (isnan(gXl2OutV) || gXl2OutV < 14.5f || gXl2OutV > 22.0f) gXl2OutV = 17.0f;
         gIna.totalMah       = gPrefs.getFloat("ina_mah", 0.0f);
         gIna.totalWh        = gPrefs.getFloat("ina_wh", 0.0f);
         gIna.todayMah       = gPrefs.getFloat("ina_tmah", 0.0f);
@@ -1522,6 +1863,15 @@ static void loadCalAndCounters() {
         if (isnan(gIna.todayMah) || gIna.todayMah < 0.0f) gIna.todayMah = 0.0f;
         if (isnan(gIna.todayWh)  || gIna.todayWh < 0.0f)  gIna.todayWh  = 0.0f;
         if (isnan(gIna.estSunWh) || gIna.estSunWh < 0.0f) gIna.estSunWh = 0.0f;
+        gPvIna.totalMah = gPrefs.getFloat("pv_mah", 0.0f);
+        gPvIna.totalWh  = gPrefs.getFloat("pv_wh", 0.0f);
+        gPvIna.todayMah = gPrefs.getFloat("pv_tmah", 0.0f);
+        gPvIna.todayWh  = gPrefs.getFloat("pv_twh", 0.0f);
+        gPvIna.todayDay = gPrefs.getUChar("pv_day", 0);
+        if (isnan(gPvIna.totalMah) || gPvIna.totalMah < 0.0f) gPvIna.totalMah = 0.0f;
+        if (isnan(gPvIna.totalWh)  || gPvIna.totalWh < 0.0f)  gPvIna.totalWh  = 0.0f;
+        if (isnan(gPvIna.todayMah) || gPvIna.todayMah < 0.0f) gPvIna.todayMah = 0.0f;
+        if (isnan(gPvIna.todayWh)  || gPvIna.todayWh < 0.0f)  gPvIna.todayWh  = 0.0f;
         uint8_t savedMode = gPrefs.getUChar("srv_mode", static_cast<uint8_t>(ServoMode::AUTO));
         if (savedMode == static_cast<uint8_t>(ServoMode::CLOCK)) gServo.mode = ServoMode::CLOCK;
         else if (savedMode == static_cast<uint8_t>(ServoMode::HYBRID)) gServo.mode = ServoMode::HYBRID;
@@ -1562,6 +1912,8 @@ static void saveCal() {
         gPrefs.putFloat("geo_lon", gGeoLon);
         gPrefs.putFloat("geo_tz", gGeoTz);
         gPrefs.putInt("cos_stp", gCosineStepDeg);
+        gPrefs.putFloat("xl1v", gXl1OutV);
+        gPrefs.putFloat("xl2v", gXl2OutV);
         gPrefs.putFloat("ina_mah", gIna.totalMah);
         gPrefs.putFloat("ina_wh", gIna.totalWh);
         gPrefs.putFloat("ina_tmah", gIna.todayMah);
@@ -1570,6 +1922,11 @@ static void saveCal() {
         gPrefs.putUInt("ina_chg", gIna.chargeSecToday);
         gPrefs.putFloat("ina_swh", gIna.estSunWh);
         gPrefs.putString("ina_lchg", gIna.lastChgStr);
+        gPrefs.putFloat("pv_mah", gPvIna.totalMah);
+        gPrefs.putFloat("pv_wh", gPvIna.totalWh);
+        gPrefs.putFloat("pv_tmah", gPvIna.todayMah);
+        gPrefs.putFloat("pv_twh", gPvIna.todayWh);
+        gPrefs.putUChar("pv_day", gPvIna.todayDay);
         gPrefs.putFloat("ups_used", gUps.usedCellMah);
         gPrefs.putString("ups_lful", gUps.lastFullStr);
         if (gServo.mode != ServoMode::MANUAL) {
@@ -1718,10 +2075,10 @@ static void startGuidedTest() {
     gGuideStartMs = millis();
     if (gGuideIndoorMode1) {
         snprintf(gGuidePrompt, sizeof(gGuidePrompt),
-                 "LANGKAH 1/4: Ruangan redup (raw=%u) -> SOROT LDR1 dengan senter HP selama 5 detik!", gBase1);
+                 "LANGKAH 1/4: Ruangan redup (raw=%u) -> SOROT LDR1 (Timur) dengan senter HP selama 5 detik!", gBase1);
     } else {
         snprintf(gGuidePrompt, sizeof(gGuidePrompt),
-                 "LANGKAH 1/4: TUTUP LDR1 rapat dengan tangan selama 5 detik (awal raw=%u)", gBase1);
+                 "LANGKAH 1/4: TUTUP LDR1 (Timur) rapat dengan tangan selama 5 detik (awal raw=%u)", gBase1);
     }
     logf(LogLevel::INFO, "GUIDE", "%s", gGuidePrompt);
 }
@@ -1739,13 +2096,13 @@ static void updateGuidedTest() {
             else                   { gBright1 = gBase1; gDark1 = gMeas1; }
             gBih1 = (gBright1 >= gDark1);
         }
-        logf(LogLevel::INFO, "GUIDE", "Hasil LDR1: awal=%u akhir=%u delta=%ld -> %s (bih=%s)",
+        logf(LogLevel::INFO, "GUIDE", "Hasil LDR1 (Timur): awal=%u akhir=%u delta=%ld -> %s (bih=%s)",
              gBase1, gMeas1, static_cast<long>(d), gPass1 ? "PASS" : "FAIL", gBih1 ? "true" : "false");
         gGuideState = GuidedState::LDR1_REST;
         gGuideStartMs = millis();
         snprintf(gGuidePrompt, sizeof(gGuidePrompt),
-                 gGuideIndoorMode1 ? "LANGKAH 2/4: JAUHKAN senter dari LDR1, tunggu 5 detik..."
-                                   : "LANGKAH 2/4: BUKA LDR1 sekarang, tunggu 5 detik...");
+                 gGuideIndoorMode1 ? "LANGKAH 2/4: JAUHKAN senter dari LDR1 (Timur), tunggu 5 detik..."
+                                   : "LANGKAH 2/4: BUKA LDR1 (Timur) sekarang, tunggu 5 detik...");
         logf(LogLevel::INFO, "GUIDE", "%s", gGuidePrompt);
     } else if (gGuideState == GuidedState::LDR1_REST) {
         gBase2 = gLdr2.raw;
@@ -1754,10 +2111,10 @@ static void updateGuidedTest() {
         gGuideStartMs = millis();
         if (gGuideIndoorMode2) {
             snprintf(gGuidePrompt, sizeof(gGuidePrompt),
-                     "LANGKAH 3/4: Ruangan redup (raw=%u) -> SOROT LDR2 dengan senter HP selama 5 detik!", gBase2);
+                     "LANGKAH 3/4: Ruangan redup (raw=%u) -> SOROT LDR2 (Barat) dengan senter HP selama 5 detik!", gBase2);
         } else {
             snprintf(gGuidePrompt, sizeof(gGuidePrompt),
-                     "LANGKAH 3/4: TUTUP LDR2 rapat dengan tangan selama 5 detik (awal raw=%u)", gBase2);
+                     "LANGKAH 3/4: TUTUP LDR2 (Barat) rapat dengan tangan selama 5 detik (awal raw=%u)", gBase2);
         }
         logf(LogLevel::INFO, "GUIDE", "%s", gGuidePrompt);
     } else if (gGuideState == GuidedState::LDR2_STEP) {
@@ -1769,7 +2126,7 @@ static void updateGuidedTest() {
             else                   { gBright2 = gBase2; gDark2 = gMeas2; }
             gBih2 = (gBright2 >= gDark2);
         }
-        logf(LogLevel::INFO, "GUIDE", "Hasil LDR2: awal=%u akhir=%u delta=%ld -> %s (bih=%s)",
+        logf(LogLevel::INFO, "GUIDE", "Hasil LDR2 (Barat): awal=%u akhir=%u delta=%ld -> %s (bih=%s)",
              gBase2, gMeas2, static_cast<long>(d), gPass2 ? "PASS" : "FAIL", gBih2 ? "true" : "false");
         gGuideState = GuidedState::LDR2_REST;
         gGuideStartMs = millis();
@@ -1781,12 +2138,12 @@ static void updateGuidedTest() {
             saveCal();
             gGuideState = GuidedState::DONE_PASS;
             snprintf(gGuidePrompt, sizeof(gGuidePrompt),
-                     "TES TERPANDU BERHASIL! Polaritas disimpan di NVS (LDR1 bih=%s, LDR2 bih=%s).",
+                     "TES TERPANDU BERHASIL! Polaritas disimpan di NVS (LDR1 Timur bih=%s, LDR2 Barat bih=%s).",
                      gBih1 ? "true" : "false", gBih2 ? "true" : "false");
         } else {
             gGuideState = GuidedState::DONE_FAIL;
             snprintf(gGuidePrompt, sizeof(gGuidePrompt),
-                     "TES TERPANDU GAGAL (LDR1=%s, LDR2=%s). Ubah cahaya lebih kontras.",
+                     "TES TERPANDU GAGAL (LDR1 Timur=%s, LDR2 Barat=%s). Ubah cahaya lebih kontras.",
                      gPass1 ? "PASS" : "FAIL", gPass2 ? "PASS" : "FAIL");
         }
         logf(LogLevel::INFO, "GUIDE", "%s", gGuidePrompt);
@@ -1884,8 +2241,13 @@ async function scanWifi(){
     if(!d.nets||!d.nets.length){el.innerHTML='<div class="meta">Tidak ada WiFi ditemukan.</div>';return;}
     for(const n of d.nets){
       const div=document.createElement('div');div.className='item';
-      div.innerHTML=`<div><strong>${n.ssid}</strong></div><div class="meta">${n.rssi} dBm ${n.enc?'🔒':'🔓'}</div>`;
-      div.onclick=()=>{document.getElementById('wSsid').value=n.ssid;document.getElementById('wPass').focus();};
+      const left=document.createElement('div');
+      const strong=document.createElement('strong');strong.textContent=n.ssid;
+      left.appendChild(strong);
+      const meta=document.createElement('div');meta.className='meta';
+      meta.textContent=`${n.rssi} dBm ${n.enc?'🔒':'🔓'}`;
+      div.appendChild(left);div.appendChild(meta);
+      div.addEventListener('click',()=>{document.getElementById('wSsid').value=n.ssid;document.getElementById('wPass').focus();});
       el.appendChild(div);
     }
   }catch{el.innerHTML='<div class="meta">Gagal memindai.</div>';}
@@ -1899,7 +2261,13 @@ async function loadSaved(){
     if(!d.saved||!d.saved.length){el.innerHTML='<div class="meta">Belum ada WiFi tersimpan.</div>';return;}
     for(const s of d.saved){
       const div=document.createElement('div');div.className='item';
-      div.innerHTML=`<div><strong>${s}</strong></div><button class="btn d" style="padding:4px 10px;font-size:12px" onclick="delWifi('${s.replace(/'/g,"\\'")}')">Hapus</button>`;
+      const left=document.createElement('div');
+      const strong=document.createElement('strong');strong.textContent=s;
+      left.appendChild(strong);
+      const btn=document.createElement('button');btn.className='btn d';
+      btn.style.cssText='padding:4px 10px;font-size:12px';btn.textContent='Hapus';
+      btn.addEventListener('click',()=>delWifi(s));
+      div.appendChild(left);div.appendChild(btn);
       el.appendChild(div);
     }
   }catch{}
@@ -1930,9 +2298,10 @@ scanWifi();loadSaved();
 
 static void configureWifiRadio(wifi_mode_t mode) {
     WiFi.persistent(false);
+    WiFi.setHostname("solartracker-esp32");
     WiFi.mode(mode);
     WiFi.setAutoReconnect(mode == WIFI_STA);
-    WiFi.setTxPower(WIFI_POWER_15dBm); // Balanced strong range + stable RF current
+    WiFi.setTxPower(WIFI_POWER_15dBm); // Balanced strong range + stable RF current (prevents 3.3V brownout spikes)
     WiFi.setSleep(false);
 }
 
@@ -1954,7 +2323,7 @@ static bool connectToWifi(const char* ssid, const char* pass, bool isOpen, uint3
     if (!ssid || strlen(ssid) == 0) return false;
     logf(LogLevel::INFO, "WIFI", "Mencoba konek ke '%s' (%s)...", ssid, isOpen ? "OPEN/tanpa password" : "terenkripsi");
     WiFi.disconnect(false);
-    delay(60);
+    delay(80);
     if (isOpen || !pass || strlen(pass) == 0) {
         WiFi.begin(ssid);
     } else {
@@ -1962,10 +2331,15 @@ static bool connectToWifi(const char* ssid, const char* pass, bool isOpen, uint3
     }
     uint32_t t0 = millis();
     while (WiFi.status() != WL_CONNECTED && (millis() - t0) < timeoutMs) {
-        delay(100);
+        delay(50);
+        yield();
     }
     if (WiFi.status() == WL_CONNECTED) {
         gWifiRetryCount = 0;
+        gWifiFailoverCycles = 0;
+        gWifiLastAttemptMs = 0;
+        gMqttBackoffMs = Config::NET_RETRY_MS;
+        gMqttNextRetryMs = 0;
         strncpy(gActiveWifiSsid, ssid, sizeof(gActiveWifiSsid) - 1);
         gActiveWifiSsid[sizeof(gActiveWifiSsid) - 1] = '\0';
         strncpy(gActiveWifiPass, (pass && !isOpen) ? pass : "", sizeof(gActiveWifiPass) - 1);
@@ -2291,6 +2665,8 @@ static void onMqttMessage(char* topic, byte* payload, unsigned int length) {
 
 static void initMqttClient() {
     if (strlen(gMqttCfg.host) == 0) return;
+    gTlsClient.stop();
+    gPlainClient.stop();
     if (gMqttCfg.port == 1883) {
         gMqtt.setClient(gPlainClient);
     } else {
@@ -2300,9 +2676,9 @@ static void initMqttClient() {
         gMqtt.setClient(gTlsClient);
     }
     gMqtt.setServer(gMqttCfg.host, gMqttCfg.port);
-    gMqtt.setBufferSize(2560);
-    gMqtt.setSocketTimeout(5);
-    gMqtt.setKeepAlive(15);
+    gMqtt.setBufferSize(4096);
+    gMqtt.setSocketTimeout(4);
+    gMqtt.setKeepAlive(20);
     gMqtt.setCallback(onMqttMessage);
 }
 
@@ -2313,23 +2689,53 @@ static void ensureNetworkAndMqtt() {
     gLastNetCheckMs = now;
 
     if (WiFi.status() != WL_CONNECTED) {
-        ++gWifiRetryCount;
-        if (strlen(gActiveWifiSsid) > 0 && gWifiRetryCount == 1) {
-            logf(LogLevel::WARN, "WIFI", "WiFi terputus -> 1x coba sambung cepat ke '%s'...", gActiveWifiSsid);
+        if (gMqtt.connected()) gMqtt.disconnect();
+        // Give each STA reconnect attempt a full grace window (12s) for association + DHCP
+        if (gWifiLastAttemptMs > 0 && (now - gWifiLastAttemptMs) < Config::WIFI_RECONNECT_GRACE_MS) {
+            return;
+        }
+        if (strlen(gActiveWifiSsid) > 0 && gWifiRetryCount < Config::WIFI_MAX_RETRIES) {
+            ++gWifiRetryCount;
+            gWifiLastAttemptMs = now;
+            logf(LogLevel::WARN, "WIFI", "WiFi terputus -> coba sambung %u/%u ke '%s' (lastRsn=%u %s)...",
+                 static_cast<unsigned>(gWifiRetryCount), static_cast<unsigned>(Config::WIFI_MAX_RETRIES),
+                 gActiveWifiSsid, static_cast<unsigned>(gLastWifiDiscReason), wifiReasonToString(gLastWifiDiscReason));
+            if (gWifiRetryCount >= 2) {
+                WiFi.disconnect(false);
+                delay(60);
+            }
             if (strlen(gActiveWifiPass) == 0) WiFi.begin(gActiveWifiSsid);
             else WiFi.begin(gActiveWifiSsid, gActiveWifiPass);
-        } else {
-            gWifiRetryCount = 0;
-            logf(LogLevel::WARN, "WIFI", "WiFi diskonek -> langsung aktifkan hotspot '%s'!", Config::SETUP_AP_SSID);
-            startSetupPortal();
+            return;
         }
+        // Exhausted retries on active SSID -> wait for servo idle, then try scanning & failing over to another saved WiFi before AP setup
+        if (gServo.isMoving()) return;
+        if (gWifiFailoverCycles == 0) {
+            ++gWifiFailoverCycles;
+            gWifiRetryCount = 0;
+            gWifiLastAttemptMs = now;
+            logf(LogLevel::WARN, "WIFI", "Gagal pulih ke '%s' -> scan failover ke daftar WiFi tersimpan...", gActiveWifiSsid);
+            if (tryConnectSavedWifis()) {
+                return;
+            }
+        }
+        gWifiRetryCount = 0;
+        gWifiFailoverCycles = 0;
+        gWifiLastAttemptMs = 0;
+        logf(LogLevel::WARN, "WIFI", "Semua WiFi tersimpan tidak terjangkau -> aktifkan hotspot '%s'!", Config::SETUP_AP_SSID);
+        startSetupPortal();
         return;
     }
     gWifiRetryCount = 0;
     gWifiFailoverCycles = 0;
+    gWifiLastAttemptMs = 0;
 
     if (strlen(gMqttCfg.host) == 0) return;
     if (!gMqtt.connected()) {
+        // Never block loop() with a TLS handshake while MG996R servo is actively moving or inside backoff window
+        if (gServo.isMoving()) return;
+        if (gMqttNextRetryMs > 0 && static_cast<int32_t>(now - gMqttNextRetryMs) < 0) return;
+
         initMqttClient();
         char clientId[40];
         snprintf(clientId, sizeof(clientId), "st-%s-%04X", gMqttCfg.dev, static_cast<unsigned>(ESP.getEfuseMac() & 0xFFFF));
@@ -2341,6 +2747,8 @@ static void ensureNetworkAndMqtt() {
         }
         if (ok) {
             ++gMqttReconnCount;
+            gMqttBackoffMs = Config::NET_RETRY_MS;
+            gMqttNextRetryMs = 0;
             gMqtt.publish(gTopicStatus, "online", true);
             gMqtt.subscribe(gTopicCmd, 1);
             // Flush buffered boot logs once so Web UI / AI gets complete boot trace
@@ -2357,7 +2765,14 @@ static void ensureNetworkAndMqtt() {
                  gMqttCfg.host, gMqttCfg.port, gMqttCfg.dev, static_cast<unsigned long>(gMqttReconnCount));
         } else {
             gLastMqttRc = gMqtt.state();
-            logf(LogLevel::WARN, "MQTT", "Gagal konek MQTT (rc=%d), retry 5 dtk...", gLastMqttRc);
+            gTlsClient.stop();
+            gPlainClient.stop();
+            gMqttNextRetryMs = millis() + gMqttBackoffMs;
+            logf(LogLevel::WARN, "MQTT", "Gagal konek MQTT (rc=%d), retry %lu dtk...",
+                 gLastMqttRc, static_cast<unsigned long>(gMqttBackoffMs / 1000UL));
+            gMqttBackoffMs = (gMqttBackoffMs * 2UL > Config::MQTT_BACKOFF_MAX_MS)
+                ? Config::MQTT_BACKOFF_MAX_MS
+                : (gMqttBackoffMs * 2UL);
         }
     }
 }
@@ -2511,7 +2926,7 @@ static SunDiag evaluateSunTracking(bool logTransitions = false) {
                 s.reason = (s.decision == TrackingDecision::LDR1_BRIGHTER) ? "TRACKING_LDR1" : "TRACKING_LDR2";
             }
         }
-    } else if (s.sunDetected) {
+    } else if (s.sunDetected && !gNightParked) {
         if (bothBrightSat) {
             s.state = "SAT_EQUAL";
             s.reason = "BOTH_SATURATED_EQUAL";
@@ -2530,7 +2945,7 @@ static SunDiag evaluateSunTracking(bool logTransitions = false) {
             gPrevSunDetected = s.sunDetected;
             gLastSunLogMs = now;
             if (s.sunDetected) {
-                logf(LogLevel::INFO, "SUN", "Cahaya terdeteksi! LDR1=%d%%(%lulux,exc=%d) LDR2=%d%%(%lulux,exc=%d) adv=%+d thr=%d",
+                logf(LogLevel::INFO, "SUN", "Cahaya terdeteksi! LDR1(Timur)=%d%%(%lulux,exc=%d) LDR2(Barat)=%d%%(%lulux,exc=%d) adv=%+d thr=%d",
                      gLdr1.pct, static_cast<unsigned long>(s.lux1), s.exc1,
                      gLdr2.pct, static_cast<unsigned long>(s.lux2), s.exc2, s.adv, s.thresh);
             } else {
@@ -2867,7 +3282,8 @@ static void publishStructuredTelemetry() {
     doc["heap"]     = ESP.getFreeHeap();
     doc["minHeap"]  = ESP.getMinFreeHeap();
     doc["maxAlloc"] = ESP.getMaxAllocHeap();
-    doc["tempC"]    = static_cast<int>(temperatureRead() * 10.0f) / 10.0f;
+    float tempRaw   = temperatureRead();
+    doc["tempC"]    = isfinite(tempRaw) ? (static_cast<int>(tempRaw * 10.0f) / 10.0f) : 0.0f;
     doc["loopMs"]   = gLoopMaxMs;
     doc["i2cErr"]   = gRtcFails;
     doc["eeprom"]   = gEepromPresent;
@@ -3014,6 +3430,7 @@ static void publishStructuredTelemetry() {
     ji["shuntMv"]= static_cast<int>(roundf(gIna.shuntMv * 10.0f)) / 10.0f;
     ji["ma"]     = static_cast<int>(roundf(gIna.currentMa));
     ji["avgMa"]  = static_cast<int>(roundf(gIna.avgMa));
+    ji["idleMa"] = static_cast<int>(roundf(gIna.idleBaseMa));
     ji["peakMa"] = static_cast<int>(roundf(gIna.peakMa));
     ji["w"]      = static_cast<int>(roundf(gIna.powerW * 100.0f)) / 100.0f;
     ji["peakW"]  = static_cast<int>(roundf(gIna.peakW * 100.0f)) / 100.0f;
@@ -3038,9 +3455,48 @@ static void publishStructuredTelemetry() {
     ji["needPct"]= gIna.needFullPct;
     ji["needWh"] = static_cast<int>(roundf(gIna.needFullWh * 10.0f)) / 10.0f;
     ji["lastChg"]= gIna.lastChgStr;
+    ji["xl1V"]   = static_cast<int>(roundf(gXl1OutV * 100.0f)) / 100.0f;
+
+    float activeSunWh = gPvIna.present ? gPvIna.todayWh : gIna.estSunWh;
+    float netWhToday  = activeSunWh - gIna.todayWh;
+    float effOptPct   = (gPvIna.present && gIna.estSunW >= 0.4f)
+                          ? fminf(150.0f, (gPvIna.powerW / gIna.estSunW) * 100.0f)
+                          : 0.0f;
+    float pvDropV     = (gPvIna.present && gIna.present && gIna.busV >= 5.0f && gPvIna.busV >= 1.0f)
+                          ? (gPvIna.busV - gIna.busV)
+                          : 0.0f;
+    float parPct      = (activeSunWh >= 0.05f)
+                          ? fminf(999.0f, (gIna.todayWh / activeSunWh) * 100.0f)
+                          : 0.0f;
+    JsonObject jpv = doc["pv"].to<JsonObject>();
+    jpv["ok"]      = gPvIna.present;
+    jpv["src"]     = gPvIna.present ? "INA219_0x41" : "EST_OPTIC";
+    jpv["st"]      = gPvIna.present ? gPvIna.pvState : (gSunDiag.sunDetected ? "EST_SUN" : "DARK");
+    jpv["busV"]    = static_cast<int>(roundf((gPvIna.present ? gPvIna.busV : 0.0f) * 100.0f)) / 100.0f;
+    jpv["shuntMv"] = static_cast<int>(roundf((gPvIna.present ? gPvIna.shuntMv : 0.0f) * 10.0f)) / 10.0f;
+    jpv["ma"]      = static_cast<int>(roundf(gPvIna.present ? gPvIna.currentMa : 0.0f));
+    jpv["avgMa"]   = static_cast<int>(roundf(gPvIna.present ? gPvIna.avgMa : 0.0f));
+    jpv["peakMa"]  = static_cast<int>(roundf(gPvIna.present ? gPvIna.peakMa : 0.0f));
+    jpv["w"]       = static_cast<int>(roundf((gPvIna.present ? gPvIna.powerW : gIna.estSunW) * 100.0f)) / 100.0f;
+    jpv["peakW"]   = static_cast<int>(roundf((gPvIna.present ? gPvIna.peakW : 0.0f) * 100.0f)) / 100.0f;
+    jpv["minV"]    = static_cast<int>(roundf((gPvIna.present ? gPvIna.minBusV : 0.0f) * 100.0f)) / 100.0f;
+    jpv["maxV"]    = static_cast<int>(roundf((gPvIna.present ? gPvIna.maxBusV : 0.0f) * 100.0f)) / 100.0f;
+    jpv["mah"]     = static_cast<int>(roundf(gPvIna.totalMah * 10.0f)) / 10.0f;
+    jpv["wh"]      = static_cast<int>(roundf(gPvIna.totalWh * 100.0f)) / 100.0f;
+    jpv["tMah"]    = static_cast<int>(roundf(gPvIna.todayMah * 10.0f)) / 10.0f;
+    jpv["tWh"]     = static_cast<int>(roundf(activeSunWh * 100.0f)) / 100.0f;
+    jpv["netWh"]   = static_cast<int>(roundf(netWhToday * 100.0f)) / 100.0f;
+    jpv["effPct"]  = static_cast<int>(roundf(effOptPct * 10.0f)) / 10.0f;
+    jpv["dropV"]   = static_cast<int>(roundf(pvDropV * 100.0f)) / 100.0f;
+    jpv["parPct"]  = static_cast<int>(roundf(parPct * 10.0f)) / 10.0f;
+    jpv["xl2V"]    = static_cast<int>(roundf(gXl2OutV * 100.0f)) / 100.0f;
 
     JsonObject ju = doc["ups"].to<JsonObject>();
-    ju["est"]      = true;
+    ju["hw"]       = gUps.hwDetected;
+    ju["est"]      = !gUps.hwDetected;
+    ju["batV"]     = static_cast<int>(roundf(gUps.batV * 100.0f)) / 100.0f;
+    ju["vinV"]     = static_cast<int>(roundf(gUps.vinV * 100.0f)) / 100.0f;
+    ju["chg"]      = gUps.charging;
     ju["pct"]      = gUps.pct;
     ju["needPct"]  = gUps.needFullPct;
     ju["ma"]       = gUps.estMa5v;
@@ -3088,6 +3544,11 @@ static void publishStructuredTelemetry() {
         if (gIna.overVolt) faults.add("INA_OVERVOLT");
         if (gIna.ovf) faults.add("INA_SHUNT_OVF");
     }
+    if (gPvIna.present) {
+        if (gPvIna.overVolt) faults.add("PV_OVERVOLT");
+        if (gPvIna.overCurrent) faults.add("PV_OVERCURRENT");
+        if (gPvIna.ovf) faults.add("PV_SHUNT_OVF");
+    }
     if (gLdr1.health == SensorHealth::CHECK_WIRING) faults.add("LDR1_CHECK_WIRING");
     if (gLdr2.health == SensorHealth::CHECK_WIRING) faults.add("LDR2_CHECK_WIRING");
     if (gLdr1Frozen) faults.add("LDR1_FROZEN");
@@ -3104,15 +3565,17 @@ static void publishStructuredTelemetry() {
     if (!gRtcPresent || !gRtcRunning || !gRtcPlausible) faults.add("RTC_INVALID");
     if (ESP.getMaxAllocHeap() < 36000) faults.add("LOW_HEAP_CONTIG");
 
-    char payload[2304];
+    char payload[3584];
     size_t len = serializeJson(doc, payload, sizeof(payload));
-    Serial.print("[TELEM] ");
-    Serial.println(payload);
+    if (len > 0 && len < sizeof(payload) - 1) {
+        Serial.print("[TELEM] ");
+        Serial.println(payload);
 
-    if (!gSetupMode && gMqtt.connected() && len > 0) {
-        if (!gMqtt.publish(gTopicTelem, payload, true)) {
-            ++gMqttFailCount;
-            gLastMqttRc = gMqtt.state();
+        if (!gSetupMode && gMqtt.connected()) {
+            if (!gMqtt.publish(gTopicTelem, payload, true)) {
+                ++gMqttFailCount;
+                gLastMqttRc = gMqtt.state();
+            }
         }
     }
 
@@ -3120,7 +3583,7 @@ static void publishStructuredTelemetry() {
     if (!gSetupMode && !gServo.isMoving() &&
         WiFi.status() == WL_CONNECTED &&
         ESP.getMaxAllocHeap() >= 48000 &&
-        strlen(CF_INGEST_URL) > 0 && strlen(CF_INGEST_KEY) > 0 && len > 0) {
+        strlen(CF_INGEST_URL) > 0 && strlen(CF_INGEST_KEY) > 0 && len > 0 && len < sizeof(payload) - 1) {
         uint32_t nowMs = millis();
         bool backoffDone = (gCfBackoffMs == 0 || (nowMs - gLastCfPushMs) >= gCfBackoffMs);
         bool isSpike = (gCfLastP1 >= 0) &&
@@ -3175,26 +3638,55 @@ static void handleSerialCommand(char* line) {
     gLastCmd[sizeof(gLastCmd) - 1] = '\0';
 
     if (strcmp(line, "help") == 0) {
-        Serial.println(F("Perintah: help | scan | rtc | settime YYYY-MM-DD HH:MM:SS | cal guide|dark|bright|reset | servo stop|unlock|auto|manual|center|setcenter|setmin|setmax|min <n>|max <n>|resetlim|trim <n>|resettrim|invert|<deg> | wifi setup|status|reset | mqtt status | selftest | loglevel <lvl>"));
+        Serial.println(F("Perintah: help | scan | energy | energy reset | buck [xl1V] [xl2V] | ups full | rtc | settime YYYY-MM-DD HH:MM:SS | cal guide|dark|bright|reset | servo stop|unlock|auto|manual|center|setcenter|setmin|setmax|min <n>|max <n>|resetlim|trim <n>|resettrim|invert|<deg> | wifi setup|status|reset | mqtt status | selftest | loglevel <lvl>"));
     } else if (strcmp(line, "scan") == 0) {
         scanI2c();
     } else if (strcmp(line, "energy") == 0) {
         if (gIna.present) {
-            logf(LogLevel::INFO, "PWR", "INA219: %.2fV (Load %.2fV, min/max %.2f/%.2fV, sag %dmV) | %.0fmA (avg %.0f, peak %.0f, 6V~%dmA) | %.2fW (peak %.2fW) | Aki %d%% (%s, ~%.1fh)",
+            logf(LogLevel::INFO, "PWR", "INA219 #1 Load (0x40): %.2fV (Load %.2fV, min/max %.2f/%.2fV, sag %dmV) | %.0fmA (avg %.0f, peak %.0f, XL1=%.1fV~%dmA) | %.2fW (peak %.2fW) | Aki %d%% (%s, ~%.1fh)",
                  gIna.busV, gIna.loadV, gIna.minBusV, gIna.maxBusV, gIna.sagMv,
-                 gIna.currentMa, gIna.avgMa, gIna.peakMa, gIna.estServo6vMa,
+                 gIna.currentMa, gIna.avgMa, gIna.peakMa, gXl1OutV, gIna.estServo6vMa,
                  gIna.powerW, gIna.peakW, gIna.socPct, gIna.battState, gIna.estRunH);
-            logf(LogLevel::INFO, "PWR", "Harian: %.1fmAh / %.2fWh | Cas: %lu mnt | Eff: %.1fmWh/step | Est. Surya: ~%.1fW (~%.1fWh) | Total: %.1fmAh / %.2fWh | Stall=%s BattSave=%s",
+            logf(LogLevel::INFO, "PWR", "Beban Harian: %.1fmAh / %.2fWh | Cas: %lu mnt | Eff: %.1fmWh/step | Est. Surya: ~%.1fW (~%.1fWh) | Total: %.1fmAh / %.2fWh | Stall=%s BattSave=%s",
                  gIna.todayMah, gIna.todayWh, static_cast<unsigned long>(gIna.chargeSecToday / 60UL),
                  gIna.mwhPerMove, gIna.estSunW, gIna.estSunWh, gIna.totalMah, gIna.totalWh,
                  gIna.stallTripped ? "YES" : "no", gIna.battSaveMode ? "YES" : "no");
         } else {
-            logf(LogLevel::WARN, "PWR", "INA219 (0x40) tidak terdeteksi di bus I2C.");
+            logf(LogLevel::WARN, "PWR", "INA219 #1 Load (0x40) tidak terdeteksi di bus I2C.");
+        }
+        if (gPvIna.present) {
+            logf(LogLevel::INFO, "PWR", "INA219 #2 PV (0x41 · %s · XL2=%.1fV): %.2fV (min/max %.2f/%.2fV) | %.0fmA (peak %.0f) | %.2fW (peak %.2fW) | Panen: %.1fmAh / %.2fWh (Total %.2fWh) | Net: %+.2fWh",
+                 gPvIna.pvState, gXl2OutV, gPvIna.busV, gPvIna.minBusV, gPvIna.maxBusV,
+                 gPvIna.currentMa, gPvIna.peakMa, gPvIna.powerW, gPvIna.peakW,
+                 gPvIna.todayMah, gPvIna.todayWh, gPvIna.totalWh, (gPvIna.todayWh - gIna.todayWh));
+            if (gPvIna.busV >= 1.0f && gPvIna.busV < 14.5f && gPvIna.currentMa < 20.0f) {
+                logf(LogLevel::WARN, "PWR", "Tegangan PV %.2fV (<14.5V) — trimpot XL4015 #2 mungkin terlalu rendah untuk cas aki 12V via SCC; setel ke ~17.0V.", gPvIna.busV);
+            }
+        } else {
+            logf(LogLevel::INFO, "PWR", "INA219 #2 PV (0x41) belum terpasang — memakai estimasi optik ~%.1fW (~%.2fWh), Net %+.2fWh",
+                 gIna.estSunW, gIna.estSunWh, (gIna.estSunWh - gIna.todayWh));
         }
     } else if (strcmp(line, "energy reset") == 0) {
         gIna.resetCounters();
+        gPvIna.resetCounters();
         saveCal();
-        logf(LogLevel::INFO, "PWR", "Penghitung kumulatif INA219 (mAh/Wh/peak/sag) di-reset ke 0.");
+        logf(LogLevel::INFO, "PWR", "Penghitung kumulatif INA219 Load & PV (mAh/Wh/peak/sag) di-reset ke 0.");
+    } else if (strcmp(line, "buck") == 0) {
+        logf(LogLevel::INFO, "PWR", "Kalibrasi Buck XL4015: XL1 (Servo)=%.2fV [aman 4.8-7.2V, default 6.5V] | XL2 (PV Clamp)=%.2fV [aman 14.5-22.0V, ideal ~17.0V]",
+             gXl1OutV, gXl2OutV);
+    } else if (strncmp(line, "buck ", 5) == 0) {
+        float v1 = 0.0f, v2 = 0.0f;
+        int cnt = sscanf(line + 5, "%f %f", &v1, &v2);
+        if (cnt < 1 || isnan(v1) || v1 < 4.8f || v1 > 7.2f) {
+            logf(LogLevel::WARN, "PWR", "Format: buck <xl1V 4.8..7.2> [xl2V 14.5..22.0] — contoh: buck 6.5 17.0");
+        } else if (cnt >= 2 && (isnan(v2) || v2 < 14.5f || v2 > 22.0f)) {
+            logf(LogLevel::WARN, "PWR", "XL4015 #2 (PV Clamp) harus antara 14.5V..22.0V (ideal ~17.0V agar SCC bisa cas aki 12V & INA219 aman <26V).");
+        } else {
+            gXl1OutV = v1;
+            if (cnt >= 2) gXl2OutV = v2;
+            saveCal();
+            logf(LogLevel::INFO, "PWR", "Kalibrasi XL4015 tersimpan ke NVS: XL1 (Servo)=%.2fV | XL2 (PV Clamp)=%.2fV", gXl1OutV, gXl2OutV);
+        }
     } else if (strcmp(line, "ups full") == 0) {
         gUps.markFull(gRtcPresent && gRtcPlausible);
         saveCal();
@@ -3231,14 +3723,14 @@ static void handleSerialCommand(char* line) {
             gServo.releaseSafeLock();
             gIna.stallTripped = false;
             gIna.stallStartMs = 0;
-            logf(LogLevel::INFO, "SRVO", "MG995 Safe-Lock dibuka (mode=%s, deg=%d)", servoModeToString(gServo.mode), gServo.currentDeg);
+            logf(LogLevel::INFO, "SRVO", "MG996R Safe-Lock dibuka (mode=%s, deg=%d)", servoModeToString(gServo.mode), gServo.currentDeg);
             return;
         }
         if (gServo.safeLock) {
             gServo.releaseSafeLock();
             gIna.stallTripped = false;
             gIna.stallStartMs = 0;
-            logf(LogLevel::INFO, "SRVO", "MG995 Safe-Lock otomatis dibuka oleh perintah '%s'", arg);
+            logf(LogLevel::INFO, "SRVO", "MG996R Safe-Lock otomatis dibuka oleh perintah '%s'", arg);
         }
         if (strcmp(arg, "manual") == 0) { gNightParked = false; gServo.setMode(ServoMode::MANUAL); }
         else if (strcmp(arg, "auto") == 0) { gNightParked = false; gDarkSinceMs = 0; gHybridBiasF = 0.0f; gHybridBiasDeg = 0; gLastTrackDir = 0; gServo.setMode(ServoMode::AUTO); saveCal(); }
@@ -3290,7 +3782,13 @@ static void handleSerialCommand(char* line) {
         else if (strncmp(arg, "trim ", 5) == 0) { gServo.setTrimDeg(atoi(arg + 5)); saveCal(); }
         else if (strcmp(arg, "invert") == 0) { gServo.invert = !gServo.invert; saveCal(); }
         else {
-            int deg = atoi(arg);
+            char* endPtr = nullptr;
+            long degL = strtol(arg, &endPtr, 10);
+            if (endPtr == arg || *endPtr != '\0') {
+                logf(LogLevel::WARN, "SRVO", "Argumen servo tidak valid: '%s'", arg);
+                return;
+            }
+            int deg = static_cast<int>(degL);
             gNightParked = false;
             gServo.setMode(ServoMode::MANUAL);
             gServo.setTargetDeg(deg);
@@ -3340,7 +3838,13 @@ static void handleSerialCommand(char* line) {
         if (n >= 2 && lat >= -90.0f && lat <= 90.0f && lon >= -180.0f && lon <= 180.0f) {
             gGeoLat = lat;
             gGeoLon = lon;
-            if (n >= 3 && tz >= -12.0f && tz <= 14.0f) gGeoTz = tz;
+            if (n >= 3 && tz >= -12.0f && tz <= 14.0f) {
+                if (fabsf(tz - gGeoTz) > 0.05f) {
+                    gNtpSynced = false;
+                    gNtpRequested = false;
+                }
+                gGeoTz = tz;
+            }
             if (n >= 4) {
                 if (step < 1) step = 1;
                 if (step > 15) step = 15;
@@ -3636,12 +4140,14 @@ void setup() {
                   static_cast<unsigned long>(gPanicTotal),
                   resetReasonToString(gResetReason),
                   static_cast<unsigned long>(ESP.getFreeHeap()));
-    Serial.printf("  LDR1=GPIO%u | LDR2=GPIO%u | SERVO=GPIO%u | I2C=SDA%u/SCL%u\n",
-                  Config::PIN_LDR1_AO, Config::PIN_LDR2_AO, Config::PIN_SERVO_PWM,
-                  Config::PIN_I2C_SDA, Config::PIN_I2C_SCL);
+    Serial.printf("  LDR1=GPIO%u | LDR2=GPIO%u | UPS_BAT=GPIO%u | UPS_VIN=GPIO%u | SERVO=GPIO%u | I2C=SDA%u/SCL%u\n",
+                  Config::PIN_LDR1_AO, Config::PIN_LDR2_AO,
+                  Config::PIN_UPS_BAT_ADC, Config::PIN_UPS_VIN_ADC,
+                  Config::PIN_SERVO_PWM, Config::PIN_I2C_SDA, Config::PIN_I2C_SCL);
     Serial.println(F("================================================================"));
 
     Wire.begin(Config::PIN_I2C_SDA, Config::PIN_I2C_SCL, Config::I2C_CLOCK_HZ);
+    Wire.setTimeOut(Config::I2C_TIMEOUT_MS);
     scanI2c();
     if (gRtcPresent) {
         gRtcDev.begin(&Wire);
@@ -3673,12 +4179,13 @@ void setup() {
 
     gLdr1.begin();
     gLdr2.begin();
+    gUps.begin();
     gServo.begin();
     if (gBrownoutDetected) {
         gServo.engageSafeLock();
-        logf(LogLevel::WARN, "SRVO", "MG995 SAFE-LOCK aktif pasca BROWNOUT (PWM OFF). Kirim 'servo unlock'/'servo auto' atau tunggu 60 dtk.");
+        logf(LogLevel::WARN, "SRVO", "MG996R SAFE-LOCK aktif pasca BROWNOUT (PWM OFF). Kirim 'servo unlock'/'servo auto' atau tunggu 60 dtk.");
     } else {
-        logf(LogLevel::INFO, "SRVO", "MG995 siap (soft-start aktif, arm delay %lus, open-loop GPIO18).",
+        logf(LogLevel::INFO, "SRVO", "MG996R siap (soft-start aktif, arm delay %lus, open-loop GPIO18).",
              static_cast<unsigned long>(Config::SERVO_ARM_DELAY_MS / 1000UL));
     }
 
@@ -3717,7 +4224,7 @@ void loop() {
         gServo.releaseSafeLock();
         gIna.stallTripped = false;
         gIna.stallStartMs = 0;
-        logf(LogLevel::INFO, "SRVO", "MG995 Safe-Lock otomatis terbuka setelah 60 dtk stabil (mode=%s).",
+        logf(LogLevel::INFO, "SRVO", "MG996R Safe-Lock otomatis terbuka setelah 60 dtk stabil (mode=%s).",
              servoModeToString(gServo.mode));
     }
 
@@ -3728,10 +4235,10 @@ void loop() {
             stopSetupPortal();
             gLastNetCheckMs = 0;
             ensureNetworkAndMqtt();
-        } else if (!gPendingExitSetup && WiFi.softAPgetStationNum() == 0 && (now - gLastSetupRetryMs) >= 300000UL) {
-            // Auto-cek balik setiap 5 menit (300 dtk) jika tidak ada HP konek — tidak mengganggu saat mengetik password!
+        } else if (!gPendingExitSetup && WiFi.softAPgetStationNum() == 0 && (now - gLastSetupRetryMs) >= 120000UL) {
+            // Auto-cek balik setiap 2 menit (120 dtk) jika tidak ada HP konek — cepat pulih bila router menyala lagi!
             gLastSetupRetryMs = now;
-            logf(LogLevel::INFO, "WIFI", "Hotspot idle 5 mnt -> cek apakah '%s'/'%s'/WiFi tersimpan sudah aktif...",
+            logf(LogLevel::INFO, "WIFI", "Hotspot idle 2 mnt -> cek apakah '%s'/'%s'/WiFi tersimpan sudah aktif...",
                  DEFAULT_WIFI_1, DEFAULT_WIFI_2);
             stopSetupPortal();
             if (!tryConnectSavedWifis()) {
@@ -3759,45 +4266,48 @@ void loop() {
         updateFastDiagnostics(now);
     }
 
-    if (!gSetupMode && (now - gLastTrackMs) >= Config::SERVO_TRACK_MS) {
+    if ((now - gLastTrackMs) >= Config::SERVO_TRACK_MS) {
         gLastTrackMs = now;
-        SunDiag sd = evaluateSunTracking(true);
+        SunDiag sd = evaluateSunTracking(!gSetupMode);
         uint32_t maxLux = (sd.lux1 > sd.lux2) ? sd.lux1 : sd.lux2;
         bool prevStall = gIna.stallTripped;
         bool prevBSave = gIna.battSaveMode;
         gIna.sample(gServo.isMoving(), gServo.pwmActive, gServo.moveCount,
                     gRtcD, (gRtcPresent && gRtcPlausible), sd.sunDetected,
                     maxLux, gAstroCosEffPct);
-        if (gIna.stallTripped && !prevStall) {
-            gServo.engageSafeLock();
-            logf(LogLevel::ERROR, "PWR", "SERVO STALL PROTECT! Arus 12V >= 1000mA selama 1.5 dtk (%.0fmA / %.2fW) — PWM diputus & servo dikunci!",
-                 gIna.currentMa, gIna.powerW);
-            eepromAppendEvent("SERVO_STALL");
+        gPvIna.sample(gRtcD, (gRtcPresent && gRtcPlausible));
+        if (!gSetupMode) {
+            if (gIna.stallTripped && !prevStall) {
+                gServo.engageSafeLock();
+                logf(LogLevel::ERROR, "PWR", "SERVO STALL PROTECT! Arus 12V >= 1000mA selama 1.5 dtk (%.0fmA / %.2fW) — PWM diputus & servo dikunci!",
+                     gIna.currentMa, gIna.powerW);
+                eepromAppendEvent("SERVO_STALL");
+            }
+            if (gIna.battSaveMode && !prevBSave) {
+                gServo.setTargetDeg(gServo.centerDeg());
+                logf(LogLevel::WARN, "PWR", "LOW-BATT SAVE AKTIF! Aki %.2fV (<11.80V 10 dtk) — parkir datar di %d deg & pause tracking sampai >=12.40V.",
+                     gIna.busV, gServo.centerDeg());
+                eepromAppendEvent("BATT_SAVE_PARK");
+            } else if (!gIna.battSaveMode && prevBSave) {
+                logf(LogLevel::INFO, "PWR", "LOW-BATT SAVE PULIH! Aki %.2fV (>=12.40V) — tracking otomatis aktif kembali.", gIna.busV);
+            }
+            if ((gIna.present || gPvIna.present) && (now - gIna.lastSaveMs) >= 300000UL) {
+                gIna.lastSaveMs = now;
+                saveCal();
+            }
+            updateNightPark(now);
+            updateClockAndHybrid(now);
+            bool valid = !gNightParked && !gIna.battSaveMode &&
+                         (gLdr1.health != SensorHealth::CHECK_WIRING) &&
+                         (gLdr2.health != SensorHealth::CHECK_WIRING) &&
+                         sd.sunDetected;
+            gServo.applyTracking(sd.decision, gLdr1.pct - gLdr2.pct, valid);
         }
-        if (gIna.battSaveMode && !prevBSave) {
-            gServo.setTargetDeg(gServo.centerDeg());
-            logf(LogLevel::WARN, "PWR", "LOW-BATT SAVE AKTIF! Aki %.2fV (<11.80V 10 dtk) — parkir datar di %d deg & pause tracking sampai >=12.40V.",
-                 gIna.busV, gServo.centerDeg());
-            eepromAppendEvent("BATT_SAVE_PARK");
-        } else if (!gIna.battSaveMode && prevBSave) {
-            logf(LogLevel::INFO, "PWR", "LOW-BATT SAVE PULIH! Aki %.2fV (>=12.40V) — tracking otomatis aktif kembali.", gIna.busV);
-        }
-        if (gIna.present && (now - gIna.lastSaveMs) >= 300000UL) {
-            gIna.lastSaveMs = now;
-            saveCal();
-        }
-        updateNightPark(now);
-        updateClockAndHybrid(now);
-        bool valid = !gNightParked && !gIna.battSaveMode &&
-                     (gLdr1.health != SensorHealth::CHECK_WIRING) &&
-                     (gLdr2.health != SensorHealth::CHECK_WIRING) &&
-                     sd.sunDetected;
-        gServo.applyTracking(sd.decision, gLdr1.pct - gLdr2.pct, valid);
     }
 
     if ((now - gLast1HzDiagMs) >= 1000UL) {
         gLast1HzDiagMs = now;
-        gUps.update(now, WiFi.status() == WL_CONNECTED, gSetupMode);
+        gUps.update(now, WiFi.status() == WL_CONNECTED, gSetupMode, (gRtcPresent && gRtcPlausible));
         update1HzDiagnostics();
     }
 

@@ -129,7 +129,7 @@ export function worldPosToLightArc(pos, centerY = 1.42) {
 /**
  * Computes Lambert cosine incidence efficiency (0..100%) and physically-modeled
  * electrical estimates for the 12V PWM Charge Controller, Digital Watt Meter,
- * and XL4015 5A Buck Converter (12V LOAD -> 6.0V MG996R Servo rail).
+ * and XL4015 #1 5A Buck Converter (12.6V LOAD -> ~6.5V MG996R Servo rail).
  */
 export function computeElectricalEstimate(status, panelTiltRad, lightPos, panelCenterY = 1.44) {
   const l1 = status?.ldr1?.pct ?? 0;
@@ -160,16 +160,16 @@ export function computeElectricalEstimate(status, panelTiltRad, lightPos, panelC
   const effPct = Math.round(cosIncidence * 100);
   const activeIrradiance = (sunOk && !parked) ? (avgPct / 100) : (avgPct / 100) * 0.15;
 
-  // Model 20W 12V monocrystalline panel + INCOE SA-20 12V 22Ah VRLA battery + XL4015 6.0V buck
+  // Model 20W 12V monocrystalline panel + INCOE SA-20 12V 22Ah VRLA battery + XL4015 #1 ~6.5V buck
   const batteryVoltage = Number((12.2 + activeIrradiance * cosIncidence * 1.45 - (status?.pwr?.sagMv || 0) * 0.001).toFixed(1));
   const panelVoltage = Number((batteryVoltage + (sunOk && !parked ? (1.2 + activeIrradiance * 4.4) : 0.0)).toFixed(2));
   const currentAmp = Number(((sunOk && !parked ? 1.35 : 0.04) * activeIrradiance * Math.max(0.25, cosIncidence)).toFixed(2));
   const watts = Number((panelVoltage * currentAmp).toFixed(1));
   const batterySoc = clamp(Math.round(((batteryVoltage - 11.8) / (13.6 - 11.8)) * 100), 10, 100);
 
-  // XL4015 Buck Converter (12V LOAD -> ~6.0V MG996R servo rail)
+  // XL4015 #1 Buck Converter (12.6V LOAD -> ~6.5V ±0.3V MG996R servo rail)
   const xl4015InV = batteryVoltage;
-  const xl4015OutV = Number((servoActive ? 5.92 : 6.02).toFixed(2));
+  const xl4015OutV = Number((servoActive ? 6.42 : 6.52).toFixed(2));
   const xl4015OutA = Number((servoActive ? 0.85 : 0.05).toFixed(2));
 
   // INA219 High-Side Sensor between SCC LOAD+ and XL4015 IN+ (measures 12V input side via R100 0.1 ohm shunt)

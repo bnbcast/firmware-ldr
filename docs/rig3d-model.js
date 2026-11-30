@@ -62,10 +62,12 @@ import {
   getUpsSwitchPinPos,
   getBreadboardGndPinPos,
   getIna219PinPos,
+  getIna219PvPinPos,
   getTinyRtcPinPos,
   getTinyRtcPerfPinPos,
   getLdrPinPos,
   getXl4015PinPos,
+  getXl4015_2PinPos,
   getSccTerminalPos,
   buildAllStageWireSpecs,
   buildClickablePinRegistry,
@@ -286,7 +288,8 @@ export function buildSolarTrackerRig(renderer, isSoftwareGl) {
   const contactShadowTex = createContactShadowTexture();
   const sccDisplay = createSccDisplay(maxAniso);
   const wattDisplay = createWattMeterDisplay(maxAniso);
-  const xl4015Tex = createXl4015Texture(maxAniso);
+  const xl4015Tex = createXl4015Texture(maxAniso, { title: 'XL4015 #1 · SERVO', outBadge: 'SET 6.5V ±0.3V' });
+  const xl4015_2Tex = createXl4015Texture(maxAniso, { title: 'XL4015 #2 · PV CLAMP', outBadge: 'SET ~17.0V ±0.5V!' });
   const cap220TopTex = createCap220TopTexture(maxAniso);
   const cap47TopTex = createCap47TopTexture(maxAniso);
   const breadboardTex = createBreadboardTexture(maxAniso);
@@ -349,6 +352,7 @@ export function buildSolarTrackerRig(renderer, isSoftwareGl) {
   const cdsTex = createCdsPhotoresistorTexture(maxAniso);
   const mg996rLabelTex = createMg996rLabelTexture(maxAniso);
   const ina219Tex = createIna219Texture(maxAniso);
+  const ina219PvTex = createIna219Texture(maxAniso, { addr: 'I2C:0x41', subLabel: 'PV A0=1' });
   const r100Tex = createIcLabelTexture(maxAniso, {
     lines: ['R100'],
     bgHex: '#15181e',
@@ -402,11 +406,11 @@ export function buildSolarTrackerRig(renderer, isSoftwareGl) {
   const rockerPaddleTex = createRockerPaddleTexture(maxAniso);
   disposables.push(
     solarFrontTex, solarBackTex, jboxTex, incoeTex, contactShadowTex,
-    sccDisplay.texture, wattDisplay.texture, xl4015Tex, cap220TopTex, cap47TopTex,
+    sccDisplay.texture, wattDisplay.texture, xl4015Tex, xl4015_2Tex, cap220TopTex, cap47TopTex,
     breadboardTex, tinyRtcTex, goouuuTex, nodeMcuTex, rfShieldTex,
     ams33Tex, cp2102Tex, tant107Tex, c226Tex, res103Tex, reg5vTex, ss24Tex, res102Tex,
     microUsbTopTex, usbCTopTex, coinCellTopTex,
-    lm393Ldr1Tex, lm393Ldr2Tex, cdsTex, mg996rLabelTex, ina219Tex, r100Tex, ina219IcTex,
+    lm393Ldr1Tex, lm393Ldr2Tex, cdsTex, mg996rLabelTex, ina219Tex, ina219PvTex, r100Tex, ina219IcTex,
     upsQfTex, cap220_16vTopTex, bat18650Tex, ss54Tex, ind2R2Tex, upsU1Tex, upsU4Tex, upsProtTex, upsMosTex,
     upsSwitchCarrierTex, rockerPaddleTex, perfboardTex
   );
@@ -955,6 +959,111 @@ export function buildSolarTrackerRig(renderer, isSoftwareGl) {
   inaGroup.add(hotspotAnchors.ina219);
   hotspotProxies.push(addHotspotProxy(inaGroup, 'ina219', [0.062, 0.042, 0.056], [0, 0.012, 0]));
 
+  // --- 6A-PRE2. INA219 #2 PV SENSOR (0x41 · A0 SOLDER BRIDGE · STAGE c8) ---
+  const inaPvGroup = new THREE.Group();
+  inaPvGroup.name = 'Ina219PvSensorGroup_c8';
+  inaPvGroup.position.set(BOARD_ORIGINS.ina219Pv.x, BOARD_ORIGINS.ina219Pv.y, BOARD_ORIGINS.ina219Pv.z);
+  deckGroup.add(inaPvGroup);
+
+  const inaPvTopMat = new THREE.MeshStandardMaterial({
+    map: ina219PvTex,
+    roughness: 0.34,
+    metalness: 0.12,
+    bumpMap: pcbBump,
+    bumpScale: 0.0005
+  });
+  const inaPvPcb = new THREE.Mesh(
+    new THREE.BoxGeometry(INA219_GEO.width, INA219_GEO.thick, INA219_GEO.depth),
+    [inaBluePcbMat, inaBluePcbMat, inaPvTopMat, inaBluePcbMat, inaBluePcbMat, inaBluePcbMat]
+  );
+  inaPvPcb.castShadow = true;
+  inaPvGroup.add(inaPvPcb);
+
+  for (const bx of [-0.0225, 0.0225]) {
+    pushInst(boltMats, BOARD_ORIGINS.ina219Pv.x + bx, BOARD_ORIGINS.ina219Pv.y + 0.0032, BOARD_ORIGINS.ina219Pv.z - 0.0185, 0, 0, 0, 0.72, 0.65, 0.72, 8);
+  }
+
+  const inaPvTermBlock = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.015, 0.014), blueTermMat);
+  inaPvTermBlock.position.set(0, 0.0095, -0.0165);
+  inaPvTermBlock.castShadow = true;
+  inaPvGroup.add(inaPvTermBlock);
+  for (const sx of [-0.0068, 0.0068]) {
+    const entryHole = new THREE.Mesh(new THREE.BoxGeometry(0.0062, 0.0056, 0.0014), smdDarkMat);
+    entryHole.position.set(sx, 0.0105, -0.0231);
+    const clampPlate = new THREE.Mesh(new THREE.BoxGeometry(0.0052, 0.0014, 0.0022), brassMat);
+    clampPlate.position.set(sx, 0.0086, -0.0222);
+    const screwTop = new THREE.Mesh(new THREE.CylinderGeometry(0.0034, 0.0034, 0.0022, 14), brushedSteelMat);
+    screwTop.position.set(sx, 0.0172, -0.0165);
+    const slotA = new THREE.Mesh(new THREE.BoxGeometry(0.0046, 0.0007, 0.00095), smdDarkMat);
+    slotA.position.set(sx, 0.0185, -0.0165);
+    const slotB = new THREE.Mesh(new THREE.BoxGeometry(0.00095, 0.0007, 0.0046), smdDarkMat);
+    slotB.position.set(sx, 0.0185, -0.0165);
+    inaPvGroup.add(entryHole, clampPlate, screwTop, slotA, slotB);
+  }
+
+  addSmdPart(inaPvGroup, 0.0, inaTopY + 0.0013, -0.0045, 0.0110, 0.0026, 0.0062, r100TopMat, smdDarkMat, true);
+  const inaPvIc = new THREE.Mesh(
+    new THREE.BoxGeometry(0.0076, 0.0024, 0.0056),
+    [smdDarkMat, smdDarkMat, inaIcTopMat, smdDarkMat, smdDarkMat, smdDarkMat]
+  );
+  inaPvIc.position.set(-0.0055, inaTopY + 0.0012, 0.0065);
+  inaPvIc.castShadow = true;
+  inaPvGroup.add(inaPvIc);
+  for (let k = 0; k < 4; k++) {
+    const lx = -0.0082 + k * 0.0018;
+    for (const lz of [0.0028, 0.0102]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.0008, 0.00085, 0.0020), brushedSteelMat);
+      leg.position.set(lx, inaTopY + 0.00045, lz);
+      inaPvGroup.add(leg);
+    }
+  }
+  addSmdPart(inaPvGroup,  0.0075, inaTopY + 0.00075, 0.0045, 0.0044, 0.0015, 0.0022, res103TopMat, smdDarkMat, true);
+  addSmdPart(inaPvGroup,  0.0075, inaTopY + 0.00075, 0.0090, 0.0044, 0.0015, 0.0022, res103TopMat, smdDarkMat, true);
+  addSmdPart(inaPvGroup, -0.0165, inaTopY + 0.00090, 0.0065, 0.0022, 0.0018, 0.0042, null, espTanCapMat, false);
+  addSmdPart(inaPvGroup, -0.0205, inaTopY + 0.00075, -0.0025, 0.0038, 0.0015, 0.0020, res102TopMat, smdDarkMat, true);
+
+  const inaPvLedMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 1.45,
+    roughness: 0.2
+  });
+  const inaPvLed = new THREE.Mesh(new THREE.BoxGeometry(0.0030, 0.0015, 0.0020), inaPvLedMat);
+  inaPvLed.position.set(-0.0205, inaTopY + 0.0008, 0.0015);
+  inaPvGroup.add(inaPvLed);
+
+  // A0 & A1 gold pads + VISIBLE DOMED SILVER SOLDER BRIDGE across A0 (0x41)!
+  for (const jz of [0.0045, 0.0100]) {
+    for (const dx of [-0.0011, 0.0011]) {
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(0.0017, 0.00045, 0.0024), goldPinMat);
+      pad.position.set(0.0195 + dx, inaTopY + 0.00025, jz);
+      inaPvGroup.add(pad);
+    }
+  }
+  const a0SolderBridge = new THREE.Mesh(
+    new THREE.SphereGeometry(0.0023, 12, 10),
+    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.16, metalness: 0.94 })
+  );
+  a0SolderBridge.scale.set(1.15, 0.42, 0.85);
+  a0SolderBridge.position.set(0.0195, inaTopY + 0.00085, 0.0045);
+  inaPvGroup.add(a0SolderBridge);
+
+  const inaPvHdrBase = new THREE.Mesh(new THREE.BoxGeometry(inaHdrLen, 0.0028, 0.0040), dupontHousingMat);
+  inaPvHdrBase.position.set(0, inaTopY + 0.0014, INA219_GEO.headerZ);
+  inaPvGroup.add(inaPvHdrBase);
+  for (let i = 0; i < 6; i++) {
+    const pw = getIna219PvPinPos(i).world;
+    pushInst(goldPinMats, pw[0], BOARD_ORIGINS.ina219Pv.y + 0.0085, pw[2], 0, 0, 0, 1, 1, 1, 8);
+  }
+  for (const plug of ACTIVE_DUPONT_PLUGS.ina219Pv) {
+    pushDupontPlug(getIna219PvPinPos(plug.index).world, plug.minStage ?? 8);
+  }
+
+  hotspotAnchors.ina219_pv = new THREE.Object3D();
+  hotspotAnchors.ina219_pv.position.set(0.004, 0.016, 0.044);
+  inaPvGroup.add(hotspotAnchors.ina219_pv);
+  hotspotProxies.push(addHotspotProxy(inaPvGroup, 'ina219_pv', [0.062, 0.042, 0.056], [0, 0.012, 0]));
+
   // --- 6A. AUTHENTIC RED XL4015 CC/CV 5A BUCK CONVERTER (Matches User's Uploaded Photo!) ---
   const xlGroup = new THREE.Group();
   xlGroup.name = 'Xl4015RedBuckGroup';
@@ -1092,6 +1201,119 @@ export function buildSolarTrackerRig(renderer, isSoftwareGl) {
   hotspotAnchors.xl4015.position.set(-0.005, 0.056, -0.032);
   xlGroup.add(hotspotAnchors.xl4015);
   hotspotProxies.push(addHotspotProxy(xlGroup, 'xl4015', [0.11, 0.045, 0.068], [0, 0.014, 0]));
+
+  // --- 6A-2. RED XL4015 #2 CC/CV 5A BUCK (STAGE c8 · PV VOLTAGE CLAMP 25V -> ~17.0V ±0.5V) ---
+  const xl2Group = new THREE.Group();
+  xl2Group.name = 'Xl4015RedBuck2Group_c8';
+  xl2Group.position.set(BOARD_ORIGINS.xl2.x, BOARD_ORIGINS.xl2.y, BOARD_ORIGINS.xl2.z);
+  deckGroup.add(xl2Group);
+
+  const xl2TopFaceMat = new THREE.MeshStandardMaterial({
+    map: xl4015_2Tex,
+    roughness: 0.34,
+    metalness: 0.12,
+    bumpMap: pcbBump,
+    bumpScale: 0.0005
+  });
+  const xl2Pcb = new THREE.Mesh(
+    new THREE.BoxGeometry(0.098, 0.004, 0.052),
+    [xlRedPcbMat, xlRedPcbMat, xl2TopFaceMat, xlRedPcbMat, xlRedPcbMat, xlRedPcbMat]
+  );
+  xl2Pcb.castShadow = true;
+  xl2Group.add(xl2Pcb);
+
+  const xl2TermIn = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.015, 0.026), blueTermMat);
+  xl2TermIn.position.set(-0.044, 0.0095, -0.003);
+  xl2TermIn.castShadow = true;
+  const xl2TermOut = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.015, 0.026), blueTermMat);
+  xl2TermOut.position.set(0.044, 0.0095, 0.003);
+  xl2TermOut.castShadow = true;
+  xl2Group.add(xl2TermIn, xl2TermOut);
+
+  for (const termName of ['IN+', 'IN-', 'OUT+', 'OUT-']) {
+    const loc = getXl4015_2PinPos(termName).local;
+    const isLeft = termName.startsWith('IN');
+    const screwX = isLeft ? -0.044 : 0.044;
+    const screwTop = new THREE.Mesh(new THREE.CylinderGeometry(0.0036, 0.0036, 0.0022, 14), brushedSteelMat);
+    screwTop.position.set(screwX, 0.0172, loc[2]);
+    const phillipsA = new THREE.Mesh(new THREE.BoxGeometry(0.0048, 0.0007, 0.0010), smdDarkMat);
+    phillipsA.position.set(screwX, 0.0185, loc[2]);
+    const phillipsB = new THREE.Mesh(new THREE.BoxGeometry(0.0010, 0.0007, 0.0048), smdDarkMat);
+    phillipsB.position.set(screwX, 0.0185, loc[2]);
+    xl2Group.add(screwTop, phillipsA, phillipsB);
+  }
+
+  const toroid2Group = new THREE.Group();
+  toroid2Group.position.set(-0.004, 0.0145, -0.013);
+  toroid2Group.rotation.x = Math.PI * 0.08;
+  xl2Group.add(toroid2Group);
+  const toroid2Core = new THREE.Mesh(
+    new THREE.TorusGeometry(0.0115, 0.0045, 12, 24),
+    new THREE.MeshStandardMaterial({ color: 0xe9cb3b, roughness: 0.44, metalness: 0.08 })
+  );
+  toroid2Group.add(toroid2Core);
+  const coil2Inst = new THREE.InstancedMesh(coilGeo, copperCoilMat, coilTurns);
+  for (let i = 0; i < coilTurns; i++) {
+    const a = (i / coilTurns) * Math.PI * 2;
+    _coilDummy.position.set(Math.cos(a) * 0.0115, Math.sin(a) * 0.0115, 0);
+    _coilDummy.rotation.set(Math.PI / 2, a, 0);
+    _coilDummy.updateMatrix();
+    coil2Inst.setMatrixAt(i, _coilDummy.matrix);
+  }
+  coil2Inst.instanceMatrix.needsUpdate = true;
+  coil2Inst.computeBoundingSphere();
+  toroid2Group.add(coil2Inst);
+
+  for (const [cx, cz, rotY] of [[-0.030, 0.013, 0], [0.028, -0.013, Math.PI]]) {
+    const capBase = new THREE.Mesh(new THREE.BoxGeometry(0.0175, 0.0024, 0.0175), matteRubberMat);
+    capBase.position.set(cx, 0.0032, cz);
+    const capCan = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0080, 0.0080, 0.0145, 22),
+      [brushedSteelMat, capTopMat, brushedSteelMat]
+    );
+    capCan.position.set(cx, 0.0112, cz);
+    capCan.rotation.y = rotY;
+    capCan.castShadow = true;
+    xl2Group.add(capBase, capCan);
+  }
+
+  for (const tx of [-0.0135, -0.0025]) {
+    const potBody = new THREE.Mesh(new THREE.BoxGeometry(0.0092, 0.0135, 0.0125), trimpotBlueMat);
+    potBody.position.set(tx, 0.0088, 0.0125);
+    potBody.castShadow = true;
+    xl2Group.add(potBody);
+    pushInst(brassScrewMats, BOARD_ORIGINS.xl2.x + tx, BOARD_ORIGINS.xl2.y + 0.0165, BOARD_ORIGINS.xl2.z + 0.0095, 0, 0, 0, 1.05, 0.9, 1.05, 8);
+  }
+
+  const xl2IcBody = new THREE.Mesh(new THREE.BoxGeometry(0.0145, 0.0046, 0.0140), smdDarkMat);
+  xl2IcBody.position.set(0.0165, 0.0044, 0.0105);
+  const xl2IcTab = new THREE.Mesh(new THREE.BoxGeometry(0.0032, 0.0024, 0.0142), brushedSteelMat);
+  xl2IcTab.position.set(0.0082, 0.0034, 0.0105);
+  xl2Group.add(xl2IcBody, xl2IcTab);
+  for (let li = -2; li <= 2; li++) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.0048, 0.0012, 0.0012), brushedSteelMat);
+    leg.position.set(0.0258, 0.0028, 0.0105 + li * 0.0025);
+    xl2Group.add(leg);
+  }
+
+  const xl2Diode = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.0040, 0.0075), smdDarkMat);
+  xl2Diode.position.set(0.013, 0.0040, -0.0065);
+  const xl2Lm358 = new THREE.Mesh(new THREE.BoxGeometry(0.0075, 0.0026, 0.0062), smdDarkMat);
+  xl2Lm358.position.set(-0.024, 0.0033, -0.0095);
+  const xl2LedMat = new THREE.MeshStandardMaterial({
+    color: 0xec4899,
+    emissive: 0xec4899,
+    emissiveIntensity: 1.25,
+    roughness: 0.2
+  });
+  const xl2Led = new THREE.Mesh(new THREE.SphereGeometry(0.0024, 10, 10), xl2LedMat);
+  xl2Led.position.set(0.025, 0.0036, 0.020);
+  xl2Group.add(xl2Diode, xl2Lm358, xl2Led);
+
+  hotspotAnchors.xl4015_2 = new THREE.Object3D();
+  hotspotAnchors.xl4015_2.position.set(0.0, 0.056, -0.024);
+  xl2Group.add(hotspotAnchors.xl4015_2);
+  hotspotProxies.push(addHotspotProxy(xl2Group, 'xl4015_2', [0.105, 0.045, 0.064], [0, 0.014, 0]));
 
   // --- 6B. WHITE SOLDERLESS BREADBOARD (COMMON GROUND BUS HUB!) ---
   const breadGroup = new THREE.Group();
@@ -2547,7 +2769,7 @@ export function buildSolarTrackerRig(renderer, isSoftwareGl) {
   const pinGeoLarge = new THREE.SphereGeometry(0.0115, 8, 8);
 
   for (const pin of pinRegistry) {
-    const isLarge = pin.id.startsWith('scc-') || pin.id.startsWith('watt-') || pin.id.startsWith('bat-') || pin.id.startsWith('xl-') || pin.id.endsWith('-term');
+    const isLarge = pin.id.startsWith('scc-') || pin.id.startsWith('watt-') || pin.id.startsWith('bat-') || pin.id.startsWith('xl-') || pin.id.startsWith('xl2-') || pin.id.endsWith('-term');
     const proxy = new THREE.Mesh(isLarge ? pinGeoLarge : pinGeoSmall, pinHitMat);
     proxy.position.set(pin.pos[0], pin.pos[1], pin.pos[2]);
     proxy.layers.set(PIN_HIT_LAYER);
@@ -2806,6 +3028,8 @@ export function buildSolarTrackerRig(renderer, isSoftwareGl) {
     upsSenseGroup.visible = s >= 6;
     breadGroup.visible = s < 7;
     perfboardGroup.visible = s >= 7;
+    inaPvGroup.visible = s >= 8;
+    xl2Group.visible = s >= 8;
 
     const rtcOrg = s >= 7 ? BOARD_ORIGINS.rtcPerf : BOARD_ORIGINS.rtc;
     rtcGroup.position.set(rtcOrg.x, rtcOrg.y, rtcOrg.z);
