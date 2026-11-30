@@ -1,0 +1,253 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from './index.js';
+
+function createMockD1() {
+  const tables = new Map();
+  const indexes = new Set();
+
+  function parseCreateTableColumns(sql) {
+    const start = sql.indexOf('(');
+    const end = sql.lastIndexOf(')');
+    const body = sql.slice(start + 1, end);
+    const cols = [];
+    for (const rawLine of body.split('\n')) {
+      const line = rawLine.trim().replace(/,$/, '');
+      if (!line) continue;
+      const name = line.split(/\s+/)[0];
+      if (name) cols.push(name);
+    }
+    return cols;
+  }
+
+  return {
+    _tables: tables,
+    _indexes: indexes,
+    prepare(sql) {
+      const normalized = sql.replace(/\s+/g, ' ').trim();
+      let boundArgs = [];
+      const stmt = {
+        bind(...args) {
+          boundArgs = args;
+          return stmt;
+        },
+        async run() {
+          if (/^CREATE TABLE IF NOT EXISTS telemetry_history/i.test(normalized)) {
+            if (!tables.has('telemetry_history')) {
+              tables.set('telemetry_history', { cols: parseCreateTableColumns(sql), rows: [] });
+            }
+            return { success: true };
+          }
+          if (/^CREATE TABLE IF NOT EXISTS admin_events/i.test(normalized)) {
+            if (!tables.has('admin_events')) {
+              tables.set('admin_events', { cols: parseCreateTableColumns(sql), rows: [] });
+            }
+            return { success: true };
+          }
+          if (/^CREATE INDEX IF NOT EXISTS/i.test(normalized)) {
+            const m = normalized.match(/CREATE INDEX IF NOT EXISTS\s+(\S+)/i);
+            if (m) indexes.add(m[1]);
+            return { success: true };
+          }
+          if (/^ALTER TABLE telemetry_history ADD COLUMN/i.test(normalized)) {
+            const tbl = tables.get('telemetry_history');
+            if (!tbl) throw new Error('no such table: telemetry_history');
+            const m = normalized.match(/ADD COLUMN\s+(\S+)/i);
+            if (m && !tbl.cols.includes(m[1])) tbl.cols.push(m[1]);
+            return { success: true };
+          }
+          if (/^INSERT INTO telemetry_history/i.test(normalized)) {
+            const tbl = tables.get('telemetry_history');
+            if (!tbl) throw new Error('no such table: telemetry_history');
+            const colMatch = normalized.match(/\(([^)]+)\)\s+VALUES/i);
+            const insertCols = colMatch[1].split(',').map(s => s.trim());
+            const row = { id: tbl.rows.length + 1 };
+            insertCols.forEach((c, idx) => { row[c] = boundArgs[idx]; });
+            tbl.rows.push(row);
+            return { success: true };
+          }
+          if (/^INSERT INTO admin_events/i.test(normalized)) {
+            const tbl = tables.get('admin_events');
+            if (!tbl) throw new Error('no such table: admin_events');
+            const colMatch = normalized.match(/\(([^)]+)\)\s+VALUES/i);
+            const insertCols = colMatch[1].split(',').map(s => s.trim());
+            const row = { id: tbl.rows.length + 1 };
+            insertCols.forEach((c, idx) => { row[c] = boundArgs[idx]; });
+            tbl.rows.push(row);
+            return { success: true };
+          }
+          if (/^DELETE FROM/i.test(normalized)) {
+            return { success: true };
+          }
+          throw new Error(`Unsupported mock D1 run SQL: ${normalized}`);
+        },
+        async all() {
+          if (/^PRAGMA table_info\(telemetry_history\)/i.test(normalized)) {
+            const tbl = tables.get('telemetry_history');
+            if (!tbl) throw new Error('no such table: telemetry_history');
+            return { results: tbl.cols.map(name => ({ name })) };
+          }
+          if (/FROM admin_events/i.test(normalized)) {
+            const tbl = tables.get('admin_events');
+            if (!tbl) throw new Error('no such table: admin_events');
+            let rows = [...tbl.rows];
+            if (/WHERE dev = \?/i.test(normalized)) {
+              const dev = boundArgs[0];
+              rows = rows.filter(r => r.dev === dev);
+            }
+            rows.sort((a, b) => b.ts - a.ts);
+            const limit = Number(boundArgs[boundArgs.length - 1] || 40);
+            return { results: rows.slice(0, limit) };
+          }
+          if (/FROM telemetry_history/i.test(normalized)) {
+            const tbl = tables.get('telemetry_history');
+            if (!tbl) throw new Error('no such table: telemetry_history');
+            const [dev, since] = boundArgs;
+            const filtered = tbl.rows.filter(r => r.dev === dev && r.ts >= since);
+            if (/GROUP BY hr/i.test(normalized)) {
+              const buckets = new Map();
+              for (const r of filtered) {
+                const hr = Math.floor(r.ts / 3600000);
+                if (!buckets.has(hr)) buckets.set(hr, []);
+                buckets.get(hr).push(r);
+              }
+              const avg = (arr, k) => arr.reduce((s, x) => s + Number(x[k] || 0), 0) / arr.length;
+              const max = (arr, k) => Math.max(...arr.map(x => Number(x[k] || 0)));
+              const min = (arr, k) => Math.min(...arr.map(x => Number(x[k] || 0)));
+              const results = [...buckets.entries()]
+                .sort((a, b) => a[0] - b[0])
+                .map(([hr, arr]) => ({
+                  hr,
+                  cnt: arr.length,
+                  avg_pv_w: avg(arr, 'pv_w'),
+                  max_pv_w: max(arr, 'pv_w'),
+                  avg_load_w: avg(arr, 'load_w'),
+                  avg_cos: avg(arr, 'cos_eff'),
+                  max_pv_ok: max(arr, 'pv_ok'),
+                  avg_pv_v: avg(arr, 'pv_v'),
+                  avg_pv_ma: avg(arr, 'pv_ma'),
+                  avg_load_v: avg(arr, 'load_v'),
+                  avg_ups_ma: avg(arr, 'ups_ma'),
+                  avg_ups_use_w: avg(arr, 'ups_use_w'),
+                  min_ts: min(arr, 'ts'),
+                  max_ts: max(arr, 'ts')
+                }));
+              return { results };
+            }
+            const sorted = [...filtered].sort((a, b) => (/ORDER BY ts DESC/i.test(normalized) ? b.ts - a.ts : a.ts - b.ts));
+            return { results: sorted.slice(0, 240) };
+          }
+          throw new Error(`Unsupported mock D1 all SQL: ${normalized}`);
+        }
+      };
+      return stmt;
+    }
+  };
+}
+
+function makeEnv(db) {
+  return {
+    DB: db,
+    ADMIN_USER: 'admin',
+    ADMIN_PASS: 'secret-pass',
+    INGEST_KEY: 'test-ingest-key',
+    TOKEN_SECRET: 'super-secret-hmac-key'
+  };
+}
+
+test('Worker bootstraps brand-new D1 schema, ingests v0.7.1 UPS telemetry, logs admin events, and computes energy/CSV', async () => {
+  const db = createMockD1();
+  const env = makeEnv(db);
+
+  // 1. Ingest into brand-new empty D1 DB must auto-create telemetry_history & admin_events
+  const ingestReq = new Request('https://example.workers.dev/api/ingest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Ingest-Key': 'test-ingest-key' },
+    body: JSON.stringify({
+      mqtt: { dev: 'rig1' },
+      l1: { raw: 2100, mv: 1690, pct: 60 },
+      l2: { raw: 2050, mv: 1650, pct: 58 },
+      srv: { deg: 88, mode: 'AUTO', moves: 12 },
+      dec: 'HOLD',
+      delta: 2,
+      tempC: 39.5,
+      light: { lux: 28000, wm2: 254.5 },
+      astro: { el: 52, az: 110, aoi: 4, eff: 99.8, clrWm2: 720 },
+      ina: { busV: 12.82, ma: 48, w: 0.62, tWh: 0.45, soc: 88, st: 'CHARGING', mwhMv: 37.5 },
+      pv: { ok: true, src: 'INA219_0x41', st: 'PRODUCING', busV: 17.01, ma: 410, w: 6.97, tWh: 4.21, netWh: 3.76 },
+      ups: { hw: true, batV: 3.92, vinV: 5.04, chg: true, pct: 76, ma: 160, useW: 0.94, chgW: 2.5, todayUsedWh: 1.2, chgMin: 25 },
+      pwr: { sagMv: 18, emiSd: 7 },
+      faults: []
+    })
+  });
+  const ingestRes = await worker.fetch(ingestReq, env);
+  assert.equal(ingestRes.status, 200);
+  const ingestData = await ingestRes.json();
+  assert.equal(ingestData.ok, true);
+  assert.ok(db._tables.has('telemetry_history'));
+  assert.ok(db._tables.has('admin_events'));
+  assert.ok(db._indexes.has('idx_telem_dev_ts'));
+  assert.ok(db._indexes.has('idx_events_ts'));
+
+  // 2. Query /api/history and verify UPS + PV sync fields
+  const histRes = await worker.fetch(new Request('https://example.workers.dev/api/history?dev=rig1&range=24h'), env);
+  assert.equal(histRes.status, 200);
+  const histData = await histRes.json();
+  assert.equal(histData.total, 1);
+  assert.equal(histData.summary.latestUpsPct, 76);
+  assert.equal(histData.points[0].upsHw, true);
+  assert.equal(histData.points[0].upsBatV, 3.92);
+  assert.equal(histData.points[0].upsUseW, 0.94);
+
+  // 3. Query /api/history.csv and check header/row column match + UPS fields
+  const csvRes = await worker.fetch(new Request('https://example.workers.dev/api/history.csv?dev=rig1&range=7d'), env);
+  assert.equal(csvRes.status, 200);
+  const csvText = await csvRes.text();
+  const lines = csvText.trim().split('\n');
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /ups_hw,ups_bat_v,ups_vin_v,ups_chg,ups_pct,ups_ma,ups_use_w,ups_chg_w,ups_today_wh,ups_chg_min/);
+  assert.equal(lines[0].split(',').length, lines[1].split(',').length);
+
+  // 4. Query /api/energy and verify stored UPS power (0.94W out, 160mA @ 5V = 0.80W) is reflected
+  const energyRes = await worker.fetch(new Request('https://example.workers.dev/api/energy?dev=rig1&horizon=24h'), env);
+  assert.equal(energyRes.status, 200);
+  const energyData = await energyRes.json();
+  assert.equal(energyData.ok, true);
+  assert.equal(energyData.instant.ups5vW, 0.8);
+  assert.equal(energyData.instant.upsOutW, 0.94);
+  assert.equal(energyData.instant.pvW, 6.97);
+
+  // 5. Auth + /api/events audit flow
+  const badLogin = await worker.fetch(new Request('https://example.workers.dev/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '1.2.3.4' },
+    body: JSON.stringify({ username: 'admin', password: 'wrong' })
+  }), env);
+  assert.equal(badLogin.status, 401);
+
+  const okLogin = await worker.fetch(new Request('https://example.workers.dev/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '1.2.3.4' },
+    body: JSON.stringify({ username: 'admin', password: 'secret-pass' })
+  }), env);
+  assert.equal(okLogin.status, 200);
+  const { token } = await okLogin.json();
+  assert.ok(token);
+
+  const postEv = await worker.fetch(new Request('https://example.workers.dev/api/events', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'CF-Connecting-IP': '1.2.3.4' },
+    body: JSON.stringify({ dev: 'rig1', category: 'CMD', detail: 'ups full' })
+  }), env);
+  assert.equal(postEv.status, 200);
+
+  const getEv = await worker.fetch(new Request('https://example.workers.dev/api/events?limit=40', {
+    headers: { Authorization: `Bearer ${token}` }
+  }), env);
+  assert.equal(getEv.status, 200);
+  const evData = await getEv.json();
+  assert.equal(evData.ok, true);
+  assert.equal(evData.events.length, 3);
+  assert.equal(evData.events[0].detail, 'ups full');
+  assert.equal(evData.events[2].detail.includes('FAILED'), true);
+});

@@ -518,14 +518,16 @@ export function createWattMeterDisplay(anisotropy) {
   let energyWh = 4.2;
 
   function update(elec, dtSec = 0) {
-    if (elec?.watts > 0 && dtSec > 0) {
+    const pvLive = !!(elec?.pvLive && typeof elec.pvTodayWh === 'number');
+    if (!pvLive && elec?.watts > 0 && dtSec > 0) {
       energyWh += (elec.watts * dtSec) / 3600;
     }
     const v = (elec?.panelVoltage ?? 13.8).toFixed(2);
     const a = (elec?.currentAmp ?? 0.65).toFixed(2);
     const w = (elec?.watts ?? 9.0).toFixed(1);
-    const wh = energyWh.toFixed(2);
-    const key = `${v}|${a}|${w}|${wh}`;
+    const wh = (pvLive ? elec.pvTodayWh : energyWh).toFixed(2);
+    const whTag = pvLive ? 'LIVE' : 'EST';
+    const key = `${v}|${a}|${w}|${wh}|${whTag}`;
     if (key === lastKey) return;
     lastKey = key;
 
@@ -568,7 +570,7 @@ export function createWattMeterDisplay(anisotropy) {
     ctx.fillStyle = '#a5d8ff';
     ctx.font = '600 24px "JetBrains Mono", monospace';
     ctx.textAlign = 'right';
-    ctx.fillText(`${wh}Wh EST`, 426, 174);
+    ctx.fillText(`${wh}Wh ${whTag}`, 426, 174);
 
     ctx.fillStyle = '#ffffff';
     ctx.font = '800 24px Inter, sans-serif';

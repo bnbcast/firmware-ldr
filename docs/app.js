@@ -598,7 +598,7 @@ function drawChart() {
   const fmtTs = (ts) => {
     if (!ts) return '';
     const dt = new Date(ts);
-    return activeChartRange === '7d'
+    return (activeChartRange === '24h' || activeChartRange === '7d')
       ? `${pad2(dt.getDate())}/${pad2(dt.getMonth() + 1)} ${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`
       : `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}:${pad2(dt.getSeconds())}`;
   };
@@ -2225,7 +2225,7 @@ async function connectWebSerial() {
     if (webSerialActive) {
       webSerialActive = false;
       markEspOffline('Koneksi Web Serial USB terputus');
-    } else {
+    } else if (!IS_LOCAL) {
       setPill('connPill', 'connText', 'st-warn', 'KLIK MQTT / USB');
     }
   }
@@ -2434,15 +2434,30 @@ async function loadCloudflareHistory(range) {
   const rangeNames = { '1h': '1 JAM', '24h': '24 JAM', '7d': '7 HARI' };
   if (titleEl) titleEl.textContent = `GRAFIK CAHAYA · ${rangeNames[range] || range}`;
   if (pktEl) pktEl.textContent = 'Memuat...';
-  try {
-    const r = await fetch(`${CF_API_BASE}/api/history?dev=${encodeURIComponent(mqttDevId)}&range=${encodeURIComponent(range)}`, { cache: 'no-store' });
-    const d = await r.json();
-    historyPts = Array.isArray(d.points) ? d.points : [];
-    const s = d.summary || {};
-    historySummaryTxt = `${d.total || 0} data · ${s.maxTemp || 0}°C`;
+  const q = `dev=${encodeURIComponent(mqttDevId)}&range=${encodeURIComponent(range)}`;
+  let loaded = null;
+  if (IS_LOCAL) {
+    try {
+      const rLoc = await fetch(`${API_BASE}/api/history?${q}`, { cache: 'no-store' });
+      if (rLoc.ok) loaded = await rLoc.json();
+    } catch {}
+  }
+  if (!loaded || (IS_LOCAL && (!Array.isArray(loaded.points) || loaded.points.length === 0) && navigator.onLine)) {
+    try {
+      const rCf = await fetch(`${CF_API_BASE}/api/history?${q}`, { cache: 'no-store' });
+      if (rCf.ok) {
+        const cfData = await rCf.json();
+        if (!loaded || (Array.isArray(cfData.points) && cfData.points.length > 0)) loaded = cfData;
+      }
+    } catch {}
+  }
+  if (loaded && loaded.ok) {
+    historyPts = Array.isArray(loaded.points) ? loaded.points : [];
+    const s = loaded.summary || {};
+    historySummaryTxt = `${loaded.total || 0} data · ${s.maxTemp || 0}°C`;
     if (pktEl) pktEl.textContent = historySummaryTxt;
     drawChart();
-  } catch {
+  } else {
     historyPts = [];
     historySummaryTxt = 'Gagal muat';
     if (pktEl) pktEl.textContent = historySummaryTxt;

@@ -349,12 +349,15 @@ struct LdrChannel {
         raw = static_cast<uint16_t>(emaRaw + 0.5f);
         mv  = static_cast<uint16_t>(mvSum / Config::ADC_SAMPLES);
 
-        // Auto-ranging ESP32 ADC attenuation for 3x finer resolution in bright outdoor sunlight
-        if (!lowRangeAttn && mv < 850 && mv > 0) {
+        // Auto-ranging ESP32 ADC attenuation for 3x finer resolution in bright outdoor sunlight.
+        // Keep exit threshold (960 mV) safely below ~1050 mV ADC_2_5db hardware saturation ceiling.
+        if (!lowRangeAttn && mv < 760 && mv > 0) {
             analogSetPinAttenuation(pin, ADC_2_5db);
+            (void)analogRead(pin);
             lowRangeAttn = true;
-        } else if (lowRangeAttn && mv > 1050) {
+        } else if (lowRangeAttn && mv >= 960) {
             analogSetPinAttenuation(pin, ADC_11db);
+            (void)analogRead(pin);
             lowRangeAttn = false;
         }
 
@@ -586,6 +589,8 @@ public:
         if (movedLastCycle_ && !atLimit) {
             if (absDelta > prevAbsDelta_ + 1) {
                 ++wrongDirCount_;
+                noRespCycles_ = 0;
+                noResponseSuspected = false;
                 if (wrongDirCount_ >= 5 && !wrongDirSuspected) {
                     wrongDirSuspected = true;
                     logf(LogLevel::WARN, "SRVO", "Arah servo kemungkinan terbalik! Klik 'Balik Arah' (servo invert).");
@@ -593,9 +598,18 @@ public:
             } else if (absDelta < prevAbsDelta_) {
                 wrongDirCount_ = 0;
                 wrongDirSuspected = false;
+                noRespCycles_ = 0;
+                noResponseSuspected = false;
+            } else if (absDelta >= 12 && absDelta == prevAbsDelta_) {
+                if (noRespCycles_ < 250) ++noRespCycles_;
+                if (noRespCycles_ >= 60 && !noResponseSuspected) {
+                    noResponseSuspected = true;
+                    logf(LogLevel::WARN, "SRVO", "Servo bergerak tapi selisih cahaya tak berubah 15 dtk — cek tuas/kabel sinyal MG996R.");
+                }
+            } else {
+                noRespCycles_ = 0;
+                noResponseSuspected = false;
             }
-            noRespCycles_ = 0;
-            noResponseSuspected = false;
         }
         prevAbsDelta_ = absDelta;
 
@@ -963,7 +977,8 @@ struct Ina219Monitor {
 
     void sample(bool servoMoving, bool pwmActive, uint32_t moveCount,
                 uint8_t rtcDay, bool rtcValid, bool sunDetected,
-                uint32_t maxLux, float cosEffPct) {
+                uint32_t maxLux, float cosEffPct,
+                bool pvPresent = false, float pvBusV = 0.0f, float pvMa = 0.0f) {
         uint32_t now = millis();
         if (!present) {
             // Auto-recover INA219 Load (0x40) every 5s after transient EMI/disconnect
@@ -1095,11 +1110,13 @@ struct Ina219Monitor {
             }
             socPct = estimateVrlaSoc(vocEma);
             bool outdoorDaySolar = (maxLux >= 600UL && (!rtcValid || gAstroElevDeg > 3.0f));
+            bool pvMeasuredCharging = pvPresent && (pvBusV >= 13.0f && pvMa >= 15.0f);
+            bool solarChgCond = pvPresent ? pvMeasuredCharging : (outdoorDaySolar || dvRising);
             if (busV >= 13.10f) {
                 battState = "CHARGING";
-            } else if (busV >= 12.80f) {
+            } else if (busV >= 12.80f && (!pvPresent || pvMeasuredCharging || dvRising)) {
                 battState = "FLOAT";
-            } else if (vocEma >= 12.05f && (outdoorDaySolar || dvRising)) {
+            } else if (vocEma >= 12.05f && solarChgCond) {
                 battState = "SOLAR_CHG";
             } else if (vocEma >= 12.15f) {
                 battState = "NORMAL";
@@ -2080,6 +2097,13 @@ static void saveCal() {
         if (gServo.mode != ServoMode::MANUAL) {
             gPrefs.putUChar("srv_mode", static_cast<uint8_t>(gServo.mode));
         }
+        gPrefs.end();
+    }
+}
+
+static void saveServoPos() {
+    if (gPrefs.begin(Config::NVS_CAL_NS, false)) {
+        gPrefs.putInt("srv_last", gServo.currentDeg);
         gPrefs.end();
     }
 }
@@ -3255,11 +3279,11 @@ static int computeClockTargetDeg(bool* outDay = nullptr, int* outPct = nullptr) 
     if (haDeg > 0.0f) azDeg = 360.0f - azDeg; // Afternoon -> West (180..360)
     gAstroAzDeg = azDeg;
 
-    // 4. Daylight window check: respect custom schedule [gClockStartMin..gClockEndMin] AND horizon
+    // 4. Daylight window check: custom schedule uses [gClockStartMin..gClockEndMin], default Astro tracks horizon > 1.5 deg
     uint32_t nowMin = static_cast<uint32_t>(gRtcH) * 60UL + gRtcMi;
     bool inWindow = (nowMin >= gClockStartMin && nowMin < gClockEndMin);
     bool customSched = (gClockStartMin != 360 || gClockEndMin != 1080);
-    bool isDay = customSched ? inWindow : (inWindow && gAstroElevDeg > 1.5f);
+    bool isDay = customSched ? inWindow : (gAstroElevDeg > 1.5f);
 
     if (!isDay) {
         if (outDay) *outDay = false;
@@ -3745,7 +3769,7 @@ static void publishStructuredTelemetry() {
     if (!gRtcPresent || !gRtcRunning || !gRtcPlausible) faults.add("RTC_INVALID");
     if (ESP.getMaxAllocHeap() < 36000) faults.add("LOW_HEAP_CONTIG");
 
-    char payload[4096];
+    static char payload[4096];
     size_t len = serializeJson(doc, payload, sizeof(payload));
     if (len > 0 && len < sizeof(payload) - 1) {
         Serial.print("[TELEM] ");
@@ -3794,7 +3818,7 @@ static void publishStructuredTelemetry() {
                 } else {
                     ++gCfPushFail;
                     gCfBackoffMs = 30000UL; // 30s backoff on failure so TLS heap doesn't thrash
-                    logf(LogLevel::WARN, "HIST", "Cloudflare D1 ingest gagal (HTTP %d, fail=%lu, retry 30d)",
+                    logf(LogLevel::WARN, "HIST", "Cloudflare D1 ingest gagal (HTTP %d, fail=%lu, retry 30 dtk)",
                          code, static_cast<unsigned long>(gCfPushFail));
                 }
             }
@@ -3882,6 +3906,7 @@ static void handleSerialCommand(char* line) {
     } else if (strncmp(line, "settime ", 8) == 0) {
         unsigned y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
         if (sscanf(line + 8, "%u-%u-%u %u:%u:%u", &y, &mo, &d, &h, &mi, &s) == 6) setRtcDateTime(y, mo, d, h, mi, s);
+        else logf(LogLevel::WARN, "RTC", "Format settime salah — gunakan: settime YYYY-MM-DD HH:MM:SS");
     } else if (strcmp(line, "cal guide") == 0) {
         startGuidedTest();
     } else if (strcmp(line, "cal dark") == 0) {
@@ -4463,7 +4488,7 @@ void loop() {
         gServo.updateSlew();
         if (!gServo.pwmActive && !gServo.isMoving() && gServo.posDirty) {
             gServo.posDirty = false;
-            saveCal();
+            saveServoPos();
         }
     }
 
@@ -4481,10 +4506,11 @@ void loop() {
         uint32_t maxLux = (sd.lux1 > sd.lux2) ? sd.lux1 : sd.lux2;
         bool prevStall = gIna.stallTripped;
         bool prevBSave = gIna.battSaveMode;
+        gPvIna.sample(gRtcD, (gRtcPresent && gRtcPlausible));
         gIna.sample(gServo.isMoving(), gServo.pwmActive, gServo.moveCount,
                     gRtcD, (gRtcPresent && gRtcPlausible), sd.sunDetected,
-                    maxLux, gAstroCosEffPct);
-        gPvIna.sample(gRtcD, (gRtcPresent && gRtcPlausible));
+                    maxLux, gAstroCosEffPct,
+                    gPvIna.present, gPvIna.busV, gPvIna.currentMa);
         if (!gSetupMode) {
             if (gIna.stallTripped && !prevStall) {
                 gServo.engageSafeLock();

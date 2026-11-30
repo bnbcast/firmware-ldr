@@ -78,12 +78,100 @@ const EXTRA_COLUMNS = [
   ['batt_st', "TEXT DEFAULT 'OFFLINE'"],
   ['mwh_mv', 'REAL DEFAULT 0'],
   ['sag_3v3', 'INTEGER DEFAULT 0'],
-  ['emi_sd', 'INTEGER DEFAULT 0']
+  ['emi_sd', 'INTEGER DEFAULT 0'],
+  ['ups_hw', 'INTEGER DEFAULT 0'],
+  ['ups_bat_v', 'REAL DEFAULT 0'],
+  ['ups_vin_v', 'REAL DEFAULT 0'],
+  ['ups_chg', 'INTEGER DEFAULT 0'],
+  ['ups_pct', 'INTEGER DEFAULT 100'],
+  ['ups_ma', 'REAL DEFAULT 145'],
+  ['ups_use_w', 'REAL DEFAULT 0.85'],
+  ['ups_chg_w', 'REAL DEFAULT 0'],
+  ['ups_today_wh', 'REAL DEFAULT 0'],
+  ['ups_chg_min', 'REAL DEFAULT 0']
 ];
 
 async function ensureSchema(db) {
   if (schemaReady || !db) return;
   try {
+    await db.prepare(
+      `CREATE TABLE IF NOT EXISTS telemetry_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL,
+        dev TEXT NOT NULL DEFAULT 'rig1',
+        l1_raw INTEGER DEFAULT 0,
+        l1_mv INTEGER DEFAULT 0,
+        l1_pct INTEGER DEFAULT 0,
+        l2_raw INTEGER DEFAULT 0,
+        l2_mv INTEGER DEFAULT 0,
+        l2_pct INTEGER DEFAULT 0,
+        srv_deg INTEGER DEFAULT 90,
+        srv_mode TEXT DEFAULT 'AUTO',
+        dec TEXT DEFAULT 'HOLD',
+        delta INTEGER DEFAULT 0,
+        rssi INTEGER DEFAULT 0,
+        temp_c REAL DEFAULT 0,
+        heap INTEGER DEFAULT 0,
+        bo INTEGER DEFAULT 0,
+        faults TEXT DEFAULT '',
+        lux INTEGER DEFAULT 0,
+        wm2 REAL DEFAULT 0,
+        clr_wm2 REAL DEFAULT 0,
+        astro_el REAL DEFAULT 0,
+        astro_az REAL DEFAULT 90,
+        aoi_deg REAL DEFAULT 0,
+        cos_eff REAL DEFAULT 100,
+        srv_moves INTEGER DEFAULT 0,
+        pv_ok INTEGER DEFAULT 0,
+        pv_src TEXT DEFAULT 'EST_OPTIC',
+        pv_st TEXT DEFAULT 'DARK',
+        pv_v REAL DEFAULT 0,
+        pv_ma REAL DEFAULT 0,
+        pv_w REAL DEFAULT 0,
+        pv_twh REAL DEFAULT 0,
+        load_v REAL DEFAULT 0,
+        load_ma REAL DEFAULT 0,
+        load_w REAL DEFAULT 0,
+        load_twh REAL DEFAULT 0,
+        net_wh REAL DEFAULT 0,
+        batt_soc INTEGER DEFAULT 0,
+        batt_st TEXT DEFAULT 'OFFLINE',
+        mwh_mv REAL DEFAULT 0,
+        sag_3v3 INTEGER DEFAULT 0,
+        emi_sd INTEGER DEFAULT 0,
+        ups_hw INTEGER DEFAULT 0,
+        ups_bat_v REAL DEFAULT 0,
+        ups_vin_v REAL DEFAULT 0,
+        ups_chg INTEGER DEFAULT 0,
+        ups_pct INTEGER DEFAULT 100,
+        ups_ma REAL DEFAULT 145,
+        ups_use_w REAL DEFAULT 0.85,
+        ups_chg_w REAL DEFAULT 0,
+        ups_today_wh REAL DEFAULT 0,
+        ups_chg_min REAL DEFAULT 0
+      )`
+    ).run();
+
+    await db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_telem_dev_ts ON telemetry_history(dev, ts)'
+    ).run();
+
+    await db.prepare(
+      `CREATE TABLE IF NOT EXISTS admin_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL,
+        dev TEXT NOT NULL DEFAULT 'rig1',
+        actor TEXT NOT NULL DEFAULT 'admin',
+        category TEXT NOT NULL DEFAULT 'SYS',
+        detail TEXT NOT NULL DEFAULT '',
+        ip TEXT DEFAULT ''
+      )`
+    ).run();
+
+    await db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_events_ts ON admin_events(ts)'
+    ).run();
+
     const info = await db.prepare('PRAGMA table_info(telemetry_history)').all();
     const existing = new Set((info.results || []).map(c => c.name));
     for (const [col, def] of EXTRA_COLUMNS) {
@@ -97,6 +185,31 @@ async function ensureSchema(db) {
   } catch {
     // Allow retry on subsequent requests if D1 was transiently unavailable
   }
+}
+
+async function recordAdminEvent(db, { dev = 'rig1', actor = 'admin', category = 'SYS', detail = '', ip = '' }) {
+  if (!db) return;
+  try {
+    await ensureSchema(db);
+    await db.prepare(
+      'INSERT INTO admin_events (ts, dev, actor, category, detail, ip) VALUES (?, ?, ?, ?, ?, ?)'
+    ).bind(
+      Date.now(),
+      String(dev || 'rig1').slice(0, 24),
+      String(actor || 'admin').slice(0, 32),
+      String(category || 'SYS').slice(0, 24),
+      String(detail || '').slice(0, 280),
+      String(ip || '').slice(0, 64)
+    ).run();
+  } catch {}
+}
+
+function getClientIp(request) {
+  return (
+    request.headers.get('CF-Connecting-IP') ||
+    (request.headers.get('X-Forwarded-For') || '').split(',')[0].trim() ||
+    'unknown'
+  );
 }
 
 function csvCell(v) {
@@ -125,7 +238,7 @@ function computePowerRates(row) {
   const pvOk = !!(r.pv_ok ?? r.max_pv_ok ?? 0);
   const pvV = safeNum(r.pv_v ?? r.avg_pv_v, 0);
   const pvMa = safeNum(r.pv_ma ?? r.avg_pv_ma, 0);
-  const loadV = safeNum(r.load_v ?? r.avg_load_v, 12.5);
+  const loadV = Math.max(5, safeNum(r.load_v ?? r.avg_load_v, 12.5));
 
   const pvPotentialW = pvW > 0.02 ? (pvW / Math.max(0.25, cosEff / 100)) : 0;
   const lossAoiW = Math.max(0, pvPotentialW - pvW);
@@ -141,16 +254,19 @@ function computePowerRates(row) {
   const battInW = Math.max(0, grossBattSurplusW - lossBattW);
   const battOutW = Math.max(0, load12vW + sccQuiescentW - pvAfterSccW);
 
-  const idleBaseW = load12vW > 0 ? Math.min(load12vW, 0.56) : 0;
+  const idleBaseW = load12vW > 0 ? Math.min(load12vW, (loadV * 45) / 1000) : 0;
   const servoW = Math.max(0, load12vW - idleBaseW) * 0.88;
   const idle12vW = idleBaseW * 0.88;
   const lossBuckW = load12vW * 0.12;
 
-  const ups5vW = 0.725; // ~145 mA @ 5V
+  const rawUpsMa = safeNum(r.ups_ma ?? r.avg_ups_ma, 145);
+  const upsMa = rawUpsMa > 0 ? Math.min(2000, rawUpsMa) : 145;
+  const ups5vW = Math.max(0.1, (upsMa * 5.0) / 1000);
   const sensorsW = 0.039; // 2x LDR/LM393 (23mW) + DS1307/AT24C32 (10mW) + INA219x2 (6mW)
-  const esp32W = ups5vW - sensorsW;
-  const lossUpsW = ups5vW * (1 / 0.85 - 1);
-  const upsOutW = ups5vW + lossUpsW;
+  const esp32W = Math.max(0.05, ups5vW - sensorsW);
+  const rawUpsUseW = safeNum(r.ups_use_w ?? r.avg_ups_use_w, 0);
+  const upsOutW = rawUpsUseW > 0.05 ? rawUpsUseW : (ups5vW / 0.85);
+  const lossUpsW = Math.max(0, upsOutW - ups5vW);
   const trackerTotalW = servoW + idle12vW + esp32W + sensorsW;
   const wasteW = lossAoiW + lossBuckW + lossSccW + lossBattW + lossUpsW;
   const usefulW = trackerTotalW + battInW;
@@ -233,10 +349,28 @@ export default {
     if (path === '/api/auth/login' && request.method === 'POST') {
       try {
         const body = await request.json();
-        const okUser = safeEqual((body.username || '').trim(), env.ADMIN_USER);
+        const attemptedUser = String(body.username || '').trim();
+        const okUser = safeEqual(attemptedUser, env.ADMIN_USER);
         const okPass = safeEqual(body.password || '', env.ADMIN_PASS);
-        if (!okUser || !okPass) return json({ ok: false, error: 'Username atau password salah.' }, 401);
+        const ip = getClientIp(request);
+        if (!okUser || !okPass) {
+          await recordAdminEvent(env.DB, {
+            dev: String(body.dev || 'rig1'),
+            actor: attemptedUser || 'unknown',
+            category: 'AUTH',
+            detail: 'LOGIN_FAILED (username atau password salah)',
+            ip
+          });
+          return json({ ok: false, error: 'Username atau password salah.' }, 401);
+        }
         const token = await issueToken(env, env.ADMIN_USER);
+        await recordAdminEvent(env.DB, {
+          dev: String(body.dev || 'rig1'),
+          actor: env.ADMIN_USER,
+          category: 'AUTH',
+          detail: 'LOGIN_SUCCESS',
+          ip
+        });
         return json({ ok: true, role: 'admin', user: env.ADMIN_USER, token });
       } catch {
         return json({ ok: false, error: 'Payload tidak valid.' }, 400);
@@ -252,6 +386,43 @@ export default {
       return json({ ok: true, role: 'admin', user: valid.user });
     }
 
+    // 2b. Admin Command & Security Audit Log (POST & GET /api/events)
+    if (path === '/api/events' && (request.method === 'POST' || request.method === 'GET')) {
+      const auth = request.headers.get('Authorization') || '';
+      const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+      const valid = await verifyToken(env, token);
+      if (!valid) return json({ ok: false, error: 'Unauthorized' }, 401);
+      await ensureSchema(env.DB);
+      if (request.method === 'POST') {
+        try {
+          const body = await request.json();
+          const dev = String(body.dev || 'rig1').slice(0, 24);
+          const category = String(body.category || 'CMD').slice(0, 24);
+          const detail = String(body.detail || '').slice(0, 280);
+          await recordAdminEvent(env.DB, {
+            dev,
+            actor: valid.user,
+            category,
+            detail,
+            ip: getClientIp(request)
+          });
+          return json({ ok: true });
+        } catch {
+          return json({ ok: false, error: 'Payload tidak valid.' }, 400);
+        }
+      }
+      const limit = Math.max(1, Math.min(200, Math.round(safeNum(url.searchParams.get('limit'), 40))));
+      const devFilter = (url.searchParams.get('dev') || '').trim().slice(0, 24);
+      const res = devFilter
+        ? await env.DB.prepare(
+            'SELECT id, ts, dev, actor, category, detail, ip FROM admin_events WHERE dev = ? ORDER BY ts DESC LIMIT ?'
+          ).bind(devFilter, limit).all()
+        : await env.DB.prepare(
+            'SELECT id, ts, dev, actor, category, detail, ip FROM admin_events ORDER BY ts DESC LIMIT ?'
+          ).bind(limit).all();
+      return json({ ok: true, events: res.results || [] });
+    }
+
     // 3. Telemetry History Ingest (Authenticated from ESP32 via X-Ingest-Key)
     if (path === '/api/ingest' && request.method === 'POST') {
       const key = request.headers.get('X-Ingest-Key') || '';
@@ -262,46 +433,61 @@ export default {
         const ts = Date.now();
         const dev = String(j.mqtt?.dev || j.dev || 'rig1').slice(0, 24);
         const faultsStr = Array.isArray(j.faults) ? j.faults.join(',') : '';
+        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
         const pvOk = j.pv?.ok ? 1 : 0;
         const pvSrc = String(j.pv?.src || (pvOk ? 'INA219_0x41' : 'EST_OPTIC')).slice(0, 20);
         const pvSt = String(j.pv?.st || 'DARK').slice(0, 20);
-        const pvV = safeNum(j.pv?.busV, 0);
-        const pvMa = safeNum(j.pv?.ma, 0);
-        const pvW = safeNum(j.pv?.w ?? j.ina?.sunW, 0);
-        const pvTWh = safeNum(j.pv?.tWh ?? j.ina?.sunWh, 0);
-        const loadV = safeNum(j.ina?.busV, 0);
-        const loadMa = safeNum(j.ina?.ma, 0);
-        const loadW = safeNum(j.ina?.w, 0);
-        const loadTWh = safeNum(j.ina?.tWh, 0);
+        const pvV = clamp(safeNum(j.pv?.busV, 0), 0, 60);
+        const pvMa = clamp(safeNum(j.pv?.ma, 0), 0, 100000);
+        const pvW = clamp(safeNum(j.pv?.w ?? j.ina?.sunW, 0), 0, 6000);
+        const pvTWh = Math.max(0, safeNum(j.pv?.tWh ?? j.ina?.sunWh, 0));
+        const loadV = clamp(safeNum(j.ina?.busV, 0), 0, 60);
+        const loadMa = clamp(safeNum(j.ina?.ma, 0), 0, 100000);
+        const loadW = clamp(safeNum(j.ina?.w, 0), 0, 6000);
+        const loadTWh = Math.max(0, safeNum(j.ina?.tWh, 0));
         const netWh = safeNum(j.pv?.netWh, pvTWh - loadTWh);
+
+        const upsHw = j.ups?.hw ? 1 : 0;
+        const upsBatV = clamp(safeNum(j.ups?.batV, 0), 0, 10);
+        const upsVinV = clamp(safeNum(j.ups?.vinV, 0), 0, 20);
+        const upsChg = j.ups?.chg ? 1 : 0;
+        const upsPct = clamp(Math.round(safeNum(j.ups?.pct, 100)), 0, 100);
+        const upsMa = clamp(safeNum(j.ups?.ma, 145), 0, 5000);
+        const upsUseW = clamp(safeNum(j.ups?.useW, 0.85), 0, 30);
+        const upsChgW = clamp(safeNum(j.ups?.chgW, 0), 0, 30);
+        const upsTodayWh = Math.max(0, safeNum(j.ups?.todayUsedWh, 0));
+        const upsChgMin = Math.max(0, safeNum(j.ups?.chgMin, 0));
 
         await env.DB.prepare(
           `INSERT INTO telemetry_history
            (ts, dev, l1_raw, l1_mv, l1_pct, l2_raw, l2_mv, l2_pct, srv_deg, srv_mode, dec, delta, rssi, temp_c, heap, bo, faults,
             lux, wm2, clr_wm2, astro_el, astro_az, aoi_deg, cos_eff, srv_moves,
-            pv_ok, pv_src, pv_st, pv_v, pv_ma, pv_w, pv_twh, load_v, load_ma, load_w, load_twh, net_wh, batt_soc, batt_st, mwh_mv, sag_3v3, emi_sd)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            pv_ok, pv_src, pv_st, pv_v, pv_ma, pv_w, pv_twh, load_v, load_ma, load_w, load_twh, net_wh, batt_soc, batt_st, mwh_mv, sag_3v3, emi_sd,
+            ups_hw, ups_bat_v, ups_vin_v, ups_chg, ups_pct, ups_ma, ups_use_w, ups_chg_w, ups_today_wh, ups_chg_min)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).bind(
           ts, dev,
-          safeNum(j.l1?.raw, 0), safeNum(j.l1?.mv, 0), safeNum(j.l1?.pct, 0),
-          safeNum(j.l2?.raw, 0), safeNum(j.l2?.mv, 0), safeNum(j.l2?.pct, 0),
-          safeNum(j.srv?.deg, 90), String(j.srv?.mode || 'AUTO').slice(0, 12),
-          String(j.dec || 'HOLD').slice(0, 24), safeNum(j.delta, 0),
-          safeNum(j.wifi?.rssi, 0), safeNum(j.tempC, 0), safeNum(j.heap, 0), safeNum(j.bo, 0), faultsStr.slice(0, 160),
-          safeNum(j.light?.lux, 0), safeNum(j.light?.wm2, 0), safeNum(j.astro?.clrWm2, 0),
-          safeNum(j.astro?.el, 0), safeNum(j.astro?.az, 90), safeNum(j.astro?.aoi, 0), safeNum(j.astro?.eff, 100),
-          safeNum(j.srv?.moves, 0),
+          clamp(safeNum(j.l1?.raw, 0), 0, 4095), clamp(safeNum(j.l1?.mv, 0), 0, 5000), clamp(safeNum(j.l1?.pct, 0), 0, 100),
+          clamp(safeNum(j.l2?.raw, 0), 0, 4095), clamp(safeNum(j.l2?.mv, 0), 0, 5000), clamp(safeNum(j.l2?.pct, 0), 0, 100),
+          clamp(safeNum(j.srv?.deg, 90), 0, 180), String(j.srv?.mode || 'AUTO').slice(0, 12),
+          String(j.dec || 'HOLD').slice(0, 24), clamp(safeNum(j.delta, 0), -100, 100),
+          safeNum(j.wifi?.rssi, 0), clamp(safeNum(j.tempC, 0), -20, 110), safeNum(j.heap, 0), safeNum(j.bo, 0), faultsStr.slice(0, 160),
+          Math.max(0, safeNum(j.light?.lux, 0)), Math.max(0, safeNum(j.light?.wm2, 0)), Math.max(0, safeNum(j.astro?.clrWm2, 0)),
+          safeNum(j.astro?.el, 0), safeNum(j.astro?.az, 90), clamp(safeNum(j.astro?.aoi, 0), 0, 180), clamp(safeNum(j.astro?.eff, 100), 0, 100),
+          Math.max(0, safeNum(j.srv?.moves, 0)),
           pvOk, pvSrc, pvSt, pvV, pvMa, pvW, pvTWh,
           loadV, loadMa, loadW, loadTWh, netWh,
-          safeNum(j.ina?.soc, 0), String(j.ina?.st || 'OFFLINE').slice(0, 16), safeNum(j.ina?.mwhMv, 0),
-          safeNum(j.pwr?.sagMv, 0), safeNum(j.pwr?.emiSd, 0)
+          clamp(safeNum(j.ina?.soc, 0), 0, 100), String(j.ina?.st || 'OFFLINE').slice(0, 16), Math.max(0, safeNum(j.ina?.mwhMv, 0)),
+          Math.max(0, safeNum(j.pwr?.sagMv, 0)), Math.max(0, safeNum(j.pwr?.emiSd, 0)),
+          upsHw, upsBatV, upsVinV, upsChg, upsPct, upsMa, upsUseW, upsChgW, upsTodayWh, upsChgMin
         ).run();
 
         // Opportunistic retention prune (> 30 days)
         if (Math.random() < 0.02) {
           const cutoff = ts - 30 * 24 * 60 * 60 * 1000;
           await env.DB.prepare('DELETE FROM telemetry_history WHERE ts < ?').bind(cutoff).run();
+          await env.DB.prepare('DELETE FROM admin_events WHERE ts < ?').bind(cutoff).run();
         }
         return json({ ok: true, ts });
       } catch (err) {
@@ -321,7 +507,8 @@ export default {
       const { results } = await env.DB.prepare(
         `SELECT ts, l1_raw, l1_pct, l2_raw, l2_pct, srv_deg, delta, rssi, temp_c, bo, faults,
                 lux, wm2, clr_wm2, astro_el, astro_az, aoi_deg, cos_eff,
-                pv_ok, pv_v, pv_ma, pv_w, pv_twh, load_v, load_ma, load_w, load_twh, net_wh, batt_soc, batt_st
+                pv_ok, pv_v, pv_ma, pv_w, pv_twh, load_v, load_ma, load_w, load_twh, net_wh, batt_soc, batt_st,
+                ups_hw, ups_bat_v, ups_pct, ups_ma, ups_use_w, ups_today_wh
          FROM telemetry_history WHERE dev = ? AND ts >= ? ORDER BY ts ASC LIMIT 3000`
       ).bind(dev, since).all();
 
@@ -357,6 +544,7 @@ export default {
           avgCosEff: rows.length ? Math.round((sumCos / rows.length) * 10) / 10 : 0,
           maxPvW: Math.round(maxPvW * 100) / 100,
           latestNetWh: last ? Math.round(Number(last.net_wh || 0) * 100) / 100 : 0,
+          latestUpsPct: last ? Number(last.ups_pct ?? 100) : 100,
           maxTemp: Math.round(maxTemp * 10) / 10,
           maxBo
         },
@@ -367,7 +555,8 @@ export default {
           el: r.astro_el ?? 0, az: r.astro_az ?? 90, aoi: r.aoi_deg ?? 0, cosEff: r.cos_eff ?? 100,
           pvOk: !!r.pv_ok, pvV: r.pv_v ?? 0, pvMa: r.pv_ma ?? 0, pvW: r.pv_w ?? 0, pvTWh: r.pv_twh ?? 0,
           loadV: r.load_v ?? 0, loadMa: r.load_ma ?? 0, loadW: r.load_w ?? 0, loadTWh: r.load_twh ?? 0,
-          netWh: r.net_wh ?? 0, soc: r.batt_soc ?? 0, battSt: r.batt_st || 'OFFLINE'
+          netWh: r.net_wh ?? 0, soc: r.batt_soc ?? 0, battSt: r.batt_st || 'OFFLINE',
+          upsHw: !!r.ups_hw, upsBatV: r.ups_bat_v ?? 0, upsPct: r.ups_pct ?? 100, upsUseW: r.ups_use_w ?? 0.85
         }))
       });
     }
@@ -387,6 +576,7 @@ export default {
                 srv_deg, srv_mode, srv_moves, dec, delta,
                 pv_ok, pv_src, pv_st, pv_v, pv_ma, pv_w, pv_twh,
                 load_v, load_ma, load_w, load_twh, net_wh, batt_soc, batt_st, mwh_mv,
+                ups_hw, ups_bat_v, ups_vin_v, ups_chg, ups_pct, ups_ma, ups_use_w, ups_chg_w, ups_today_wh, ups_chg_min,
                 sag_3v3, emi_sd, rssi, temp_c, heap, bo, faults
          FROM telemetry_history WHERE dev = ? AND ts >= ? ORDER BY ts ASC LIMIT 10000`
       ).bind(dev, since).all();
@@ -397,6 +587,7 @@ export default {
         'servo_deg', 'servo_mode', 'servo_moves', 'decision', 'delta_pct',
         'pv_ok', 'pv_src', 'pv_st', 'pv_v', 'pv_ma', 'pv_w', 'pv_today_wh',
         'load_v', 'load_ma', 'load_w', 'load_today_wh', 'net_wh', 'batt_soc', 'batt_state', 'mwh_per_move',
+        'ups_hw', 'ups_bat_v', 'ups_vin_v', 'ups_chg', 'ups_pct', 'ups_ma', 'ups_use_w', 'ups_chg_w', 'ups_today_wh', 'ups_chg_min',
         'rail3v3_sag_mv', 'emi_sd', 'rssi', 'temp_c', 'heap', 'bo', 'faults'
       ].join(',');
 
@@ -413,6 +604,8 @@ export default {
           r.pv_v ?? 0, r.pv_ma ?? 0, r.pv_w ?? 0, r.pv_twh ?? 0,
           r.load_v ?? 0, r.load_ma ?? 0, r.load_w ?? 0, r.load_twh ?? 0,
           r.net_wh ?? 0, r.batt_soc ?? 0, r.batt_st || 'OFFLINE', r.mwh_mv ?? 0,
+          r.ups_hw ?? 0, r.ups_bat_v ?? 0, r.ups_vin_v ?? 0, r.ups_chg ?? 0,
+          r.ups_pct ?? 100, r.ups_ma ?? 145, r.ups_use_w ?? 0.85, r.ups_chg_w ?? 0, r.ups_today_wh ?? 0, r.ups_chg_min ?? 0,
           r.sag_3v3 ?? 0, r.emi_sd ?? 0, r.rssi ?? 0, r.temp_c ?? 0, r.heap ?? 0, r.bo ?? 0, r.faults || ''
         ].map(csvCell).join(','));
       }
@@ -443,6 +636,7 @@ export default {
                   AVG(pv_w) AS avg_pv_w, MAX(pv_w) AS max_pv_w,
                   AVG(load_w) AS avg_load_w, AVG(cos_eff) AS avg_cos,
                   MAX(pv_ok) AS max_pv_ok, AVG(pv_v) AS avg_pv_v, AVG(pv_ma) AS avg_pv_ma, AVG(load_v) AS avg_load_v,
+                  AVG(ups_ma) AS avg_ups_ma, AVG(ups_use_w) AS avg_ups_use_w,
                   MIN(ts) AS min_ts, MAX(ts) AS max_ts
            FROM telemetry_history
            WHERE dev = ? AND ts >= ?
@@ -451,16 +645,16 @@ export default {
            LIMIT 800`
         ).bind(dev, since30d).all(),
         env.DB.prepare(
-          `SELECT ts, pv_w, load_w, cos_eff, pv_ok, pv_v, pv_ma, load_v
+          `SELECT ts, pv_w, load_w, cos_eff, pv_ok, pv_v, pv_ma, load_v, ups_ma, ups_use_w
            FROM telemetry_history
            WHERE dev = ? AND ts >= ?
-           ORDER BY ts ASC
+           ORDER BY ts DESC
            LIMIT 240`
         ).bind(dev, since2h).all()
       ]);
 
       const hrRows = hourlyRes.results || [];
-      const recRows = recentRes.results || [];
+      const recRows = (recentRes.results || []).slice().reverse();
 
       const h1m = EMPTY_ENERGY();
       const h1h = EMPTY_ENERGY();

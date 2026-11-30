@@ -102,6 +102,10 @@ const state = {
   },
   decision: 'HOLD',
   delta: 0,
+  lastCmd: '-',
+  wifi: { ok: false, ssid: '', ip: '', rssi: 0, ch: 0, disc: 0, rsn: 0, setup: false },
+  mqtt: { ok: false, reconn: 0, fail: 0, rc: 0, dev: 'rig1' },
+  stats: { holdS: 0, trackS: 0, satS: 0 },
   simLight: { active: false, deg: 90, elevation: 55, intensity: 0.85 },
   history: [],
   logs: [],
@@ -785,16 +789,24 @@ function pushHistorySnapshot() {
     v33BaseMv: state.pwr?.baseMv || 0,
     sag3v3: state.pwr?.sagMv || 0,
     emiSd: state.pwr?.emiSd || 0,
+    upsHw: state.ups?.hw ? 1 : 0,
+    upsBatV: state.ups?.batV ?? 0,
+    upsPct: state.ups?.pct ?? 100,
+    upsUseW: state.ups?.useW ?? 0.85,
     tempC: state.tempC ?? 0,
+    rssi: state.wifi?.ok ? (state.wifi.rssi || 0) : 0,
+    bo: state.brownoutCount || 0,
     faults: Array.isArray(state.faults) ? state.faults.join(',') : ''
   });
   if (state.history.length > 2400) state.history.shift();
 }
 
+let simStatsFracMs = 0;
+
 function tickSimulator() {
   if (state.sourceMode !== 'sim') return;
   state.firmwareType = 'SIMULATOR';
-  state.firmwareVersion = 'SIM-0.7.0';
+  state.firmwareVersion = 'SIM-0.7.1';
   const jitter = () => Math.round((Math.random() - 0.5) * 20);
   let r1 = 2150 + jitter(), r2 = 2100 + jitter(), sd1 = 8, sd2 = 7;
 
@@ -1025,6 +1037,15 @@ function tickSimulator() {
   state.tempC = 39.2;
   state.rtcPresent = true; state.rtcRunning = true; state.rtcPlausible = true;
   state.rtcTimeStr = formatRtc();
+  simStatsFracMs += 250;
+  if (simStatsFracMs >= 1000) {
+    simStatsFracMs -= 1000;
+    const isSat = (state.ldr1.health && state.ldr1.health.startsWith('SATURATED')) ||
+                  (state.ldr2.health && state.ldr2.health.startsWith('SATURATED'));
+    if (isSat) state.stats.satS += 1;
+    if (state.decision !== 'HOLD' && state.servo.mode === 'AUTO') state.stats.trackS += 1;
+    else state.stats.holdS += 1;
+  }
   state.packetCount += 1; pktCounterWindow += 1; state.lastPacketMs = Date.now();
   recordSessionMetrics();
 
@@ -1066,6 +1087,35 @@ function parseEsp32SerialLine(line) {
       if (typeof t.loopMs === 'number') state.loopMs = t.loopMs;
       if (typeof t.i2cErr === 'number') state.i2cErr = t.i2cErr;
       if (typeof t.eeprom === 'boolean') state.eeprom = t.eeprom;
+      if (typeof t.lastCmd === 'string' && t.lastCmd) state.lastCmd = t.lastCmd;
+      if (t.wifi) {
+        state.wifi = {
+          ok: !!t.wifi.ok,
+          ssid: t.wifi.ssid || '',
+          ip: t.wifi.ip || '',
+          rssi: t.wifi.rssi ?? 0,
+          ch: t.wifi.ch ?? 0,
+          disc: t.wifi.disc ?? 0,
+          rsn: t.wifi.rsn ?? 0,
+          setup: !!t.wifi.setup
+        };
+      }
+      if (t.mqtt) {
+        state.mqtt = {
+          ok: !!t.mqtt.ok,
+          reconn: t.mqtt.reconn ?? 0,
+          fail: t.mqtt.fail ?? 0,
+          rc: t.mqtt.rc ?? 0,
+          dev: t.mqtt.dev || 'rig1'
+        };
+      }
+      if (t.stats) {
+        state.stats = {
+          holdS: t.stats.holdS ?? state.stats.holdS ?? 0,
+          trackS: t.stats.trackS ?? state.stats.trackS ?? 0,
+          satS: t.stats.satS ?? state.stats.satS ?? 0
+        };
+      }
 
       if (t.pwr) {
         state.pwr = {
@@ -1603,12 +1653,65 @@ const server = http.createServer(async (req, res) => {
       rawDiff: state.rawDiff, i2cAddresses: state.i2cAddresses, calibrated: state.calibrated,
       cal: { dark1: state.dark1, bright1: state.bright1, bih1: state.bih1, dark2: state.dark2, bright2: state.bright2, bih2: state.bih2 },
       ldr1: { ...state.ldr1, bih: state.bih1 }, ldr2: { ...state.ldr2, bih: state.bih2 },
-      servo: state.servo, sun: state.sun, park: state.park, clk: state.clk, astro: state.astro, light: state.light, ina: state.ina, pv: state.pv, ups: state.ups, faults: state.faults, events: state.events.slice(-80),
+      servo: state.servo, sun: state.sun, park: state.park, clk: state.clk, astro: state.astro, light: state.light, ina: state.ina, pv: state.pv, ups: state.ups, wifi: state.wifi, mqtt: state.mqtt, stats: state.stats, lastCmd: state.lastCmd, faults: state.faults, events: state.events.slice(-80),
       sessionStats: state.sessionStats,
       delta: state.delta, deadband: DEADBAND_PCT, decision: state.decision,
       explain: buildExplain(), checklist: buildChecklist(),
       rtc: { present: state.rtcPresent, running: state.rtcRunning, plausible: state.rtcPlausible, time: state.rtcTimeStr || formatRtc() },
       guide: state.guide, preset: state.preset, simLight: state.simLight, blackboxFile: path.basename(BLACKBOX_FILE)
+    });
+  }
+
+  if (req.method === 'GET' && p === '/api/history') {
+    const dev = String(url.searchParams.get('dev') || state.mqtt?.dev || 'rig1').slice(0, 24);
+    const range = url.searchParams.get('range') || '24h';
+    const rangeMap = { '1h': 3600e3, '24h': 86400e3, '7d': 7 * 86400e3, '30d': 30 * 86400e3 };
+    const windowMs = rangeMap[range] || 86400e3;
+    const since = Date.now() - windowMs;
+    const rows = state.history.filter((h) => (h.tsMs || 0) >= since);
+    const maxPts = 240;
+    let points = rows;
+    if (rows.length > maxPts) {
+      const step = rows.length / maxPts;
+      points = [];
+      for (let i = 0; i < maxPts; i++) points.push(rows[Math.floor(i * step)]);
+      if (points[points.length - 1] !== rows[rows.length - 1]) points.push(rows[rows.length - 1]);
+    }
+    let sum1 = 0, sum2 = 0, sumCos = 0, maxTemp = 0, maxBo = 0, maxPvW = 0;
+    for (const r of rows) {
+      sum1 += r.pct1 || 0;
+      sum2 += r.pct2 || 0;
+      sumCos += Number(r.cosEff ?? 100);
+      if ((r.tempC || 0) > maxTemp) maxTemp = r.tempC;
+      if ((r.bo || 0) > maxBo) maxBo = r.bo;
+      if (Number(r.pvW || 0) > maxPvW) maxPvW = Number(r.pvW || 0);
+    }
+    const last = rows.length ? rows[rows.length - 1] : null;
+    return sendJson(res, 200, {
+      ok: true,
+      dev,
+      range,
+      total: rows.length,
+      summary: {
+        avgL1: rows.length ? Math.round(sum1 / rows.length) : 0,
+        avgL2: rows.length ? Math.round(sum2 / rows.length) : 0,
+        avgCosEff: rows.length ? Math.round((sumCos / rows.length) * 10) / 10 : 0,
+        maxPvW: Math.round(maxPvW * 100) / 100,
+        latestNetWh: last ? Math.round(Number(last.netWh || 0) * 100) / 100 : 0,
+        latestUpsPct: last ? Number(last.upsPct ?? 100) : 100,
+        maxTemp: Math.round(maxTemp * 10) / 10,
+        maxBo
+      },
+      points: points.map((r) => ({
+        ts: r.tsMs, p1: r.pct1, p2: r.pct2, r1: r.raw1, r2: r.raw2,
+        deg: r.deg, rssi: r.rssi ?? 0, tempC: r.tempC ?? 0,
+        lux: r.lux ?? 0, wm2: r.wm2 ?? 0, clrWm2: r.clrWm2 ?? 0,
+        el: r.el ?? 0, az: r.az ?? 90, aoi: r.aoi ?? 0, cosEff: r.cosEff ?? 100,
+        pvOk: !!r.pvOk, pvV: r.pvV ?? 0, pvMa: r.pvMa ?? 0, pvW: r.pvW ?? 0, pvTWh: r.pvTWh ?? 0,
+        loadV: r.loadV ?? 0, loadMa: r.loadMa ?? 0, loadW: r.loadW ?? 0, loadTWh: r.loadTWh ?? 0,
+        netWh: r.netWh ?? 0, soc: r.soc ?? 0, battSt: r.battSt || 'OFFLINE',
+        upsHw: !!r.upsHw, upsBatV: r.upsBatV ?? 0, upsPct: r.upsPct ?? 100, upsUseW: r.upsUseW ?? 0.85
+      }))
     });
   }
 
@@ -1681,7 +1784,29 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && p === '/api/serial/send') {
     const body = await readBody(req);
     const cmd = (body.cmd || '').trim();
-    return sendJson(res, cmd ? 200 : 400, { ok: cmd ? sendSerialCommand(cmd) : false });
+    if (!cmd) return sendJson(res, 400, { ok: false });
+    state.lastCmd = cmd.slice(0, 63);
+    if (state.hardwareConnected && state.sourceMode === 'usb') {
+      return sendJson(res, 200, { ok: sendSerialCommand(cmd) });
+    }
+    // Apply simulator parity when USB is not active so Web UI buttons update state immediately
+    if (cmd === 'ups full') {
+      state.ups.usedMah = 0; state.ups.pct = 100; state.ups.needPct = 0; state.ups.lastFull = formatRtc();
+    } else if (cmd === 'ups reset') {
+      state.ups.todayUsedMah = 0; state.ups.todayUsedWh = 0; state.ups.todayChgWh = 0; state.ups.chgMin = 0;
+    } else if (cmd === 'energy reset') {
+      state.ina.tMah = 0; state.ina.tWh = 0; state.ina.mah = 0; state.ina.wh = 0; state.ina.sunWh = 0; state.ina.chgMin = 0;
+      state.pv.tMah = 0; state.pv.tWh = 0; state.pv.mah = 0; state.pv.wh = 0; state.pv.netWh = 0;
+    } else if (cmd === 'resetstats') {
+      state.stats = { holdS: 0, trackS: 0, satS: 0 };
+      state.history = [];
+    } else if (cmd.startsWith('buck ')) {
+      const nums = cmd.slice(5).trim().split(/\s+/).map(Number);
+      if (Number.isFinite(nums[0]) && nums[0] >= 4.8 && nums[0] <= 7.2) state.ina.xl1V = nums[0];
+      if (Number.isFinite(nums[1]) && nums[1] >= 14.5 && nums[1] <= 22.0) state.pv.xl2V = nums[1];
+    }
+    addLog(2, 'CMD', `[SIM] ${cmd}`);
+    return sendJson(res, 200, { ok: true, simulated: true });
   }
 
   if (req.method === 'POST' && p === '/api/cal') {
@@ -1691,7 +1816,7 @@ const server = http.createServer(async (req, res) => {
     if (body.action === 'dark') { state.dark1 = state.ldr1.raw; state.dark2 = state.ldr2.raw; state.calibrated = true; }
     else if (body.action === 'bright') { state.bright1 = state.ldr1.raw; state.bright2 = state.ldr2.raw; state.bih1 = state.bright1 >= state.dark1; state.bih2 = state.bright2 >= state.dark2; state.calibrated = true; }
     else if (body.action === 'reset') { state.dark1 = 500; state.bright1 = 3500; state.dark2 = 500; state.bright2 = 3500; state.bih1 = true; state.bih2 = true; state.calibrated = false; }
-    else if (body.action === 'resetstats') { state.history = []; }
+    else if (body.action === 'resetstats') { state.history = []; state.stats = { holdS: 0, trackS: 0, satS: 0 }; }
     return sendJson(res, 200, { ok: true });
   }
 
@@ -1702,9 +1827,16 @@ const server = http.createServer(async (req, res) => {
       const pad = (n) => String(n).padStart(2, '0');
       sendSerialCommand(`settime ${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`);
     }
-    const ep = body.utcEpoch || body.epoch;
-    if (ep) { state.rtcOffsetMs = (ep * 1000) - Date.now(); state.rtcTimeStr = formatRtc(); }
-    return sendJson(res, 200, { ok: true });
+    const utcEp = Number(body.utcEpoch);
+    if (Number.isFinite(utcEp) && utcEp > 0) {
+      state.rtcOffsetMs = (utcEp * 1000) - Date.now();
+      state.rtcTimeStr = formatRtc();
+    } else if (Number.isFinite(Number(body.epoch)) && Number(body.epoch) > 0) {
+      const d = new Date(Number(body.epoch) * 1000);
+      const pad = (n) => String(n).padStart(2, '0');
+      state.rtcTimeStr = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+    }
+    return sendJson(res, 200, { ok: true, rtc: state.rtcTimeStr });
   }
 
   if (req.method === 'POST' && p === '/api/selftest') {

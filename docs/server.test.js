@@ -335,3 +335,77 @@ test('parseEsp32SerialLine ingests v0.7.1-dual-ina-ups-3d daily UPS charge/disch
   state.sourceMode = 'sim';
   tickSimulator();
 });
+
+test('server parses stats/wifi/mqtt/lastCmd, serves /api/history, executes sim commands, and handles /api/rtc safely', async () => {
+  parseEsp32SerialLine(`[TELEM] ${JSON.stringify({
+    fw: '0.7.1-dual-ina-ups-3d',
+    lastCmd: 'servo auto',
+    wifi: { ok: true, ssid: 'SolarLab', ip: '192.168.1.50', rssi: -61, ch: 6, disc: 1, rsn: 8, setup: false },
+    mqtt: { ok: true, reconn: 0, fail: 0, rc: 0, dev: 'rig1' },
+    stats: { holdS: 120, trackS: 45, satS: 3 },
+    l1: { raw: 2000, mv: 1612, pct: 50, min: 1990, max: 2010, sd: 4, h: 'OK', bih: true },
+    l2: { raw: 1980, mv: 1596, pct: 49, min: 1970, max: 1990, sd: 4, h: 'OK', bih: true },
+    faults: []
+  })}`);
+
+  assert.equal(state.lastCmd, 'servo auto');
+  assert.equal(state.wifi.ok, true);
+  assert.equal(state.wifi.rssi, -61);
+  assert.equal(state.mqtt.ok, true);
+  assert.equal(state.stats.trackS, 45);
+  assert.equal(state.stats.holdS, 120);
+
+  state.sourceMode = 'sim';
+  tickSimulator();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const stRes = await fetch(`${base}/api/status`);
+    const st = await stRes.json();
+    assert.ok(st.stats && typeof st.stats.holdS === 'number');
+    assert.ok(st.wifi && typeof st.wifi.ok === 'boolean');
+    assert.ok(st.mqtt && typeof st.mqtt.dev === 'string');
+    assert.ok(typeof st.lastCmd === 'string');
+
+    const histRes = await fetch(`${base}/api/history?dev=rig1&range=1h`);
+    assert.equal(histRes.status, 200);
+    const hist = await histRes.json();
+    assert.equal(hist.ok, true);
+    assert.ok(hist.total >= 1);
+    assert.ok(Array.isArray(hist.points) && hist.points.length >= 1);
+    assert.ok(typeof hist.points[0].upsPct === 'number');
+
+    // Sim command handling: ups full & buck update
+    state.ups.pct = 64;
+    const cmdRes = await fetch(`${base}/api/serial/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cmd: 'ups full' })
+    });
+    assert.equal(cmdRes.status, 200);
+    assert.equal(state.ups.pct, 100);
+
+    const buckRes = await fetch(`${base}/api/serial/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cmd: 'buck 6.6 17.2' })
+    });
+    assert.equal(buckRes.status, 200);
+    assert.equal(state.ina.xl1V, 6.6);
+    assert.equal(state.pv.xl2V, 17.2);
+
+    // RTC endpoint with explicit local epoch (no utcEpoch) should set exact UTC timestamp string without timezone drift
+    const fixedLocalEpoch = Math.floor(Date.UTC(2026, 10, 30, 14, 30, 0) / 1000);
+    const rtcRes = await fetch(`${base}/api/rtc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ epoch: fixedLocalEpoch })
+    });
+    assert.equal(rtcRes.status, 200);
+    const rtcData = await rtcRes.json();
+    assert.equal(rtcData.rtc, '2026-11-30 14:30:00');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

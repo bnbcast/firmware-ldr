@@ -2404,10 +2404,29 @@ class SolarTrackerDigitalTwin {
         metrics = `MG996R · Mode: ${srv.locked ? 'SAFE-LOCK' : srv.mode} · Sudut: ${srv.deg}° (Target ${srv.target}°) · Suplai XL4015 #1: ${e.xl4015OutV.toFixed(2)} V / ${e.xl4015OutA.toFixed(2)} A`;
       }
     } else if (this.selectedHotspot === 'wattmeter') {
-      metrics = `Tegangan Panel (Est.): ${e.panelVoltage.toFixed(2)} V · Arus (Est.): ${e.currentAmp.toFixed(2)} A · Daya: ${e.watts.toFixed(1)} W`;
+      const tag = e.pvLive ? '[LIVE]' : '[EST]';
+      const whTxt = e.pvLive && typeof e.pvTodayWh === 'number' ? ` · Panen: ${e.pvTodayWh.toFixed(2)} Wh` : '';
+      metrics = `${tag} Tegangan Panel: ${e.panelVoltage.toFixed(2)} V · Arus: ${e.currentAmp.toFixed(2)} A · Daya: ${e.watts.toFixed(1)} W${whTxt}`;
     } else if (this.selectedHotspot === 'ina219') {
       const tag = e.inaLive ? '[LIVE 0x40]' : '[SIM]';
       metrics = `${tag} Bus 12V: ${e.ina219BusV.toFixed(2)} V · Arus Input XL4015: ${e.ina219CurrentA.toFixed(2)} A · Daya: ${e.ina219PowerW.toFixed(2)} W · Shunt R100: ${e.ina219ShuntMv.toFixed(1)} mV`;
+    } else if (this.selectedHotspot === 'ina219_pv') {
+      const pv = d?.pv || {};
+      const tag = pv.ok ? `[LIVE ${pv.addr || '0x41'} · ${pv.bus || 'Wire'}]` : '[EST/OFFLINE]';
+      const busV = Number(pv.busV || 0).toFixed(2);
+      const ma = Math.round(Number(pv.ma || 0));
+      const pw = Number(pv.w || 0).toFixed(2);
+      const tWh = Number(pv.tWh || 0).toFixed(2);
+      const netWh = Number(pv.netWh || 0);
+      metrics = `${tag} Panel PV: ${busV} V · Arus: ${ma} mA (${pw} W) · Panen: ${tWh} Wh · Net: ${netWh >= 0 ? '+' : ''}${netWh.toFixed(2)} Wh`;
+    } else if (this.selectedHotspot === 'xl4015_2') {
+      const pv = d?.pv || {};
+      const xl2Target = Number(pv.xl2V ?? 17.0).toFixed(2);
+      const outV = pv.ok ? `${Number(pv.busV || 0).toFixed(2)} V` : `${e.panelVoltage.toFixed(2)} V (Est.)`;
+      const pvSt = pv.st || (e.charging ? 'PRODUCING' : 'STANDBY');
+      metrics = `Target Clamp: ${xl2Target} V (<26V aman INA219 #2) · Terukur: ${outV} · Status: ${pvSt}`;
+    } else if (this.selectedHotspot === 'perfboard') {
+      metrics = 'Common GND Solder Bus (Pengganti Breadboard): INA219 #1 GND · XL4015 #1 OUT− · MG996R Cokelat · Tiny RTC GND · ESP32 GND';
     } else if (this.selectedHotspot === 'breadboard') {
       if (s < 2) {
         titleText = 'Breadboard (Siap Common GND)';
@@ -2809,6 +2828,19 @@ class SolarTrackerDigitalTwin {
       if (typeof ina.srv6Ma === 'number') {
         this.lastElec.xl4015OutA = Math.max(0, ina.srv6Ma / 1000);
       }
+    }
+    if (d?.pv?.ok) {
+      const pv = d.pv;
+      this.lastElec.pvLive = true;
+      this.lastElec.panelVoltage = Number(pv.busV || 0);
+      this.lastElec.currentAmp = Math.max(0, Number(pv.ma || 0)) / 1000;
+      this.lastElec.watts = Number(pv.w || 0);
+      this.lastElec.pvTodayWh = Number(pv.tWh || 0);
+    }
+    if (d?.ups) {
+      if (d.ups.hw && Number(d.ups.batV || 0) > 0) this.lastElec.upsBattV = Number(d.ups.batV);
+      if (d.ups.hw && Number(d.ups.vinV || 0) > 0) this.lastElec.upsInV = Number(d.ups.vinV);
+      if (typeof d.ups.pct === 'number') this.lastElec.upsSocPct = d.ups.pct;
     }
     this.rig.updateTelemetryVisuals(d, this.lastElec, dt);
 
