@@ -1304,7 +1304,6 @@ struct PvIna219Monitor {
         pvState = "OFFLINE";
         return false;
     }
-
     void resetCounters() {
         totalMah = 0.0f;
         totalWh  = 0.0f;
@@ -1913,6 +1912,21 @@ static void scanI2c() {
                 }
             } else {
                 logf(LogLevel::INFO, "I2C", "Wire1(25/26): Ditemukan perangkat di 0x%02X", a);
+            }
+        }
+    }
+    // Scan dedicated I2C1 (SDA=25, SCL=26) for INA219 #2 PV (auto-detects 0x40 or 0x41)
+    logf(LogLevel::INFO, "I2C", "Memindai bus I2C2 (SDA=%u, SCL=%u) untuk INA219 PV...", Config::PIN_I2C2_SDA, Config::PIN_I2C2_SCL);
+    for (uint8_t a = 1; a < 127; ++a) {
+        Wire1.beginTransmission(a);
+        if (Wire1.endTransmission() == 0) {
+            ++count;
+            if ((a == Config::I2C_ADDR_INA219 || a == Config::I2C_ADDR_INA219_PV) && !gPvIna.present) {
+                if (gPvIna.beginOn(&Wire1, a)) {
+                    logf(LogLevel::INFO, "I2C", "Ditemukan 0x%02X di Wire1 25/26 (INA219 #2 PV Panel Surya Shunt 0.1ohm)", a);
+                }
+            } else {
+                logf(LogLevel::INFO, "I2C", "Ditemukan perangkat di Wire1 0x%02X", a);
             }
         }
     }
