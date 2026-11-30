@@ -537,6 +537,7 @@ export default {
       }
 
       const lastRow = recRows.length ? recRows[recRows.length - 1] : null;
+      const latestPvOk = !!(lastRow && Number(lastRow.pv_ok) === 1);
       const instRates = lastRow ? computePowerRates(lastRow) : computePowerRates({});
       const refH = h24h.activeHours > 0 ? h24h : (h1h.activeHours > 0 ? h1h : h1m);
       const baseH = Math.max(0.0002, refH.activeHours || 0);
@@ -552,6 +553,8 @@ export default {
         ok: true,
         dev,
         horizon,
+        pvOk: latestPvOk,
+        pvSrc: latestPvOk ? 'INA219_0x41' : 'EST_OPTIC',
         instant: {
           pvW: r2(instRates.pvW),
           pvPotentialW: r2(instRates.pvPotentialW),

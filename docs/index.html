@@ -6,7 +6,7 @@
   <title>SolarTracker ESP32 Live Monitor</title>
   <link rel="icon" type="image/jpeg" href="./favicon.jpg?v=1">
   <link rel="apple-touch-icon" href="./favicon.jpg?v=1">
-  <link rel="stylesheet" href="./styles.css?v=29">
+  <link rel="stylesheet" href="./styles.css?v=41">
   <script type="importmap">
     {
       "imports": {
@@ -60,7 +60,10 @@
           <div class="sensor-row">
             <div class="card">
               <div class="card-head">
-                <span class="label">LDR 1 · GPIO34 (TIMUR)</span>
+                <div class="ina-v2-title-row">
+                  <span class="label">Sensor Cahaya Timur</span>
+                  <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="ldr_sensor" aria-label="Penjelasan sensor cahaya timur">i</button>
+                </div>
                 <span id="b1" class="status-pill st-warn"><span class="status-dot"></span><span id="b1Text">--</span></span>
               </div>
               <div class="big-row">
@@ -68,14 +71,17 @@
                 <span class="mono big-sub" id="raw1">-- / 4095</span>
               </div>
               <div class="meter-track"><div id="bar1" class="meter-fill"></div></div>
-              <div class="kv"><span>Tegangan</span><strong class="mono" id="mv1">-- mV</strong></div>
-              <div class="kv"><span>Min / Maks / SD</span><strong class="mono" id="win1">--</strong></div>
-              <div class="kv"><span>Sinyal Sensor</span><strong id="bih1">--</strong></div>
+              <div class="kv"><span class="kv-lbl-with-info">Tegangan Sensor <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ldr_voltage" aria-label="Penjelasan tegangan sensor cahaya">i</button></span><strong class="mono" id="mv1">-- mV</strong></div>
+              <div class="kv"><span class="kv-lbl-with-info">Rentang Stabil <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ldr_stability" aria-label="Penjelasan rentang stabil sensor cahaya">i</button></span><strong class="mono" id="win1">--</strong></div>
+              <div class="kv"><span class="kv-lbl-with-info">Respon Cahaya <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ldr_polarity" aria-label="Penjelasan respon arah sensor cahaya">i</button></span><strong id="bih1">--</strong></div>
             </div>
 
             <div class="card">
               <div class="card-head">
-                <span class="label">LDR 2 · GPIO35 (BARAT)</span>
+                <div class="ina-v2-title-row">
+                  <span class="label">Sensor Cahaya Barat</span>
+                  <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="ldr_sensor" aria-label="Penjelasan sensor cahaya barat">i</button>
+                </div>
                 <span id="b2" class="status-pill st-warn"><span class="status-dot"></span><span id="b2Text">--</span></span>
               </div>
               <div class="big-row">
@@ -83,15 +89,18 @@
                 <span class="mono big-sub" id="raw2">-- / 4095</span>
               </div>
               <div class="meter-track"><div id="bar2" class="meter-fill"></div></div>
-              <div class="kv"><span>Tegangan</span><strong class="mono" id="mv2">-- mV</strong></div>
-              <div class="kv"><span>Min / Maks / SD</span><strong class="mono" id="win2">--</strong></div>
-              <div class="kv"><span>Sinyal Sensor</span><strong id="bih2">--</strong></div>
+              <div class="kv"><span class="kv-lbl-with-info">Tegangan Sensor <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ldr_voltage" aria-label="Penjelasan tegangan sensor cahaya">i</button></span><strong class="mono" id="mv2">-- mV</strong></div>
+              <div class="kv"><span class="kv-lbl-with-info">Rentang Stabil <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ldr_stability" aria-label="Penjelasan rentang stabil sensor cahaya">i</button></span><strong class="mono" id="win2">--</strong></div>
+              <div class="kv"><span class="kv-lbl-with-info">Respon Cahaya <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ldr_polarity" aria-label="Penjelasan respon arah sensor cahaya">i</button></span><strong id="bih2">--</strong></div>
             </div>
           </div>
 
           <div class="card chart-box">
             <div class="card-head" style="margin-bottom:8px;min-height:30px">
-              <span class="label" id="chartTitleLbl">GRAFIK CAHAYA · LIVE</span>
+              <div class="ina-v2-title-row">
+                <span class="label" id="chartTitleLbl">Grafik Cahaya Live</span>
+                <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="light_chart" aria-label="Penjelasan grafik cahaya live">i</button>
+              </div>
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                 <div class="chart-range-group" role="group" aria-label="Rentang Grafik">
                   <button class="range-btn active" data-range="live">Live</button>
@@ -100,18 +109,18 @@
                   <button class="range-btn" data-range="7d">7H</button>
                 </div>
                 <div class="chart-range-group" role="group" aria-label="Zoom Timeline">
-                  <button class="range-btn" id="btnZoomOut" title="Zoom Out">−</button>
+                  <button class="range-btn" id="btnZoomOut" title="Perkecil Tampilan">−</button>
                   <button class="range-btn" id="btnZoomReset" title="Reset Zoom">1× </button>
-                  <button class="range-btn" id="btnZoomIn" title="Zoom In">+</button>
+                  <button class="range-btn" id="btnZoomIn" title="Perbesar Tampilan">+</button>
                 </div>
                 <span class="mono muted-sm" id="pktChip">0 pkt</span>
               </div>
             </div>
             <div class="chart-series-bar" role="group" aria-label="Overlay Grafik">
-              <button type="button" class="chart-series-btn active" data-series="ldr1"><span class="series-swatch sw-ldr1"></span>LDR1 (%)</button>
-              <button type="button" class="chart-series-btn active" data-series="ldr2"><span class="series-swatch sw-ldr2"></span>LDR2 (%)</button>
-              <button type="button" class="chart-series-btn active" data-series="pvW"><span class="series-swatch sw-pvw"></span>Daya PV (W)</button>
-              <button type="button" class="chart-series-btn active" data-series="cosEff"><span class="series-swatch sw-eff"></span>Efisiensi (%)</button>
+              <button type="button" class="chart-series-btn active" data-series="ldr1"><span class="series-swatch sw-ldr1"></span>Timur (%)</button>
+              <button type="button" class="chart-series-btn active" data-series="ldr2"><span class="series-swatch sw-ldr2"></span>Barat (%)</button>
+              <button type="button" class="chart-series-btn active" data-series="pvW"><span class="series-swatch sw-pvw"></span>Panel (W)</button>
+              <button type="button" class="chart-series-btn active" data-series="cosEff"><span class="series-swatch sw-eff"></span>Arah (%)</button>
               <span class="chart-axis-note mono" id="chartAxisNote">Kiri: % · Kanan: W</span>
             </div>
             <div class="chart-canvas-wrap">
@@ -128,238 +137,20 @@
             </div>
           </div>
 
-          <div id="inaPowerCard" class="card ina-v2-card">
-            <!-- Header & 3-Second Health Verdict -->
-            <div class="ina-v2-head">
-              <div class="ina-v2-title-group">
-                <div class="ina-v2-title-row">
-                  <h2 class="ina-v2-title">Daya, Panel Surya &amp; Aki 12V</h2>
-                  <button type="button" class="ina-info-btn" data-help="status" aria-label="Penjelasan status daya dan sensor">i</button>
-                </div>
-                <div class="ina-v2-meta">
-                  <span id="pvSourceTag" class="pv-src-meta mono">Sumber: Estimasi Optik · Menunggu data</span>
-                </div>
-              </div>
-              <span id="inaStatePill" class="status-pill st-neutral"><span class="status-dot"></span><span id="inaStateText">Menunggu</span></span>
-            </div>
-
-            <div id="inaVerdictBanner" class="ina-v2-verdict is-neutral" role="status" aria-live="polite">
-              <span id="inaVerdictText">Menunggu data sensor daya INA219 — status kelistrikan akan muncul otomatis saat perangkat terhubung.</span>
-            </div>
-
-            <!-- Layer 1: 4 Core KPI Summary Strip (Flat Single-Elevation) -->
-            <div class="ina-v2-kpi-strip" role="region" aria-label="Ringkasan Daya Utama">
-              <div class="ina-v2-kpi">
-                <div class="ina-v2-kpi-top">
-                  <span class="ina-v2-kpi-lbl">Aki 12V</span>
-                  <button type="button" class="ina-info-btn" data-help="aki" aria-label="Penjelasan kapasitas dan tegangan Aki 12V">i</button>
-                </div>
-                <div class="ina-v2-kpi-main">
-                  <strong class="ina-v2-val mono" id="inaSoc">--%</strong>
-                  <span class="ina-v2-inline-sub mono" id="inaBusV">-- V</span>
-                </div>
-                <div class="ina-bar-track"><div id="inaSocBar" class="ina-bar-fill"></div></div>
-                <span class="ina-v2-sub mono" id="inaRunH">Est. sisa: -- jam</span>
-              </div>
-
-              <div class="ina-v2-kpi">
-                <div class="ina-v2-kpi-top">
-                  <span class="ina-v2-kpi-lbl">Panel Surya (PV)</span>
-                  <button type="button" class="ina-info-btn" data-help="pv" aria-label="Penjelasan daya panel surya">i</button>
-                </div>
-                <div class="ina-v2-kpi-main">
-                  <strong class="ina-v2-val mono ina-val-pv" id="pvPowerW">~-- W</strong>
-                </div>
-                <span class="ina-v2-sub mono" id="pvEnergySub">Hari ini: -- Wh · Peak -- W</span>
-              </div>
-
-              <div class="ina-v2-kpi">
-                <div class="ina-v2-kpi-top">
-                  <span class="ina-v2-kpi-lbl">Beban Alat 12V</span>
-                  <button type="button" class="ina-info-btn" data-help="load" aria-label="Penjelasan pemakaian daya alat">i</button>
-                </div>
-                <div class="ina-v2-kpi-main">
-                  <strong class="ina-v2-val mono ina-val-load" id="inaW">-- W</strong>
-                  <span class="ina-v2-inline-sub mono" id="inaMa">-- mA</span>
-                </div>
-                <span class="ina-v2-sub mono" id="inaSrv6Ma">Peak: -- W · 6.5V≈-- mA</span>
-              </div>
-
-              <div class="ina-v2-kpi">
-                <div class="ina-v2-kpi-top">
-                  <span class="ina-v2-kpi-lbl">Neraca Hari Ini</span>
-                  <button type="button" class="ina-info-btn" data-help="net" aria-label="Penjelasan neraca energi harian dan status pengisian">i</button>
-                </div>
-                <div class="ina-v2-kpi-main">
-                  <strong class="ina-v2-val mono" id="pvNetWh">-- Wh</strong>
-                </div>
-                <div class="ina-v2-sub-row">
-                  <span id="inaChgBadge" class="batt-badge batt-badge-idle">TIDAK CAS</span>
-                </div>
-              </div>
-            </div>
-
-            <!-- Layer 2: Interactive Area Chart (PV vs 12V Load with Crosshair) -->
-            <div class="ina-v2-chart-section">
-              <div class="ina-v2-chart-head">
-                <div class="ina-v2-chart-title-wrap">
-                  <span class="ina-v2-chart-title">Grafik Daya Masuk vs Pemakaian (W)</span>
-                  <button type="button" class="ina-info-btn" data-help="chart" aria-label="Cara membaca grafik daya PV vs Beban">i</button>
-                </div>
-                <div class="ina-v2-chart-controls">
-                  <button type="button" class="ina-series-btn active" data-inaseries="pv" aria-pressed="true">
-                    <span class="ina-swatch sw-pv"></span>Panel PV
-                  </button>
-                  <button type="button" class="ina-series-btn active" data-inaseries="load" aria-pressed="true">
-                    <span class="ina-swatch sw-load"></span>Beban 12V
-                  </button>
-                  <span id="inaChartLiveDelta" class="ina-v2-delta mono">Selisih: -- W</span>
-                </div>
-              </div>
-
-              <div id="inaPowerChartWrap" class="ina-v2-chart-wrap">
-                <canvas id="inaPowerAreaChart" class="ina-v2-chart-canvas" width="760" height="176" tabindex="0" role="img" aria-label="Grafik area perbandingan daya panel surya dan beban alat 12V. Gunakan kursor atau tombol panah kiri dan kanan untuk melihat detail waktu."></canvas>
-                <div id="inaChartTooltip" class="ina-v2-chart-tip" hidden aria-live="polite"></div>
-              </div>
-            </div>
-
-            <!-- Layer 3: Progressive Disclosure Accordion (Technical & Diagnostics) -->
-            <div class="ina-v2-accordion">
-              <button type="button" id="btnInaDetailsToggle" class="ina-v2-acc-trigger" aria-expanded="false" aria-controls="inaDetailsBody">
-                <span class="ina-v2-acc-left">
-                  <span class="ina-v2-acc-label">Detail Teknis &amp; Diagnostik</span>
-                  <span id="inaDetailsPreview" class="ina-v2-acc-preview mono">CAR --% · Tracking --% · UPS 100%</span>
-                </span>
-                <svg class="ina-v2-acc-chevron" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M5 7.5L10 12.5L15 7.5"/>
-                </svg>
-              </button>
-
-              <div id="inaDetailsBody" class="ina-v2-acc-body" hidden>
-                <!-- Technical Group A: Aki 12V & Charge Acceptance (CAR) -->
-                <div class="ina-v2-tech-grid">
-                  <div class="ina-v2-tech-col">
-                    <div class="ina-v2-tech-head">
-                      <span class="ina-v2-tech-title">Detail Aki 12V &amp; Efisiensi Cas (CAR)</span>
-                      <button type="button" class="ina-info-btn" data-help="car" aria-label="Penjelasan Charge Acceptance Rate dan detail aki">i</button>
-                    </div>
-
-                    <div class="ina-v2-kv-inline">
-                      <div class="ina-v2-kv"><span>Tegangan Min / Maks</span><strong class="mono" id="inaMinMaxV">Min/Max: -- / -- V</strong></div>
-                      <div class="ina-v2-kv"><span>Arus Puncak &amp; Shunt</span><strong class="mono" id="inaPeakMa">Peak: -- mA · Shunt -- mV</strong></div>
-                      <div class="ina-v2-kv"><span>Butuh hingga penuh</span><strong class="mono"><span id="inaNeedPctTxt">--%</span> <span class="muted-sm" id="inaNeedWhTxt">(~-- Wh)</span></strong></div>
-                    </div>
-
-                    <div class="ina-v2-car-block" id="inaCarBox">
-                      <div class="car-head-row">
-                        <span class="ina-v2-sub-heading">Efisiensi Pengisian (CAR)</span>
-                        <span id="inaCarGradePill" class="car-grade-pill car-grade-idle">SIAGA</span>
-                      </div>
-                      <div class="car-hero-row">
-                        <strong class="car-pct-big mono" id="inaCarPctVal">--%</strong>
-                        <div class="car-meter-wrap">
-                          <div class="car-meter-track" role="progressbar" aria-label="Charge Acceptance Rate" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="inaCarProgress">
-                            <div id="inaCarBarFill" class="car-meter-fill" style="width:0%"></div>
-                          </div>
-                          <div class="car-meter-ticks mono"><span>0%</span><span>50%</span><span>80%</span><span>100%</span></div>
-                        </div>
-                      </div>
-                      <div class="car-compare-bars">
-                        <div class="car-cbar-row">
-                          <span class="car-cbar-lbl">Masuk PV</span>
-                          <div class="car-cbar-track"><div id="inaCarPvBar" class="car-cbar-fill car-cbar-pv" style="width:0%"></div></div>
-                          <strong class="car-cbar-val mono" id="inaCarPvWhVal">-- Wh</strong>
-                        </div>
-                        <div class="car-cbar-row">
-                          <span class="car-cbar-lbl">Tersimpan ΔV</span>
-                          <div class="car-cbar-track"><div id="inaCarStoredBar" class="car-cbar-fill car-cbar-stored" style="width:0%"></div></div>
-                          <strong class="car-cbar-val mono" id="inaCarStoredWhVal">-- Wh</strong>
-                        </div>
-                      </div>
-                      <div class="car-delta-foot">
-                        <span>Delta Voltase: <strong class="mono" id="inaCarDeltaVVal">-- V</strong></span>
-                        <span class="mono muted-sm" id="inaCarVoltRangeVal">-- → -- V</span>
-                      </div>
-                    </div>
-
-                    <div class="ina-v2-kv-inline">
-                      <div class="ina-v2-kv"><span>Terakhir cas</span><strong class="mono" id="inaLastChgVal">--</strong></div>
-                      <div class="ina-v2-kv"><span>Pemakaian hari ini</span><strong class="mono" id="inaDailyVal">-- mAh · -- Wh</strong></div>
-                      <div class="ina-v2-kv"><span>Durasi cas / per langkah</span><strong class="mono" id="inaChgEffVal">-- mnt · -- mWh/step</strong></div>
-                      <div class="ina-v2-kv"><span>Panen surya hari ini</span><strong class="mono" id="inaSunYieldVal">~-- W (~-- Wh)</strong></div>
-                    </div>
-                  </div>
-
-                  <!-- Technical Group B & C: Panel PV Tracking + UPS 5V -->
-                  <div class="ina-v2-tech-col">
-                    <div class="ina-v2-tech-head">
-                      <span class="ina-v2-tech-title">Panel Surya (0x41) &amp; Tracking Optik</span>
-                      <button type="button" class="ina-info-btn" data-help="tracking" aria-label="Penjelasan sensor PV 0x41 dan efisiensi sudut tracking">i</button>
-                    </div>
-
-                    <div class="ina-v2-kv-inline">
-                      <div class="ina-v2-kv"><span>Tegangan &amp; Arus PV</span><strong class="mono"><span id="pvVolt">-- V</span> · <span class="muted-sm" id="pvMaSub">0x41 belum terpasang</span></strong></div>
-                      <div class="ina-v2-kv"><span>Efisiensi Tracking</span><strong class="mono"><span id="pvCosEff">--% cos</span> · <span class="muted-sm" id="pvTrackSub">AOI --° · -- W/m²</span></strong></div>
-                      <div class="ina-v2-kv"><span>Rincian Beban &amp; Langkah</span><strong class="mono" id="pvNetSub">Beban -- Wh · -- mWh/step</strong></div>
-                    </div>
-
-                    <div class="ina-v2-divider"></div>
-
-                    <div class="ina-v2-tech-head">
-                      <span class="ina-v2-tech-title">Baterai UPS 5V · 2×18650 <span id="upsSourceTag" class="eff-mini-tag">Estimasi</span></span>
-                      <div class="ina-v2-tech-head-right">
-                        <button type="button" class="ina-info-btn" data-help="ups" aria-label="Penjelasan baterai UPS 5V ESP32">i</button>
-                        <button id="btnUpsFull" class="btn btn-secondary admin-only" style="padding:2px 8px;font-size:0.72rem" title="Tandai baterai UPS 5V penuh 100%">UPS 100%</button>
-                      </div>
-                    </div>
-
-                    <div class="ups-hero-row">
-                      <div class="ups-pct-big mono" id="upsPctBig">100%</div>
-                      <div class="ups-bar-wrap">
-                        <div class="ups-bar-shell">
-                          <div id="upsBarFill" class="ups-bar-fill" style="width:100%"></div>
-                        </div>
-                        <div class="ups-bar-cap"></div>
-                      </div>
-                    </div>
-                    <div class="ina-v2-ups-stats">
-                      <div><span class="ina-v2-ups-lbl">Arus ESP32</span><strong class="mono" id="upsMaVal">~145 mA</strong></div>
-                      <div><span class="ina-v2-ups-lbl">Sisa Waktu</span><strong class="mono" id="upsRemHVal">~19.0 jam</strong></div>
-                      <div><span class="ina-v2-ups-lbl">Butuh Penuh</span><strong class="mono" id="upsNeedVal">+0%</strong></div>
-                    </div>
-                    <div class="ups-chart-wrap">
-                      <div class="ups-chart-head">
-                        <span>Tren Mini · UPS (%) &amp; Daya 12V (W)</span>
-                        <span class="mono" id="upsUsedTxt">0 / 4400 mAh</span>
-                      </div>
-                      <canvas id="upsPowerChart" width="300" height="54" class="ups-spark-canvas"></canvas>
-                    </div>
-                    <div class="ups-foot-note">Terakhir penuh: <strong class="mono" id="upsLastFullVal">--</strong></div>
-                  </div>
-                </div>
-
-                <!-- Footer Telemetry & Actions -->
-                <div class="ina-foot ina-v2-foot">
-                  <span class="mono" id="inaCumTxt">Total lewat: -- mAh · -- Wh · Rata²: -- mA · 12V Sag: -- mV · Load+: -- V</span>
-                  <div class="ina-foot-actions">
-                    <button id="btnInaThesisCsv" class="btn btn-secondary" style="padding:4px 10px;font-size:0.74rem">Unduh CSV Tesis</button>
-                    <button id="btnResetEnergy" class="btn btn-secondary admin-only" style="padding:4px 10px;font-size:0.74rem">Reset mAh/Wh</button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
           <div id="publicSummaryCard" class="card public-summary">
-            <div class="card-head" style="margin-bottom:8px">
-              <span class="label">RINGKASAN PERANGKAT &amp; LINGKUNGAN</span>
-              <span class="status-pill st-neutral public-only"><span class="status-dot" style="background:#007aff"></span><span>Read-Only Publik</span></span>
+            <div class="card-head" style="margin-bottom:10px">
+              <div class="ina-v2-title-row">
+                <span class="label">Kesehatan Perangkat</span>
+                <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="dev_summary" aria-label="Penjelasan ringkasan kesehatan perangkat">i</button>
+              </div>
+              <span class="status-pill st-neutral public-only"><span class="status-dot" style="background:#007aff"></span><span>Mode Lihat Saja</span></span>
             </div>
             <div class="stat-tiles">
               <div class="stat-tile">
                 <div class="stat-tile-top">
                   <span class="mac-ico ico-orange"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M14 14.76V5a2 2 0 0 0-4 0v9.76a4 4 0 1 0 4 0z"/></svg></span>
                   <span class="stat-tile-lbl">Suhu Chip</span>
+                  <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="dev_temp" aria-label="Penjelasan suhu chip ESP32">i</button>
                 </div>
                 <strong class="stat-tile-val mono" id="pubTemp">--°C</strong>
                 <span class="stat-tile-sub" id="pubTempSub">Sensor internal</span>
@@ -368,6 +159,7 @@
                 <div class="stat-tile-top">
                   <span class="mac-ico ico-blue"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg></span>
                   <span class="stat-tile-lbl">Sinyal WiFi</span>
+                  <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="dev_wifi" aria-label="Penjelasan kekuatan sinyal WiFi">i</button>
                 </div>
                 <strong class="stat-tile-val mono" id="pubRssi">-- dBm</strong>
                 <span class="stat-tile-sub" id="pubWifiSub">Menghubungkan...</span>
@@ -375,45 +167,52 @@
               <div class="stat-tile">
                 <div class="stat-tile-top">
                   <span class="mac-ico ico-indigo"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
-                  <span class="stat-tile-lbl">Uptime</span>
+                  <span class="stat-tile-lbl">Waktu Nyala</span>
+                  <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="dev_uptime" aria-label="Penjelasan waktu nyala dan mulai ulang ESP32">i</button>
                 </div>
                 <strong class="stat-tile-val mono" id="pubUptime">--</strong>
-                <span class="stat-tile-sub" id="pubBootSub">Boot #--</span>
+                <span class="stat-tile-sub" id="pubBootSub">Mulai #--</span>
               </div>
               <div class="stat-tile">
                 <div class="stat-tile-top">
                   <span class="mac-ico ico-green"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></span>
-                  <span class="stat-tile-lbl">Daya</span>
+                  <span class="stat-tile-lbl">Stabilitas Listrik</span>
+                  <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="dev_power" aria-label="Penjelasan stabilitas listrik 3.3V">i</button>
                 </div>
-                <strong class="stat-tile-val mono" id="pubPower">0× BO</strong>
-                <span class="stat-tile-sub" id="pubPowerSub">3V3 Sag 0 mV</span>
+                <strong class="stat-tile-val mono" id="pubPower">Aman</strong>
+                <span class="stat-tile-sub" id="pubPowerSub">Tegangan 3.3V stabil</span>
               </div>
               <div class="stat-tile">
                 <div class="stat-tile-top">
                   <span class="mac-ico ico-teal"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg></span>
-                  <span class="stat-tile-lbl">Servo</span>
+                  <span class="stat-tile-lbl">Gerak Motor</span>
+                  <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="dev_moves" aria-label="Penjelasan jumlah gerak motor penggerak">i</button>
                 </div>
-                <strong class="stat-tile-val mono" id="pubMoves">0 step</strong>
-                <span class="stat-tile-sub" id="pubPwmSub">PWM 1500 µs</span>
+                <strong class="stat-tile-val mono" id="pubMoves">0 kali</strong>
+                <span class="stat-tile-sub" id="pubPwmSub">Motor siap</span>
               </div>
               <div class="stat-tile">
                 <div class="stat-tile-top">
                   <span class="mac-ico ico-amber"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg></span>
-                  <span class="stat-tile-lbl">Tracking</span>
+                  <span class="stat-tile-lbl">Ikut Matahari</span>
+                  <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="dev_track" aria-label="Penjelasan waktu aktif mengikuti matahari">i</button>
                 </div>
                 <strong class="stat-tile-val mono" id="pubTrack">0 dtk</strong>
-                <span class="stat-tile-sub" id="pubSatSub">Gelap/Sat: 0 dtk</span>
+                <span class="stat-tile-sub" id="pubSatSub">Diam: 0 dtk</span>
               </div>
             </div>
           </div>
 
         </div>
 
-        <!-- Right Column: Servo MG996R Controller + Diagnosis + Quick Calibration -->
+        <!-- Right Column: Servo Controller (Progressive Disclosure) + Diagnosis + Quick Calibration -->
         <div class="col">
           <div class="card servo-card">
             <div class="card-head">
-              <span class="label">SERVO MG996R (METAL GEAR) · PIN P18 (GPIO18)</span>
+              <div class="ina-v2-title-row">
+                <span class="label">Penggerak Panel (Servo)</span>
+                <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="servo_ctrl" aria-label="Penjelasan kontrol penggerak panel surya">i</button>
+              </div>
               <span id="servoModePill" class="status-pill st-ok"><span class="status-dot"></span><span id="servoModeText">AUTO</span></span>
             </div>
 
@@ -421,132 +220,471 @@
               <canvas id="servoGauge" width="210" height="122" class="servo-gauge"></canvas>
               <div class="servo-stats">
                 <div class="metric-big" id="servoDegBig">90°</div>
-                <div class="muted-sm">Target: <strong class="mono" id="servoTargetTxt">90°</strong> · Rentang: <strong class="mono" id="servoRangeTxt">15°–165°</strong> · Trim: <strong class="mono" id="servoTrimTxt">+0°</strong></div>
-                <div class="muted-sm" style="margin-top:4px">Keputusan: <strong id="dec">--</strong> (<span class="mono" id="knDelta">0%</span>)</div>
-                <div class="muted-sm" style="margin-top:4px">Estimasi Cahaya: <strong id="lightVectorTxt">Gelap / Tidak Terdeteksi</strong></div>
-                <div class="muted-sm" style="margin-top:2px;font-size:0.72rem;color:#86868b">*Sudut optik Lambertian dual-LDR &amp; radiometri CIE (110 lm/W); matahari = sumber jauh (∞).</div>
-                <div class="muted-sm" style="margin-top:4px">Sudut Jam RTC: <strong class="mono" id="clockTargetTxt">--°</strong></div>
-                <div class="muted-sm" style="margin-top:2px;font-size:0.74rem">Astro NOAA: <strong class="mono" id="astroPhysicsTxt">El --° · Az --° · Eff --%</strong></div>
-                <div class="muted-sm" style="margin-top:4px">Arah Invert: <strong id="servoInvTxt">Tidak</strong> · PWM: <strong id="servoPwmTxt">OFF</strong></div>
+                <div class="muted-sm servo-stat-row">
+                  <span>Target: <strong class="mono" id="servoTargetTxt">90°</strong> · Batas Aman: <strong class="mono" id="servoRangeTxt">15°–165°</strong></span>
+                  <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="servo_target_range" aria-label="Penjelasan target sudut dan batas aman motor">i</button>
+                </div>
+                <div class="muted-sm servo-stat-row" style="margin-top:5px">
+                  <span>Status Gerak: <strong id="dec">--</strong> (<span class="mono" id="knDelta">0%</span>)</span>
+                  <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="servo_motion" aria-label="Penjelasan status gerak dan selisih cahaya">i</button>
+                </div>
+                <div class="muted-sm servo-stat-row" style="margin-top:5px">
+                  <span>Arah Cahaya: <strong id="lightVectorTxt">Menunggu bacaan cahaya</strong></span>
+                  <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="servo_light_vec" aria-label="Penjelasan arah dan intensitas cahaya">i</button>
+                </div>
+                <div class="muted-sm servo-stat-row" style="margin-top:5px">
+                  <span>Jadwal Jam: <strong class="mono" id="clockTargetTxt">--°</strong></span>
+                  <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="servo_clock_sched" aria-label="Penjelasan target sudut jadwal jam matahari">i</button>
+                </div>
               </div>
             </div>
 
             <div class="slider-row admin-only">
               <span class="mono muted-sm" id="sliderMinLbl">15° Timur</span>
-              <input id="servoSlider" type="range" min="15" max="165" value="90">
+              <input id="servoSlider" type="range" min="15" max="165" value="90" aria-label="Atur sudut panel manual">
               <span class="mono muted-sm" id="sliderMaxLbl">165° Barat</span>
             </div>
 
             <div class="mode-seg-row admin-only">
-              <div class="mac-segmented" role="group" aria-label="Mode Operasi Servo">
-                <button class="seg-btn active" data-srv="auto" data-mode="AUTO" data-tip="Otomatis mengikuti cahaya matahari dari LDR1 & LDR2" title="Otomatis mengikuti cahaya matahari dari LDR1 & LDR2">AUTO (LDR)</button>
-                <button class="seg-btn" data-srv="clock" data-mode="CLOCK" data-tip="Ikuti posisi matahari sesuai jam Tiny RTC & koordinat NOAA (kebal bayangan/awan)" title="Ikuti posisi matahari sesuai jam Tiny RTC & koordinat NOAA">CLOCK (RTC)</button>
-                <button class="seg-btn" data-srv="hybrid" data-mode="HYBRID" data-tip="Dasar sudut jam RTC NOAA + koreksi halus LDR (±Bias) saat matahari cerah" title="Dasar sudut jam RTC NOAA + koreksi halus LDR saat cerah">HYBRID</button>
-                <button class="seg-btn" data-srv="manual" data-mode="MANUAL" data-tip="Atur sudut manual pakai slider untuk uji mekanik & set batas aman" title="Atur sudut manual pakai slider">MANUAL</button>
+              <div class="mac-segmented" role="group" aria-label="Mode Operasi Penggerak Panel">
+                <button class="seg-btn active" data-srv="auto" data-mode="AUTO" title="Otomatis mengikuti cahaya matahari dari kedua sensor cahaya">Otomatis</button>
+                <button class="seg-btn" data-srv="clock" data-mode="CLOCK" title="Mengikuti posisi matahari sesuai jam alat (kebal bayangan/awan)">Ikut Jam</button>
+                <button class="seg-btn" data-srv="hybrid" data-mode="HYBRID" title="Menggabungkan posisi jam matahari dengan koreksi sensor cahaya">Gabungan</button>
+                <button class="seg-btn" data-srv="manual" data-mode="MANUAL" title="Atur sudut panel sendiri memakai slider di atas">Manual</button>
               </div>
-              <button class="btn btn-danger-soft" data-srv="stop" data-tip="Matikan sinyal PWM seketika & kunci servo (tombol darurat)" title="Matikan PWM seketika & kunci servo">STOP PWM</button>
+              <button class="btn btn-danger-soft" data-srv="stop" title="Hentikan dan kunci motor seketika">Hentikan</button>
+              <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="servo_modes" aria-label="Penjelasan mode operasi penggerak dan tombol hentikan">i</button>
             </div>
 
-            <div class="ctrl-section admin-only">
-              <span class="ctrl-lbl">POSISI &amp; BATAS AMAN</span>
-              <div class="btn-group">
-                <button class="btn btn-secondary" id="btnGoCenter" data-srv="center" data-tip="Gerakkan servo halus ke titik tengah rentang aman" title="Gerakkan servo ke titik tengah">Ke Tengah (90°)</button>
-                <button class="btn btn-secondary" data-srv="setmin" data-tip="Simpan posisi fisik sekarang sebagai batas Timur (Min) aman di NVS" title="Simpan posisi sekarang sebagai batas Timur (Min)">Set Timur (Min)</button>
-                <button class="btn btn-secondary" data-srv="setmax" data-tip="Simpan posisi fisik sekarang sebagai batas Barat (Max) aman di NVS" title="Simpan posisi sekarang sebagai batas Barat (Max)">Set Barat (Max)</button>
-                <button class="btn btn-secondary" id="btnNightPark" data-srv="park" data-tip="Parkir panel sekarang ke posisi malam (otomatis bangun saat pagi)" title="Parkir panel ke posisi malam">Parkir Malam</button>
-                <button class="btn btn-secondary" data-srv="setpark" data-tip="Simpan posisi fisik sekarang sebagai sudut Auto Night-Park di NVS" title="Simpan posisi sekarang sebagai posisi parkir malam">Set Parkir</button>
-                <button class="btn btn-secondary" data-srv="invert" data-tip="Tukar arah gerak servo (Timur↔Barat) jika panel menjauhi cahaya" title="Tukar arah gerak servo (Timur↔Barat)">Balik Arah</button>
-              </div>
-            </div>
+            <!-- macOS Progressive Disclosure: Advanced Servo Controls, Limits, Trim & Schedule -->
+            <div class="ina-v2-accordion servo-adv-accordion">
+              <button type="button" id="btnServoAdvToggle" class="ina-v2-acc-trigger" aria-expanded="false" aria-controls="servoAdvBody">
+                <span class="ina-v2-acc-left">
+                  <span class="ina-v2-acc-label">Pengaturan Lanjutan &amp; Jadwal Matahari</span>
+                  <span id="servoAdvPreview" class="ina-v2-acc-preview mono">Batas 15°–165° · Trim +0° · 06:00–18:00</span>
+                </span>
+                <svg class="ina-v2-acc-chevron" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5 7.5L10 12.5L15 7.5"/>
+                </svg>
+              </button>
 
-            <div class="ctrl-section admin-only">
-              <span class="ctrl-lbl">KALIBRASI HALUS</span>
-              <div class="btn-group">
-                <button class="btn btn-secondary" data-srv="setcenter" data-tip="Jadikan posisi fisik sekarang sebagai titik tengah (trim otomatis)" title="Jadikan posisi sekarang sebagai titik tengah">Set Tengah</button>
-                <button class="btn btn-secondary" data-trim="-2" data-tip="Geser offset kalibrasi fisik servo -2 derajat" title="Geser trim -2°">Trim -2°</button>
-                <button class="btn btn-secondary" data-trim="2" data-tip="Geser offset kalibrasi fisik servo +2 derajat" title="Geser trim +2°">Trim +2°</button>
-                <button class="btn btn-secondary" data-srv="resettrim" data-tip="Kembalikan offset trim fisik servo ke 0°" title="Reset trim ke 0°">Reset Trim</button>
-                <button class="btn btn-secondary" data-srv="resetlim" data-tip="Kembalikan rentang batas aman ke bawaan 15°–165°" title="Reset batas aman ke 15°–165°">Reset Batas</button>
-              </div>
-            </div>
+              <div id="servoAdvBody" class="ina-v2-acc-body servo-adv-body" hidden>
+                <div class="servo-adv-meta">
+                  <div class="muted-sm servo-adv-meta-row">
+                    <span>Posisi Matahari: <strong class="mono" id="astroPhysicsTxt">Tinggi --° · Arah --° · Tepat --%</strong></span>
+                    <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="servo_astro" aria-label="Penjelasan detail posisi matahari dan ketepatan arah panel">i</button>
+                  </div>
+                  <div class="muted-sm servo-adv-meta-row">
+                    <span>Trim: <strong class="mono" id="servoTrimTxt">+0°</strong> · Arah Motor: <strong id="servoInvTxt">Normal</strong> · Status Motor: <strong id="servoPwmTxt">Siaga</strong></span>
+                    <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="servo_adv_state" aria-label="Penjelasan detail trim, arah motor, dan status motor servo">i</button>
+                  </div>
+                </div>
 
-            <div class="clock-cfg-bar admin-only">
-              <span class="ctrl-lbl" style="width:100%;margin-bottom:2px">JADWAL RTC &amp; ASTRO NOAA</span>
-              <label class="clk-field" data-tip="Jam matahari terbit (mulai gerak di mode CLOCK/HYBRID)">Terbit <input id="clockStartInp" class="input-pill clk-time" type="time" value="06:00"></label>
-              <label class="clk-field" data-tip="Jam matahari terbenam (masuk Auto Night-Park setelah jam ini)">Terbenam <input id="clockEndInp" class="input-pill clk-time" type="time" value="18:00"></label>
-              <label class="clk-field" data-tip="Batas maksimal koreksi LDR (±derajat) di mode HYBRID">Bias Hybrid
-                <select id="clockBiasInp" class="select-pill clk-bias">
-                  <option value="0">±0°</option>
-                  <option value="5">±5°</option>
-                  <option value="10">±10°</option>
-                  <option value="15" selected>±15°</option>
-                  <option value="25">±25°</option>
-                  <option value="35">±35°</option>
-                </select>
-              </label>
-              <label class="clk-field" data-tip="Deadband Hukum Kosinus Lambert: 4° = 99,76% energi, hemat ~75% baterai servo">Step Cos
-                <select id="cosStepInp" class="select-pill clk-bias">
-                  <option value="1">1°</option>
-                  <option value="2">2°</option>
-                  <option value="4" selected>4°</option>
-                  <option value="6">6°</option>
-                  <option value="8">8°</option>
-                </select>
-              </label>
-              <label class="clk-field" data-tip="Garis lintang lokasi (negatif = Selatan, misal Jakarta -6.20)">Lat <input id="geoLatInp" class="input-pill" style="width:66px;padding:3px 6px;font-size:0.76rem" type="number" step="0.01" value="-6.20"></label>
-              <label class="clk-field" data-tip="Garis bujur lokasi (positif = Timur, misal Jakarta 106.82)">Lon <input id="geoLonInp" class="input-pill" style="width:72px;padding:3px 6px;font-size:0.76rem" type="number" step="0.01" value="106.82"></label>
-              <button id="btnSaveClock" class="btn btn-primary" style="padding:5px 12px;font-size:0.76rem" data-tip="Simpan jadwal RTC & koordinat NOAA permanen ke NVS ESP32">Simpan</button>
+                <div class="ctrl-section admin-only">
+                  <span class="ctrl-lbl ctrl-lbl-with-info">Posisi &amp; Batas Aman <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="servo_limits" aria-label="Penjelasan tombol posisi dan batas aman rangka">i</button></span>
+                  <div class="btn-group">
+                    <button class="btn btn-secondary" id="btnGoCenter" data-srv="center" title="Gerakkan panel ke posisi datar tengah">Ke Tengah (90°)</button>
+                    <button class="btn btn-secondary" data-srv="setmin" title="Simpan posisi sekarang sebagai batas Timur">Set Batas Timur</button>
+                    <button class="btn btn-secondary" data-srv="setmax" title="Simpan posisi sekarang sebagai batas Barat">Set Batas Barat</button>
+                    <button class="btn btn-secondary" id="btnNightPark" data-srv="park" title="Parkir panel ke posisi istirahat malam">Parkir Malam</button>
+                    <button class="btn btn-secondary" data-srv="setpark" title="Simpan posisi sekarang sebagai sudut parkir malam">Set Parkir</button>
+                    <button class="btn btn-secondary" data-srv="invert" title="Tukar arah gerak jika panel menjauhi cahaya">Balik Arah</button>
+                  </div>
+                </div>
+
+                <div class="ctrl-section admin-only">
+                  <span class="ctrl-lbl ctrl-lbl-with-info">Kalibrasi Halus Sudut <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="servo_trim_cal" aria-label="Penjelasan tombol kalibrasi halus sudut dan reset">i</button></span>
+                  <div class="btn-group">
+                    <button class="btn btn-secondary" data-srv="setcenter" title="Jadikan posisi sekarang sebagai titik datar tengah">Set Tengah</button>
+                    <button class="btn btn-secondary" data-trim="-2" title="Geser titik tengah -2 derajat">Geser -2°</button>
+                    <button class="btn btn-secondary" data-trim="2" title="Geser titik tengah +2 derajat">Geser +2°</button>
+                    <button class="btn btn-secondary" data-srv="resettrim" title="Kembalikan pergeseran ke 0°">Reset Geser</button>
+                    <button class="btn btn-secondary" data-srv="resetlim" title="Kembalikan batas aman bawaan 15°–165°">Reset Batas</button>
+                  </div>
+                </div>
+
+                <div class="clock-cfg-bar admin-only">
+                  <span class="ctrl-lbl ctrl-lbl-with-info" style="width:100%;margin-bottom:2px">Jadwal Matahari &amp; Lokasi <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="servo_schedule_geo" aria-label="Penjelasan pengaturan jadwal matahari, koreksi, langkah, dan lokasi">i</button></span>
+                  <label class="clk-field" title="Jam matahari terbit">Terbit <input id="clockStartInp" class="input-pill clk-time" type="time" value="06:00"></label>
+                  <label class="clk-field" title="Jam matahari terbenam">Terbenam <input id="clockEndInp" class="input-pill clk-time" type="time" value="18:00"></label>
+                  <label class="clk-field" title="Batas koreksi sensor cahaya pada mode Gabungan">Koreksi
+                    <select id="clockBiasInp" class="select-pill clk-bias">
+                      <option value="0">±0°</option>
+                      <option value="5">±5°</option>
+                      <option value="10">±10°</option>
+                      <option value="15" selected>±15°</option>
+                      <option value="25">±25°</option>
+                      <option value="35">±35°</option>
+                    </select>
+                  </label>
+                  <label class="clk-field" title="Langkah gerak minimal untuk hemat daya motor">Langkah
+                    <select id="cosStepInp" class="select-pill clk-bias">
+                      <option value="1">1°</option>
+                      <option value="2">2°</option>
+                      <option value="4" selected>4°</option>
+                      <option value="6">6°</option>
+                      <option value="8">8°</option>
+                    </select>
+                  </label>
+                  <label class="clk-field" title="Garis lintang lokasi (Jakarta -6.20)">Lintang <input id="geoLatInp" class="input-pill" style="width:66px;padding:3px 6px;font-size:0.76rem" type="number" step="0.01" value="-6.20"></label>
+                  <label class="clk-field" title="Garis bujur lokasi (Jakarta 106.82)">Bujur <input id="geoLonInp" class="input-pill" style="width:72px;padding:3px 6px;font-size:0.76rem" type="number" step="0.01" value="106.82"></label>
+                  <button id="btnSaveClock" class="btn btn-primary" style="padding:5px 12px;font-size:0.76rem" title="Simpan jadwal dan lokasi ke memori ESP32">Simpan Jadwal</button>
+                </div>
+              </div>
             </div>
           </div>
 
           <div class="card diag-card">
             <div class="card-head" style="margin-bottom:6px">
-              <span class="label">DIAGNOSIS &amp; FAULT REAL-TIME</span>
+              <div class="ina-v2-title-row">
+                <span class="label">Status &amp; Diagnosis Alat</span>
+                <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="diag_status" aria-label="Penjelasan status dan diagnosis alat">i</button>
+              </div>
               <div id="faultPills" class="fault-pills"></div>
             </div>
             <div id="explainText" class="explain-text">Menunggu data dari ESP32...</div>
             <div id="sunDebugBox" class="sun-debug-box">
               <div class="sun-debug-top">
-                <span class="label" style="font-size:0.72rem">DEBUG CAHAYA &amp; MATAHARI</span>
-                <span id="sunStatePill" class="status-pill st-neutral"><span class="status-dot"></span><span id="sunStateText">MENUNGGU</span></span>
+                <span class="label" style="font-size:0.74rem">Kondisi Cahaya Saat Ini</span>
+                <span id="sunStatePill" class="status-pill st-neutral"><span class="status-dot"></span><span id="sunStateText">Menunggu</span></span>
               </div>
-              <div id="sunDebugText" class="sun-debug-text">Menunggu pembacaan LDR1 &amp; LDR2...</div>
-              <div id="sunDebugMetrics" class="mono sun-debug-metrics">Lux: -- / -- · Exc: -- / -- · Selisih: -- (Ambang: --)</div>
+              <div id="sunDebugText" class="sun-debug-text">Menunggu pembacaan sensor cahaya Timur &amp; Barat...</div>
+              <div id="sunDebugMetrics" class="mono sun-debug-metrics">Timur: -- lx · Barat: -- lx · Selisih: --</div>
             </div>
             <div id="guideBanner" class="guide-box" style="display:none">
               <strong>TES TERPANDU:</strong> <span id="guideText"></span>
             </div>
             <div class="event-log-wrap">
               <div class="event-log-head">
-                <span class="label" style="font-size:0.72rem">5 EVENT TERBARU · CAHAYA, ERROR &amp; DAYA (<span id="eventCountLabel">0</span>)</span>
+                <span class="label" style="font-size:0.74rem">5 Catatan Terbaru (<span id="eventCountLabel">0</span>)</span>
                 <div style="display:flex;gap:4px">
                   <button id="toggleEventsBtn" class="btn btn-secondary" style="padding:2px 8px;font-size:0.72rem">Semua</button>
                   <button id="clearEventsBtn" class="btn btn-secondary" style="padding:2px 8px;font-size:0.72rem">Bersihkan</button>
                 </div>
               </div>
-              <div id="eventLogBox" class="event-log-list"><div class="event-empty">Belum ada event cahaya/error/warning/daya.</div></div>
+              <div id="eventLogBox" class="event-log-list"><div class="event-empty">Belum ada catatan kejadian.</div></div>
             </div>
           </div>
 
           <div id="calCard" class="card admin-only">
             <div class="card-head" style="margin-bottom:8px">
-              <span class="label">KALIBRASI CEPAT &amp; SUMBER DATA</span>
-              <select id="presetSelect" class="select-pill">
-                <option value="live">LIVE USB (COM4)</option>
-                <option value="normal">Sim: Normal</option>
-                <option value="ldr1_brighter">Sim: LDR1 Timur Terang</option>
-                <option value="ldr2_brighter">Sim: LDR2 Barat Terang</option>
-                <option value="saturated_high">Sim: Mentok 4095</option>
-                <option value="check_wiring">Sim: Cek Kabel</option>
+              <div class="ina-v2-title-row">
+                <span class="label">Uji &amp; Kalibrasi Cepat</span>
+                <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="cal_quick" aria-label="Penjelasan tombol uji dan kalibrasi cepat">i</button>
+              </div>
+              <select id="presetSelect" class="select-pill" aria-label="Pilih sumber data">
+                <option value="live">Perangkat USB (Langsung)</option>
+                <option value="normal">Simulasi: Normal</option>
+                <option value="ldr1_brighter">Simulasi: Timur Lebih Terang</option>
+                <option value="ldr2_brighter">Simulasi: Barat Lebih Terang</option>
+                <option value="saturated_high">Simulasi: Cahaya Mentok</option>
+                <option value="check_wiring">Simulasi: Kabel Bermasalah</option>
               </select>
             </div>
             <div class="btn-group">
               <button class="btn btn-primary" data-cal="guide">Tes Terpandu (Senter/Tutup)</button>
-              <button class="btn btn-secondary" data-cal="dark">Gelap 0%</button>
-              <button class="btn btn-secondary" data-cal="bright">Terang 100%</button>
-              <button class="btn btn-secondary" data-cal="reset">Reset Cal</button>
-              <button id="btnRtc" class="btn btn-secondary">Sinkron RTC WIB</button>
-              <button id="btnReconnect" class="btn btn-secondary">Reconnect USB</button>
+              <button class="btn btn-secondary" data-cal="dark">Set Gelap 0%</button>
+              <button class="btn btn-secondary" data-cal="bright">Set Terang 100%</button>
+              <button class="btn btn-secondary" data-cal="reset">Reset Kalibrasi</button>
+              <button id="btnRtc" class="btn btn-secondary">Samakan Jam WIB</button>
+              <button id="btnReconnect" class="btn btn-secondary">Sambung Ulang USB</button>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Full-Width Row 2: Daya Panel Surya & Aki 12V (Zero Right-Side Void in All States) -->
+        <div id="inaPowerCard" class="card ina-v2-card">
+          <!-- Header & 3-Second Health Verdict -->
+          <div class="ina-v2-head">
+            <div class="ina-v2-title-group">
+              <div class="ina-v2-title-row">
+                <h2 class="ina-v2-title">Daya Panel Surya &amp; Aki 12V</h2>
+                <button type="button" class="ina-info-btn" data-help="status" aria-label="Penjelasan status daya dan sensor">i</button>
+              </div>
+              <div class="ina-v2-meta">
+                <span id="pvSourceTag" class="pv-src-meta mono">Sumber: Menunggu bacaan sensor daya</span>
+              </div>
+            </div>
+            <span id="inaStatePill" class="status-pill st-neutral"><span class="status-dot"></span><span id="inaStateText">Menunggu</span></span>
+          </div>
+
+          <div id="inaVerdictBanner" class="ina-v2-verdict is-neutral" role="status" aria-live="polite">
+            <span id="inaVerdictText">Menunggu data sensor daya — kondisi listrik akan tampil otomatis saat alat menyala.</span>
+          </div>
+
+          <!-- Watt Meter Aktual (Blue LCD Replica Matching Physical DC Watt Meter) -->
+          <div class="wm-lcd-card" role="region" aria-label="Layar Watt Meter Aktual">
+            <div class="wm-lcd-top">
+              <div class="wm-lcd-brand">
+                <span class="wm-lcd-title">Watt Meter Aktual</span>
+                <button type="button" class="ina-info-btn wm-info-btn" data-help="watt_meter" aria-label="Penjelasan layar Watt Meter Aktual">i</button>
+              </div>
+              <div class="wm-lcd-controls">
+                <div class="wm-chan-seg" role="group" aria-label="Pilih Jalur Watt Meter">
+                  <button type="button" class="wm-chan-btn active" data-wmchan="pv" aria-pressed="true">Panel Surya</button>
+                  <button type="button" class="wm-chan-btn" data-wmchan="load" aria-pressed="false">Beban 12V</button>
+                </div>
+              </div>
+            </div>
+            <div class="wm-lcd-body">
+              <div class="wm-source-strip" aria-hidden="true"><span>S</span><span>O</span><span>U</span><span>R</span><span>C</span><span>E</span></div>
+              <div class="wm-lcd-screen">
+                <div class="wm-lcd-cell">
+                  <span class="wm-lcd-val mono" id="wm1Amps">--A</span>
+                  <span class="wm-lcd-unit-lbl">Arus</span>
+                </div>
+                <div class="wm-lcd-cell">
+                  <span class="wm-lcd-val mono" id="wm1Volts">--V</span>
+                  <span class="wm-lcd-unit-lbl">Tegangan</span>
+                </div>
+                <div class="wm-lcd-cell wm-lcd-cell-queue" data-wmqueue-btn role="button" tabindex="0" title="Klik untuk ganti / kunci tampilan kiri bawah (Auto ↻: Wh, Ah, Ap, Vm, Wp selama sesi menyala)">
+                  <span class="wm-lcd-val mono" id="wm1Wh">0.0Wh</span>
+                  <span class="wm-lcd-unit-lbl" id="wm1QueueLbl">Energi Sesi (Wh) ↻</span>
+                </div>
+                <div class="wm-lcd-cell">
+                  <span class="wm-lcd-val mono" id="wm1Watts">0.0W</span>
+                  <span class="wm-lcd-unit-lbl">Daya Sesaat</span>
+                </div>
+              </div>
+              <div class="wm-source-strip wm-load-strip" aria-hidden="true"><span>L</span><span>O</span><span>A</span><span>D</span></div>
+            </div>
+            <div class="wm-lcd-foot">
+              <span class="wm-lcd-spec mono" id="wm1Status">Menunggu bacaan sensor</span>
+              <span class="wm-lcd-peak mono" id="wm1Peak">0-60V · 0-100A</span>
+            </div>
+          </div>
+
+          <!-- Layer 1: 4 Core KPI Summary Strip (Flat Single-Elevation) -->
+          <div class="ina-v2-kpi-strip" role="region" aria-label="Ringkasan Daya Utama">
+            <div class="ina-v2-kpi">
+              <div class="ina-v2-kpi-top">
+                <span class="ina-v2-kpi-lbl">Aki 12V</span>
+                <button type="button" class="ina-info-btn" data-help="aki" aria-label="Penjelasan kapasitas dan tegangan Aki 12V">i</button>
+              </div>
+              <div class="ina-v2-kpi-main">
+                <strong class="ina-v2-val mono" id="inaSoc">--%</strong>
+                <span class="ina-v2-inline-sub mono" id="inaBusV">-- V</span>
+              </div>
+              <div class="ina-bar-track"><div id="inaSocBar" class="ina-bar-fill"></div></div>
+              <span class="ina-v2-sub mono" id="inaRunH">Perkiraan tahan: -- jam</span>
+            </div>
+
+            <div class="ina-v2-kpi">
+              <div class="ina-v2-kpi-top">
+                <span class="ina-v2-kpi-lbl">Panel Surya</span>
+                <button type="button" class="ina-info-btn" data-help="pv" aria-label="Penjelasan daya panel surya">i</button>
+              </div>
+              <div class="ina-v2-kpi-main">
+                <strong class="ina-v2-val mono ina-val-pv" id="pvPowerW">~-- W</strong>
+              </div>
+              <span class="ina-v2-sub mono" id="pvEnergySub">Hari ini: -- Wh · Puncak -- W</span>
+            </div>
+
+            <div class="ina-v2-kpi">
+              <div class="ina-v2-kpi-top">
+                <span class="ina-v2-kpi-lbl">Beban Jalur 12V</span>
+                <button type="button" class="ina-info-btn" data-help="load" aria-label="Penjelasan beban jalur 12V dan total pemakaian alat">i</button>
+              </div>
+              <div class="ina-v2-kpi-main">
+                <strong class="ina-v2-val mono ina-val-load" id="inaW">-- W</strong>
+                <span class="ina-v2-inline-sub mono" id="inaMa">-- mA</span>
+              </div>
+              <span class="ina-v2-sub mono" id="inaSrv6Ma">Total alat (+ESP32): -- W</span>
+            </div>
+
+            <div class="ina-v2-kpi">
+              <div class="ina-v2-kpi-top">
+                <span class="ina-v2-kpi-lbl">Untung/Rugi Hari Ini</span>
+                <button type="button" class="ina-info-btn" data-help="net" aria-label="Penjelasan untung rugi listrik harian dan status pengisian">i</button>
+              </div>
+              <div class="ina-v2-kpi-main">
+                <strong class="ina-v2-val mono" id="pvNetWh">-- Wh</strong>
+              </div>
+              <div class="ina-v2-sub-row">
+                <span id="inaChgBadge" class="batt-badge batt-badge-idle">TIDAK CAS</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Layer 2: Interactive Area Chart (PV vs 12V Load with Crosshair) -->
+          <div class="ina-v2-chart-section">
+            <div class="ina-v2-chart-head">
+              <div class="ina-v2-chart-title-wrap">
+                <span class="ina-v2-chart-title">Grafik Listrik Masuk vs Dipakai (W)</span>
+                <button type="button" class="ina-info-btn" data-help="chart" aria-label="Cara membaca grafik listrik masuk vs dipakai">i</button>
+              </div>
+              <div class="ina-v2-chart-controls">
+                <button type="button" class="ina-series-btn active" data-inaseries="pv" aria-pressed="true">
+                  <span class="ina-swatch sw-pv"></span>Panel Surya
+                </button>
+                <button type="button" class="ina-series-btn active" data-inaseries="load" aria-pressed="true">
+                  <span class="ina-swatch sw-load"></span>Dipakai Alat
+                </button>
+                <span id="inaChartLiveDelta" class="ina-v2-delta mono">Selisih: -- W</span>
+              </div>
+            </div>
+
+            <div id="inaPowerChartWrap" class="ina-v2-chart-wrap">
+              <canvas id="inaPowerAreaChart" class="ina-v2-chart-canvas" width="760" height="176" tabindex="0" role="img" aria-label="Grafik area perbandingan daya panel surya dan pemakaian alat 12V. Gunakan kursor atau tombol panah kiri dan kanan untuk melihat detail waktu."></canvas>
+              <div id="inaChartTooltip" class="ina-v2-chart-tip" hidden aria-live="polite"></div>
+            </div>
+          </div>
+
+          <!-- Layer 3: Progressive Disclosure Accordion (Detailed Readings & Backup Battery) -->
+          <div class="ina-v2-accordion">
+            <button type="button" id="btnInaDetailsToggle" class="ina-v2-acc-trigger" aria-expanded="false" aria-controls="inaDetailsBody">
+              <span class="ina-v2-acc-left">
+                <span class="ina-v2-acc-label">Detail Lengkap &amp; Baterai Cadangan</span>
+                <span id="inaDetailsPreview" class="ina-v2-acc-preview mono">Isi Aki --% · Arah Panel --% · Baterai 5V 100%</span>
+              </span>
+              <svg class="ina-v2-acc-chevron" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 7.5L10 12.5L15 7.5"/>
+              </svg>
+            </button>
+
+            <div id="inaDetailsBody" class="ina-v2-acc-body" hidden>
+              <!-- Group A: Aki 12V & Efisiensi Isi Aki -->
+              <div class="ina-v2-tech-grid">
+                <div class="ina-v2-tech-col">
+                  <div class="ina-v2-tech-head">
+                    <span class="ina-v2-tech-title">Detail Aki 12V &amp; Efisiensi Isi Aki</span>
+                    <button type="button" class="ina-info-btn" data-help="car" aria-label="Penjelasan efisiensi isi aki dan detail voltase">i</button>
+                  </div>
+
+                  <div class="ina-v2-kv-inline">
+                    <div class="ina-v2-kv"><span>Tegangan Min / Maks</span><strong class="mono" id="inaMinMaxV">Min/Maks: -- / -- V</strong></div>
+                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Arus Tertinggi <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="shunt_calc" aria-label="Penjelasan arus tertinggi yang ditarik">i</button></span><strong class="mono" id="inaPeakMa">Puncak: -- mA</strong></div>
+                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Butuh hingga penuh <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="need_full" aria-label="Penjelasan sisa listrik sampai aki penuh">i</button></span><strong class="mono"><span id="inaNeedPctTxt">--%</span> <span class="muted-sm" id="inaNeedWhTxt">(~-- Wh)</span></strong></div>
+                  </div>
+
+                  <div class="ina-v2-car-block" id="inaCarBox">
+                    <div class="car-head-row">
+                      <span class="ina-v2-sub-heading">Efisiensi Isi Aki</span>
+                      <span id="inaCarGradePill" class="car-grade-pill car-grade-idle">SIAGA</span>
+                    </div>
+                    <div class="car-hero-row">
+                      <strong class="car-pct-big mono" id="inaCarPctVal">--%</strong>
+                      <div class="car-meter-wrap">
+                        <div class="car-meter-track" role="progressbar" aria-label="Efisiensi Isi Aki" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="inaCarProgress">
+                          <div id="inaCarBarFill" class="car-meter-fill" style="width:0%"></div>
+                        </div>
+                        <div class="car-meter-ticks mono"><span>0%</span><span>50%</span><span>80%</span><span>100%</span></div>
+                      </div>
+                    </div>
+                    <div class="car-compare-bars">
+                      <div class="car-cbar-row">
+                        <span class="car-cbar-lbl">Masuk Panel</span>
+                        <div class="car-cbar-track"><div id="inaCarPvBar" class="car-cbar-fill car-cbar-pv" style="width:0%"></div></div>
+                        <strong class="car-cbar-val mono" id="inaCarPvWhVal">-- Wh</strong>
+                      </div>
+                      <div class="car-cbar-row">
+                        <span class="car-cbar-lbl">Tersimpan di Aki</span>
+                        <div class="car-cbar-track"><div id="inaCarStoredBar" class="car-cbar-fill car-cbar-stored" style="width:0%"></div></div>
+                        <strong class="car-cbar-val mono" id="inaCarStoredWhVal">-- Wh</strong>
+                      </div>
+                    </div>
+                    <div class="car-delta-foot">
+                      <span>Kenaikan Voltase: <strong class="mono" id="inaCarDeltaVVal">-- V</strong></span>
+                      <span class="mono muted-sm" id="inaCarVoltRangeVal">-- → -- V</span>
+                    </div>
+                  </div>
+
+                  <div class="ina-v2-kv-inline">
+                    <div class="ina-v2-kv"><span>Terakhir cas</span><strong class="mono" id="inaLastChgVal">--</strong></div>
+                    <div class="ina-v2-kv"><span>Pemakaian hari ini</span><strong class="mono" id="inaDailyVal">-- mAh · -- Wh</strong></div>
+                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Lama cas / per gerak <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="mwh_step" aria-label="Penjelasan listrik per gerakan motor">i</button></span><strong class="mono" id="inaChgEffVal">-- mnt · -- mWh/gerak</strong></div>
+                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Listrik panel hari ini <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="sun_yield" aria-label="Penjelasan perubahan Watt ke Wh hari ini">i</button></span><strong class="mono" id="inaSunYieldVal">~-- W (~-- Wh)</strong></div>
+                  </div>
+                </div>
+
+                <!-- Group B & C: Panel Surya & Arah Matahari + Baterai Cadangan 5V -->
+                <div class="ina-v2-tech-col">
+                  <div class="ina-v2-tech-head">
+                    <span class="ina-v2-tech-title">Detail Panel Surya &amp; Arah Matahari</span>
+                    <button type="button" class="ina-info-btn" data-help="tracking" aria-label="Penjelasan ketepatan arah panel ke matahari">i</button>
+                  </div>
+
+                  <div class="ina-v2-kv-inline">
+                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Volt &amp; Arus Panel <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="pv" aria-label="Penjelasan voltase dan arus panel surya">i</button></span><strong class="mono"><span id="pvVolt">-- V</span> · <span class="muted-sm" id="pvMaSub">Menunggu sensor panel</span></strong></div>
+                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Ketepatan Arah Panel <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="tracking" aria-label="Penjelasan ketepatan arah panel">i</button></span><strong class="mono"><span id="pvCosEff">--% tepat</span> · <span class="muted-sm" id="pvTrackSub">Meleset --°</span></strong></div>
+                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Pemakaian &amp; Gerak <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="mwh_step" aria-label="Penjelasan pemakaian harian dan listrik per gerak">i</button></span><strong class="mono" id="pvNetSub">Dipakai -- Wh · -- mWh/gerak</strong></div>
+                  </div>
+
+                  <div class="ina-v2-divider"></div>
+
+                  <div class="ina-v2-tech-head">
+                    <span class="ina-v2-tech-title">Baterai Cadangan ESP32 (5V) <span id="upsSourceTag" class="eff-mini-tag">Perkiraan</span></span>
+                    <div class="ina-v2-tech-head-right">
+                      <span id="upsModePill" class="status-pill st-neutral ups-mode-pill"><span class="status-dot"></span><span id="upsModeText">Dipakai</span></span>
+                      <button type="button" class="ina-info-btn" data-help="ups" aria-label="Penjelasan baterai cadangan 5V untuk ESP32">i</button>
+                      <button id="btnUpsFull" class="btn btn-secondary admin-only" style="padding:2px 8px;font-size:0.72rem" title="Tandai baterai cadangan 5V penuh 100%">Baterai 100%</button>
+                    </div>
+                  </div>
+
+                  <div class="ups-hero-row">
+                    <div class="ups-pct-big mono" id="upsPctBig">100%</div>
+                    <div class="ups-bar-wrap">
+                      <div class="ups-bar-shell">
+                        <div id="upsBarFill" class="ups-bar-fill" style="width:100%"></div>
+                      </div>
+                      <div class="ups-bar-cap"></div>
+                    </div>
+                  </div>
+                  <div class="ina-v2-ups-stats">
+                    <div><span class="ina-v2-ups-lbl">Arus ESP32</span><strong class="mono" id="upsMaVal">~145 mA</strong></div>
+                    <div><span class="ina-v2-ups-lbl">Sisa Waktu</span><strong class="mono" id="upsRemHVal">~19.0 jam</strong></div>
+                    <div><span class="ina-v2-ups-lbl">Butuh Penuh</span><strong class="mono" id="upsNeedVal">+0%</strong></div>
+                  </div>
+                  <div class="ups-chart-wrap">
+                    <div class="ups-chart-head">
+                      <span>Tren Mini · Baterai 5V (%) &amp; Pakai 12V (W)</span>
+                      <span class="mono" id="upsUsedTxt">0 / 4400 mAh</span>
+                    </div>
+                    <canvas id="upsPowerChart" width="300" height="54" class="ups-spark-canvas"></canvas>
+                  </div>
+                  <div class="ina-v2-kv-inline ups-detail-kv">
+                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Status Cas / Pakai <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ups_state" aria-label="Penjelasan status cas dan dipakai baterai cadangan 5V">i</button></span><strong class="mono" id="upsStateDetailVal">Dipakai · ~0.85 W</strong></div>
+                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Terakhir cas / penuh <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ups_last_chg" aria-label="Penjelasan waktu terakhir cas dan penuh baterai 5V">i</button></span><strong class="mono"><span id="upsLastChgVal">--</span> · <span class="muted-sm" id="upsLastFullVal">--</span></strong></div>
+                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Pemakaian hari ini <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ups_daily_used" aria-label="Penjelasan pemakaian baterai 5V hari ini">i</button></span><strong class="mono" id="upsDailyUsedVal">0.0 mAh · 0.00 Wh</strong></div>
+                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Lama cas <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ups_chg_time" aria-label="Penjelasan lama cas dan perkiraan waktu penuh baterai 5V">i</button></span><strong class="mono" id="upsChgMinVal">0 mnt · penuh ~0.0 jam</strong></div>
+                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Dipakai (Jam / Hari / Mgg) <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ups_usage_rates" aria-label="Penjelasan energi baterai 5V dipakai per jam, hari, dan minggu">i</button></span><strong class="mono" id="upsUsageRatesVal">0.85 / 20.5 / 143 Wh</strong></div>
+                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Cas masuk / butuh per hari <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ups_chg_rates" aria-label="Penjelasan energi cas masuk dan kebutuhan cas baterai 5V per hari">i</button></span><strong class="mono" id="upsChgRatesVal">0.00 Wh · butuh ~24.1 Wh/hr</strong></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Footer Telemetry & Actions -->
+              <div class="ina-foot ina-v2-foot">
+                <span class="ina-v2-kv-lbl">
+                  <span class="mono" id="inaCumTxt">Total lewat: -- mAh · -- Wh · Rata-rata: -- mA</span>
+                  <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="cum_total" aria-label="Penjelasan total listrik yang sudah lewat">i</button>
+                </span>
+                <div class="ina-foot-actions">
+                  <button id="btnInaThesisCsv" class="btn btn-secondary" style="padding:4px 10px;font-size:0.74rem">Unduh Data CSV</button>
+                  <button id="btnResetEnergy" class="btn btn-secondary admin-only" style="padding:4px 10px;font-size:0.74rem">Reset mAh/Wh</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Layer 4: Plain-Language Explanation Accordion -->
+          <div class="ina-v2-accordion ina-v2-guide-accordion">
+            <button type="button" id="btnInaGuideToggle" class="ina-v2-acc-trigger" aria-expanded="false" aria-controls="inaGuideBody">
+              <span class="ina-v2-acc-left">
+                <span class="ina-v2-acc-label">Cara Hitung Sederhana</span>
+                <span id="inaGuidePreview" class="ina-v2-acc-preview mono">6 Penjelasan Singkat · Bahasa Sehari-hari</span>
+              </span>
+              <svg class="ina-v2-acc-chevron" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 7.5L10 12.5L15 7.5"/>
+              </svg>
+            </button>
+
+            <div id="inaGuideBody" class="ina-v2-guide-body" hidden>
+              <p class="ina-v2-guide-intro">
+                Penjelasan singkat arti setiap angka di kartu ini menggunakan bahasa sehari-hari — dari mana asalnya, perumpamaan gampangnya, dan hitungan langsung dari angka sekarang.
+              </p>
+              <div id="inaGuideGrid" class="ina-v2-guide-grid" role="list" aria-label="Penjelasan singkat arti angka dan cara hitung"></div>
             </div>
           </div>
         </div>
@@ -563,17 +701,60 @@
               <h2 class="en-v2-title">Ringkasan Energi &amp; Efisiensi Panel</h2>
               <button type="button" class="ina-info-btn" data-help="en_overview" aria-label="Penjelasan Ringkasan Energi dan Efisiensi">i</button>
             </div>
-            <div class="en-v2-source" id="enSourceMeta">Sumber: Memuat data sensor...</div>
+            <div class="en-v2-source" id="enSourceMeta">Memuat data sensor · Riwayat tersimpan otomatis di database</div>
           </div>
           <div class="en-v2-head-right">
             <div class="mac-segmented energy-horizon-seg" role="group" aria-label="Pilih Rentang Waktu Energi">
-              <button type="button" class="range-btn" data-ehorizon="1s">Saat Ini</button>
+              <button type="button" class="range-btn active" data-ehorizon="1s">Saat Ini</button>
               <button type="button" class="range-btn" data-ehorizon="1m">1 Menit</button>
-              <button type="button" class="range-btn active" data-ehorizon="1h">1 Jam</button>
+              <button type="button" class="range-btn" data-ehorizon="1h">1 Jam</button>
               <button type="button" class="range-btn" data-ehorizon="24h">Hari Ini</button>
               <button type="button" class="range-btn" data-ehorizon="7d">1 Minggu</button>
               <button type="button" class="range-btn" data-ehorizon="30d">1 Bulan</button>
             </div>
+            <button type="button" class="ina-info-btn" data-help="en_horizon" aria-label="Penjelasan perbedaan rentang waktu Watt sesaat dan Wh akumulasi">i</button>
+          </div>
+        </div>
+
+        <!-- Synced Watt Meter Aktual (Blue LCD Replica) -->
+        <div class="wm-lcd-card wm-lcd-compact" role="region" aria-label="Layar Watt Meter Aktual">
+          <div class="wm-lcd-top">
+            <div class="wm-lcd-brand">
+              <span class="wm-lcd-title">Watt Meter Aktual</span>
+              <button type="button" class="ina-info-btn wm-info-btn" data-help="watt_meter" aria-label="Penjelasan layar Watt Meter Aktual">i</button>
+            </div>
+            <div class="wm-lcd-controls">
+              <div class="wm-chan-seg" role="group" aria-label="Pilih Jalur Watt Meter">
+                <button type="button" class="wm-chan-btn active" data-wmchan="pv" aria-pressed="true">Panel Surya</button>
+                <button type="button" class="wm-chan-btn" data-wmchan="load" aria-pressed="false">Beban 12V</button>
+              </div>
+            </div>
+          </div>
+          <div class="wm-lcd-body">
+            <div class="wm-source-strip" aria-hidden="true"><span>S</span><span>O</span><span>U</span><span>R</span><span>C</span><span>E</span></div>
+            <div class="wm-lcd-screen">
+              <div class="wm-lcd-cell">
+                <span class="wm-lcd-val mono" id="wm2Amps">--A</span>
+                <span class="wm-lcd-unit-lbl">Arus</span>
+              </div>
+              <div class="wm-lcd-cell">
+                <span class="wm-lcd-val mono" id="wm2Volts">--V</span>
+                <span class="wm-lcd-unit-lbl">Tegangan</span>
+              </div>
+              <div class="wm-lcd-cell wm-lcd-cell-queue" data-wmqueue-btn role="button" tabindex="0" title="Klik untuk ganti / kunci tampilan kiri bawah (Auto ↻: Wh, Ah, Ap, Vm, Wp selama sesi menyala)">
+                <span class="wm-lcd-val mono" id="wm2Wh">0.0Wh</span>
+                <span class="wm-lcd-unit-lbl" id="wm2QueueLbl">Energi Sesi (Wh) ↻</span>
+              </div>
+              <div class="wm-lcd-cell">
+                <span class="wm-lcd-val mono" id="wm2Watts">0.0W</span>
+                <span class="wm-lcd-unit-lbl">Daya Sesaat</span>
+              </div>
+            </div>
+            <div class="wm-source-strip wm-load-strip" aria-hidden="true"><span>L</span><span>O</span><span>A</span><span>D</span></div>
+          </div>
+          <div class="wm-lcd-foot">
+            <span class="wm-lcd-spec mono" id="wm2Status">Menunggu bacaan sensor</span>
+            <span class="wm-lcd-peak mono" id="wm2Peak">0-60V · 0-100A</span>
           </div>
         </div>
 
@@ -581,16 +762,17 @@
         <section id="energyEffCalculator" class="en-v2-summary" aria-label="Ringkasan Kesehatan Energi dan Efisiensi">
           <div id="enVerdictBanner" class="ina-v2-verdict is-neutral en-v2-verdict">
             <span id="effHealthPill" class="status-pill st-neutral"><span class="status-dot"></span><span id="effHealthText">MENUNGGU</span></span>
-            <p class="en-v2-verdict-desc" id="effHealthDesc">Menunggu data aliran listrik dari panel surya dan beban alat...</p>
-            <span class="en-v2-horizon-tag mono" id="effHorizonChip">1 Jam</span>
+            <p class="en-v2-verdict-desc" id="effHealthDesc">Menunggu data aliran listrik dari panel surya dan pemakaian alat...</p>
+            <span class="en-v2-horizon-tag mono" id="effHorizonChip">Saat Ini (W)</span>
+            <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="en_verdict" aria-label="Penjelasan status listrik">i</button>
           </div>
 
           <div class="en-v2-kpi-strip">
-            <!-- KPI 1: Efisiensi Panen vs Beban -->
+            <!-- KPI 1: Masuk vs Pakai -->
             <div class="en-v2-kpi">
               <div class="ina-v2-kpi-head">
-                <span class="ina-v2-lbl">Panen vs Beban</span>
-                <button type="button" class="ina-info-btn" data-help="en_ratio" aria-label="Penjelasan Rasio Panen PV dibanding Beban Alat">i</button>
+                <span class="ina-v2-lbl">Masuk vs Pakai</span>
+                <button type="button" class="ina-info-btn" data-help="en_ratio" aria-label="Penjelasan perbandingan listrik masuk vs dipakai">i</button>
               </div>
               <strong class="ina-v2-val mono" id="effPctBig">0.0%</strong>
               <div class="en-v2-meter-wrap">
@@ -599,44 +781,44 @@
                   <span class="en-v2-meter-mark" title="Titik Seimbang 100%"></span>
                 </div>
               </div>
-              <span class="ina-v2-sub mono" id="effLoadShareTxt">Beban: 0% dari PV</span>
+              <span class="ina-v2-sub mono" id="effLoadShareTxt">Dipakai: 0% dari Panel</span>
             </div>
 
-            <!-- KPI 2: Energi Terpanen (Panel PV) -->
+            <!-- KPI 2: Listrik dari Panel -->
             <div class="en-v2-kpi">
               <div class="ina-v2-kpi-head">
-                <span class="ina-v2-lbl"><span class="ina-swatch sw-pv"></span>Panen Panel PV</span>
-                <button type="button" class="ina-info-btn" data-help="en_pv" aria-label="Penjelasan Energi Terpanen Panel Surya">i</button>
+                <span class="ina-v2-lbl"><span class="ina-swatch sw-pv"></span>Listrik dari Panel</span>
+                <button type="button" class="ina-info-btn" data-help="en_pv" aria-label="Penjelasan listrik yang masuk dari panel surya">i</button>
               </div>
               <div class="en-v2-val-row">
-                <strong class="ina-v2-val mono" id="effPvVal">0.00 Wh</strong>
-                <span id="effPvSrcBadge" class="eff-mini-tag">Estimasi</span>
+                <strong class="ina-v2-val mono" id="effPvVal">0.00 W</strong>
+                <span id="effPvSrcBadge" class="eff-mini-tag">Perkiraan</span>
               </div>
               <div class="en-v2-mini-track"><div id="effPvBar" class="en-v2-mini-fill is-pv" style="width:0%"></div></div>
-              <span class="ina-v2-sub">Total listrik masuk dari panel surya</span>
+              <span class="ina-v2-sub">Listrik masuk dari panel surya</span>
             </div>
 
-            <!-- KPI 3: Total Konsumsi Beban Alat -->
+            <!-- KPI 3: Listrik Dipakai Alat -->
             <div class="en-v2-kpi">
               <div class="ina-v2-kpi-head">
-                <span class="ina-v2-lbl"><span class="ina-swatch sw-load"></span>Total Beban Alat</span>
-                <button type="button" class="ina-info-btn" data-help="en_load" aria-label="Penjelasan Total Konsumsi Beban Alat">i</button>
+                <span class="ina-v2-lbl"><span class="ina-swatch sw-load"></span>Listrik Dipakai Alat</span>
+                <button type="button" class="ina-info-btn" data-help="en_load" aria-label="Penjelasan listrik yang dipakai semua bagian alat">i</button>
               </div>
-              <strong class="ina-v2-val mono" id="effLoadVal">0.00 Wh</strong>
+              <strong class="ina-v2-val mono" id="effLoadVal">0.00 W</strong>
               <div class="en-v2-mini-track"><div id="effLoadBar" class="en-v2-mini-fill is-load" style="width:0%"></div></div>
               <span class="ina-v2-sub mono en-v2-load-split">
-                Servo <b id="effServoVal">0.00 Wh</b> · ESP <b id="effEspVal">0.00 Wh</b> · Sensor <b id="effSensorVal">0.00 Wh</b>
+                Motor <b id="effServoVal">0.00 W</b> · ESP <b id="effEspVal">0.00 W</b> · Sensor <b id="effSensorVal">0.00 W</b>
               </span>
             </div>
 
-            <!-- KPI 4: Efisiensi Konversi Sistem -->
+            <!-- KPI 4: Efisiensi Pemakaian -->
             <div class="en-v2-kpi">
               <div class="ina-v2-kpi-head">
-                <span class="ina-v2-lbl">Efisiensi Konversi</span>
-                <button type="button" class="ina-info-btn" data-help="en_conv" aria-label="Penjelasan Efisiensi Konversi Perangkat Keras">i</button>
+                <span class="ina-v2-lbl">Efisiensi Pemakaian</span>
+                <button type="button" class="ina-info-btn" data-help="en_conv" aria-label="Penjelasan efisiensi pemakaian listrik">i</button>
               </div>
               <strong class="ina-v2-val mono" id="enSysEff">0.0%</strong>
-              <span class="ina-v2-sub mono" id="enSysEffSub">Guna 0.00 Wh · Rugi 0.00 Wh</span>
+              <span class="ina-v2-sub mono" id="enSysEffSub">Terpakai 0.00 W · Hilang 0.00 W</span>
             </div>
           </div>
         </section>
@@ -646,29 +828,32 @@
           <div class="en-v2-chart-head">
             <div class="en-v2-chart-titles">
               <div class="ina-v2-chart-title-wrap">
-                <span class="ina-v2-chart-title" id="enChartTitle">Aliran Energi · 1 Jam Terakhir</span>
-                <button type="button" class="ina-info-btn" data-help="en_chart" aria-label="Cara membaca grafik energi interaktif">i</button>
+                <span class="ina-v2-chart-title" id="enChartTitle">Aliran Listrik · Saat Ini (Live)</span>
+                <button type="button" id="enChartInfoBtn" class="ina-info-btn" data-help="en_mode_flow" aria-label="Cara membaca grafik mode aktif">i</button>
               </div>
               <span class="en-v2-chart-legend" id="enChartLegendTxt">Kuning: Panel · Biru: Alat · Hijau/Merah: Aki · Abu: Hilang · Arahkan kursor atau panah keyboard</span>
             </div>
-            <div class="mac-segmented energy-mode-seg" role="group" aria-label="Mode Grafik Energi">
-              <button type="button" class="range-btn active" data-echartmode="flow">Ringkasan</button>
-              <button type="button" class="range-btn" data-echartmode="components">Per Komponen</button>
-              <button type="button" class="range-btn" data-echartmode="battery">Aki &amp; Panel</button>
-              <button type="button" class="range-btn" data-echartmode="waste">Energi Hilang</button>
-              <button type="button" class="range-btn" data-echartmode="raw">Raw Data</button>
+            <div class="en-v2-mode-wrap">
+              <div class="mac-segmented energy-mode-seg" role="group" aria-label="Mode Grafik Energi">
+                <button type="button" class="range-btn active" data-echartmode="flow">Ringkasan</button>
+                <button type="button" class="range-btn" data-echartmode="components">Per Bagian</button>
+                <button type="button" class="range-btn" data-echartmode="battery">Aki &amp; Panel</button>
+                <button type="button" class="range-btn" data-echartmode="waste">Listrik Hilang</button>
+                <button type="button" class="range-btn" data-echartmode="raw">Data Mentah</button>
+              </div>
+              <button type="button" id="enModeInfoBtn" class="ina-info-btn ina-info-btn-sm" data-help="en_mode_flow" aria-label="Penjelasan detail tab grafik yang sedang dibuka">i</button>
             </div>
           </div>
 
           <div id="energyCanvasWrap" class="energy-canvas-wrap en-v2-canvas-wrap">
-            <canvas id="energyDetailChart" class="energy-canvas" width="1120" height="220" tabindex="0" role="img" aria-label="Grafik aliran energi panel surya, beban alat, aki, dan susut daya"></canvas>
+            <canvas id="energyDetailChart" class="energy-canvas" width="1120" height="220" tabindex="0" role="img" aria-label="Grafik aliran listrik panel surya, pemakaian alat, aki, dan listrik hilang"></canvas>
             <div id="enChartTooltip" class="ina-v2-chart-tip" hidden aria-live="polite"></div>
           </div>
 
           <div id="energyChartInspector" class="chart-inspector" style="display:none">
             <div class="insp-main">
               <span class="mono insp-time" id="enInspTime">--</span>
-              <span class="mono" id="enInspPv">PV: --</span>
+              <span class="mono" id="enInspPv">Panel: --</span>
               <span class="mono" id="enInspLoad">Alat: --</span>
               <span class="mono" id="enInspBatt">Aki: --</span>
               <span class="mono" id="enInspWaste">Hilang: --</span>
@@ -679,48 +864,48 @@
           <div id="energyRawTableWrap" class="raw-data-wrap" style="display:none">
             <div class="raw-data-toolbar">
               <div class="raw-stat-chips mono" id="rawSummaryChips">
-                <button type="button" class="ina-info-btn" data-help="en_raw" aria-label="Penjelasan tabel data mentah ADC dan tegangan sensor">i</button>
+                <button type="button" class="ina-info-btn" data-help="en_raw" aria-label="Penjelasan tabel data mentah sensor">i</button>
                 <span class="raw-chip">Sampel: <strong id="rawSumCount">0</strong></span>
-                <span class="raw-chip">LDR1 Avg: <strong id="rawSumL1">-- / -- mV</strong></span>
-                <span class="raw-chip">LDR2 Avg: <strong id="rawSumL2">-- / -- mV</strong></span>
+                <span class="raw-chip">Cahaya 1: <strong id="rawSumL1">-- / -- mV</strong></span>
+                <span class="raw-chip">Cahaya 2: <strong id="rawSumL2">-- / -- mV</strong></span>
                 <span class="raw-chip">Aki 12V: <strong id="rawSumBus">-- V</strong></span>
-                <span class="raw-chip">Peak Shunt: <strong id="rawSumShunt">-- mV</strong></span>
-                <span class="raw-chip">Max Sag 3V3: <strong id="rawSumSag">-- mV</strong></span>
+                <span class="raw-chip">Puncak Arus: <strong id="rawSumShunt">-- mV</strong></span>
+                <span class="raw-chip">Drop 3.3V: <strong id="rawSumSag">-- mV</strong></span>
               </div>
-              <button type="button" id="btnExportRawCsv" class="btn btn-secondary" style="padding:4px 10px;font-size:0.74rem;flex-shrink:0">Unduh CSV Raw</button>
+              <button type="button" id="btnExportRawCsv" class="btn btn-secondary" style="padding:4px 10px;font-size:0.74rem;flex-shrink:0">Unduh CSV Mentah</button>
             </div>
             <div class="raw-table-scroll">
-              <table class="raw-data-table" aria-label="Tabel Raw Data ADC dan Tegangan Sensor">
+              <table class="raw-data-table" aria-label="Tabel Data Mentah Sensor">
                 <thead>
                   <tr>
                     <th>Waktu</th>
-                    <th>LDR1 ADC</th>
+                    <th>LDR1 Raw</th>
                     <th>LDR1 mV</th>
-                    <th>LDR2 ADC</th>
+                    <th>LDR2 Raw</th>
                     <th>LDR2 mV</th>
-                    <th>Δ ADC</th>
+                    <th>Selisih</th>
                     <th>Aki 12V (V)</th>
                     <th>Shunt Load</th>
                     <th>Arus / Daya</th>
-                    <th>PV Sensor</th>
-                    <th>Rel 3.3V / Sag</th>
-                    <th>Servo / AOI</th>
+                    <th>Sensor Panel</th>
+                    <th>Jalur 3.3V</th>
+                    <th>Sudut Panel</th>
                   </tr>
                 </thead>
                 <tbody id="energyRawTbody">
-                  <tr><td colspan="12" class="raw-empty-cell">Menunggu sampel telemetri mentah...</td></tr>
+                  <tr><td colspan="12" class="raw-empty-cell">Menunggu data sensor...</td></tr>
                 </tbody>
               </table>
             </div>
           </div>
         </div>
 
-        <!-- Layer 3A: Collapsible Accordion — Simulasi Hitung Manual & Proyeksi Tarif -->
+        <!-- Layer 3A: Collapsible Accordion — Coba Hitung & Perkiraan Harian -->
         <div class="ina-v2-accordion en-v2-accordion">
           <button type="button" id="btnEnSimToggle" class="ina-v2-acc-trigger" aria-expanded="false" aria-controls="enSimBody">
-            <span class="ina-v2-acc-label">Simulasi Hitung Manual &amp; Proyeksi Tarif</span>
+            <span class="ina-v2-acc-label">Coba Hitung &amp; Perkiraan Harian</span>
             <span class="ina-v2-acc-meta">
-              <span class="mono" id="enSimPreview">Proyeksi: 0.0 Wh/hari · Mode Live</span>
+              <span class="mono" id="enSimPreview">Perkiraan: 0.0 Wh/hari · Data Live</span>
               <svg class="ina-v2-acc-chevron" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8l4 4 4-4"/></svg>
             </span>
           </button>
@@ -728,8 +913,8 @@
           <div id="enSimBody" class="ina-v2-acc-body en-v2-acc-body" hidden>
             <div class="en-v2-sim-bar">
               <div class="ina-v2-tech-head">
-                <span class="ina-v2-tech-title">Mode Kalkulator Efisiensi</span>
-                <button type="button" class="ina-info-btn" data-help="en_sim" aria-label="Penjelasan Simulasi Hitung Manual dan Proyeksi Energi">i</button>
+                <span class="ina-v2-tech-title">Mode Kalkulator</span>
+                <button type="button" class="ina-info-btn" data-help="en_sim" aria-label="Penjelasan kalkulator coba hitung dan perkiraan harian">i</button>
               </div>
               <div class="mac-segmented eff-mode-seg" role="group" aria-label="Mode Kalkulator Efisiensi">
                 <button type="button" class="seg-btn active" data-effmode="live">Data Live</button>
@@ -739,16 +924,19 @@
 
             <div id="effManualDrawer" class="eff-manual-drawer en-v2-manual-drawer" style="display:none">
               <div class="eff-manual-head">
-                <span class="eff-manual-title">Masukkan angka uji coba dalam <strong id="effManualUnitLbl">Wh</strong></span>
+                <span class="eff-manual-title">
+                  Masukkan angka uji coba dalam <strong id="effManualUnitLbl">W (Watt)</strong>
+                  <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="en_manual_calc" aria-label="Penjelasan cara kerja mode coba hitung">i</button>
+                </span>
                 <button type="button" id="btnEffSyncLive" class="btn btn-secondary" style="padding:3px 10px;font-size:0.72rem">Salin dari Data Live</button>
               </div>
               <div class="eff-manual-inputs">
                 <label class="eff-inp-field">
-                  <span>Panel PV</span>
+                  <span>Panel Surya</span>
                   <input id="effInPv" class="input-pill mono" type="number" step="0.05" min="0" value="4.20">
                 </label>
                 <label class="eff-inp-field">
-                  <span>Servo</span>
+                  <span>Motor</span>
                   <input id="effInServo" class="input-pill mono" type="number" step="0.05" min="0" value="0.50">
                 </label>
                 <label class="eff-inp-field">
@@ -764,22 +952,34 @@
 
             <div class="en-v2-rate-grid">
               <div class="en-v2-rate-cell">
-                <span class="ina-v2-lbl">Rata-rata / Jam</span>
+                <div class="en-v2-rate-head">
+                  <span class="ina-v2-lbl">Rata-rata / Jam</span>
+                  <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="en_rate_hour" aria-label="Penjelasan rata-rata per jam">i</button>
+                </div>
                 <strong class="en-v2-rate-val mono" id="enRateHour">0.00 Wh/jam</strong>
                 <span class="ina-v2-sub mono" id="enRateHourSub">Pakai: 0.00 Wh/jam</span>
               </div>
               <div class="en-v2-rate-cell">
-                <span class="ina-v2-lbl">Perkiraan / Hari</span>
+                <div class="en-v2-rate-head">
+                  <span class="ina-v2-lbl">Perkiraan / Hari</span>
+                  <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="en_rate_day" aria-label="Penjelasan perkiraan per hari">i</button>
+                </div>
                 <strong class="en-v2-rate-val mono" id="enRateDay">0.0 Wh/hari</strong>
                 <span class="ina-v2-sub mono" id="enRateDaySub">Pakai: 0.0 Wh/hari</span>
               </div>
               <div class="en-v2-rate-cell">
-                <span class="ina-v2-lbl">Perkiraan / Minggu</span>
+                <div class="en-v2-rate-head">
+                  <span class="ina-v2-lbl">Perkiraan / Minggu</span>
+                  <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="en_rate_week" aria-label="Penjelasan perkiraan per minggu">i</button>
+                </div>
                 <strong class="en-v2-rate-val mono" id="enRateWeek">0.0 Wh/minggu</strong>
                 <span class="ina-v2-sub mono" id="enRateWeekSub">Pakai: 0.0 Wh/mgg</span>
               </div>
               <div class="en-v2-rate-cell">
-                <span class="ina-v2-lbl">Perkiraan / Bulan</span>
+                <div class="en-v2-rate-head">
+                  <span class="ina-v2-lbl">Perkiraan / Bulan</span>
+                  <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="en_rate_month" aria-label="Penjelasan perkiraan per bulan">i</button>
+                </div>
                 <strong class="en-v2-rate-val mono" id="enRateMonth">0 Wh/bulan</strong>
                 <span class="ina-v2-sub mono" id="enRateMonthSub">Pakai: 0 Wh/bln</span>
               </div>
@@ -787,38 +987,59 @@
           </div>
         </div>
 
-        <!-- Layer 3B: Collapsible Accordion — Rincian Aliran Komponen & Energi Hilang -->
+        <!-- Layer 3B: Collapsible Accordion — Rincian Pemakaian & Listrik Terbuang -->
         <div class="ina-v2-accordion en-v2-accordion">
           <button type="button" id="btnEnLedgerToggle" class="ina-v2-acc-trigger" aria-expanded="false" aria-controls="enLedgerBody">
-            <span class="ina-v2-acc-label">Rincian Aliran Komponen &amp; Energi Hilang</span>
+            <span class="ina-v2-acc-label">Rincian Pemakaian &amp; Listrik Terbuang</span>
             <span class="ina-v2-acc-meta">
-              <span class="mono" id="enLedgerPreview">Dipakai: 0.00 Wh · Hilang: 0.00 Wh</span>
+              <span class="mono" id="enLedgerPreview">Dipakai: 0.00 W · Hilang: 0.00 W</span>
               <svg class="ina-v2-acc-chevron" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8l4 4 4-4"/></svg>
             </span>
           </button>
 
           <div id="enLedgerBody" class="ina-v2-acc-body en-v2-acc-body" hidden>
             <div class="ina-v2-tech-head" style="margin-bottom:2px">
-              <span class="ina-v2-tech-title">Neraca Per Komponen &amp; Susut Konversi</span>
-              <button type="button" class="ina-info-btn" data-help="en_ledger" aria-label="Penjelasan Rincian Aliran Komponen dan Energi Hilang">i</button>
+              <span class="ina-v2-tech-title">Rincian Per Bagian &amp; Bagian yang Hilang</span>
+              <button type="button" class="ina-info-btn" data-help="en_ledger" aria-label="Penjelasan rincian pemakaian dan listrik hilang">i</button>
             </div>
             <div class="energy-ledger-grid en-v2-ledger-grid">
               <div class="energy-ledger-col en-v2-ledger-col">
                 <div class="ledger-head">
-                  <span class="ina-v2-tech-title" id="enCompLedgerTitle">Aliran Listrik &amp; Pemakaian Alat (1 Jam)</span>
-                  <span class="mono muted-sm" id="enCompTotalBadge">Dipakai Alat: 0.00 Wh</span>
+                  <span class="ledger-head-title">
+                    <span class="ina-v2-tech-title" id="enCompLedgerTitle">Aliran Listrik &amp; Pemakaian Alat (Saat Ini)</span>
+                    <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="en_comp_ledger" aria-label="Penjelasan lengkap aliran listrik dan pemakaian alat">i</button>
+                  </span>
+                  <span class="mono muted-sm" id="enCompTotalBadge">Dipakai Alat: 0.00 W</span>
                 </div>
                 <div id="enComponentRows" class="ledger-list"></div>
               </div>
 
               <div class="energy-ledger-col en-v2-ledger-col">
                 <div class="ledger-head">
-                  <span class="ina-v2-tech-title" id="enWasteLedgerTitle">Energi yang Hilang / Susut (1 Jam)</span>
-                  <span class="mono muted-sm" id="enWasteTotalBadge">Total Hilang: 0.00 Wh</span>
+                  <span class="ledger-head-title">
+                    <span class="ina-v2-tech-title" id="enWasteLedgerTitle">Listrik yang Hilang / Hangat (Saat Ini)</span>
+                    <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="en_waste_ledger" aria-label="Penjelasan lengkap listrik yang hilang dan hangat">i</button>
+                  </span>
+                  <span class="mono muted-sm" id="enWasteTotalBadge">Total Hilang: 0.00 W</span>
                 </div>
                 <div id="enWasteRows" class="ledger-list"></div>
               </div>
             </div>
+          </div>
+        </div>
+
+        <!-- Layer 3C: Collapsible Accordion — Cara Hitung Sederhana (4 Plain-Language Cards Only) -->
+        <div class="ina-v2-accordion en-v2-accordion">
+          <button type="button" id="btnEnGuideToggle" class="ina-v2-acc-trigger" aria-expanded="false" aria-controls="enGuideBody">
+            <span class="ina-v2-acc-label">Cara Hitung Sederhana</span>
+            <span class="ina-v2-acc-meta">
+              <span class="mono" id="enGuidePreview">4 Penjelasan Singkat · Bahasa Sehari-hari</span>
+              <svg class="ina-v2-acc-chevron" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8l4 4 4-4"/></svg>
+            </span>
+          </button>
+
+          <div id="enGuideBody" class="ina-v2-acc-body en-v2-acc-body" hidden>
+            <div id="enGuideContent" class="en-guide-content"></div>
           </div>
         </div>
       </div>
@@ -829,27 +1050,31 @@
       <div class="debug-layout">
         <div class="card debug-toolbar">
           <div class="btn-group admin-only">
-            <button id="btnCopyAi2" class="btn btn-primary">Salin Laporan Diagnostik (JSON)</button>
-            <button id="btnAuditLog" class="btn btn-secondary">Log Login &amp; Audit</button>
-            <button id="btnCsv" class="btn btn-secondary">Unduh CSV (Cloud)</button>
-            <button id="btnJsonl" class="btn btn-secondary">Unduh Blackbox (.jsonl)</button>
-            <button id="btnSelfTest" class="btn btn-secondary">Self-Test 8 Titik</button>
-            <button id="btnWebSerial" class="btn btn-secondary">Web Serial USB</button>
+            <button id="btnCopyAi2" class="btn btn-primary">Salin Laporan (JSON)</button>
+            <button id="btnAuditLog" class="btn btn-secondary">Riwayat Login &amp; Aksi</button>
+            <button id="btnCsv" class="btn btn-secondary">Unduh Excel (CSV)</button>
+            <button id="btnJsonl" class="btn btn-secondary">Unduh Catatan Lengkap</button>
+            <button id="btnSelfTest" class="btn btn-secondary">Tes Mandiri 8 Titik</button>
+            <button id="btnWebSerial" class="btn btn-secondary">Hubungkan USB (Browser)</button>
+            <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="dbg_tools" aria-label="Penjelasan tombol diagnostik dan ekspor data">i</button>
           </div>
           <div class="muted-sm mono" id="blackboxLabel">Status Jaringan: --</div>
         </div>
 
         <div class="card terminal-full">
           <div class="card-head" style="margin-bottom:8px">
-            <span class="label">TRACE LOG (<span id="logCountLabel">0</span> baris) · Uptime: <span class="mono" id="uptimeTxt">--</span> · Boot: <span class="mono" id="bootCountTxt">#--</span> · Reset: <span class="mono" id="resetReasonTxt">--</span> · Heap: <span class="mono" id="heapTxt">--</span></span>
+            <span class="ina-v2-title-inline">
+              <span class="label">Catatan Sistem (<span id="logCountLabel">0</span> baris) · Nyala: <span class="mono" id="uptimeTxt">--</span> · Mulai: <span class="mono" id="bootCountTxt">#--</span> · Alasan: <span class="mono" id="resetReasonTxt">--</span> · Memori: <span class="mono" id="heapTxt">--</span></span>
+              <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="dbg_terminal" aria-label="Penjelasan catatan sistem dan terminal perintah">i</button>
+            </span>
             <div class="btn-group">
-              <input id="logSearch" class="input-pill" style="width:160px" type="text" placeholder="Filter teks log...">
-              <select id="lvlFilter" class="select-pill">
-                <option value="4">TRACE+</option>
-                <option value="3">DEBUG+</option>
-                <option value="2" selected>INFO+</option>
-                <option value="1">WARN+</option>
-                <option value="0">ERROR</option>
+              <input id="logSearch" class="input-pill" style="width:160px" type="text" placeholder="Cari isi catatan...">
+              <select id="lvlFilter" class="select-pill" aria-label="Filter tingkat catatan">
+                <option value="4">Semua Detail</option>
+                <option value="3">Debug+</option>
+                <option value="2" selected>Info &amp; Penting</option>
+                <option value="1">Peringatan+</option>
+                <option value="0">Hanya Error</option>
               </select>
               <button id="pauseBtn" class="btn btn-secondary">Jeda</button>
               <button id="clearLogBtn" class="btn btn-secondary">Bersihkan</button>
@@ -859,13 +1084,13 @@
           <div id="logBox" class="log-terminal"></div>
 
           <div class="cmd-bar admin-only">
-            <input id="serialCmdInput" class="input-pill cmd-input" type="text" placeholder="Ketik perintah (servo auto | servo 90 | cal guide | blackbox | wifi status | mqtt status | selftest)...">
+            <input id="serialCmdInput" class="input-pill cmd-input" type="text" placeholder="Ketik perintah ke alat (servo auto | servo 90 | cal guide | blackbox | wifi status | mqtt status | selftest)...">
             <button id="btnSendSerial" class="btn btn-primary">Kirim</button>
-            <button id="btnPingRtt" class="btn btn-secondary">Ping RTT</button>
-            <button class="btn btn-secondary" data-quickcmd="blackbox">Blackbox</button>
-            <button class="btn btn-secondary" data-quickcmd="wifi status">wifi status</button>
-            <button class="btn btn-secondary" data-quickcmd="mqtt status">mqtt status</button>
-            <button class="btn btn-secondary" data-quickcmd="selftest">selftest</button>
+            <button id="btnPingRtt" class="btn btn-secondary">Cek Respon</button>
+            <button class="btn btn-secondary" data-quickcmd="blackbox">Riwayat</button>
+            <button class="btn btn-secondary" data-quickcmd="wifi status">Status WiFi</button>
+            <button class="btn btn-secondary" data-quickcmd="mqtt status">Status Cloud</button>
+            <button class="btn btn-secondary" data-quickcmd="selftest">Tes Mandiri</button>
           </div>
         </div>
       </div>
@@ -877,7 +1102,10 @@
         <div class="col scroll-inner">
           <div class="card">
             <div class="card-head" style="margin-bottom:10px">
-              <span class="label">CHECKLIST KESIAPAN HARDWARE (7 TITIK)</span>
+              <span class="ina-v2-title-inline">
+                <span class="label">Checklist Kesiapan Alat (7 Titik)</span>
+                <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="chk_readiness" aria-label="Penjelasan checklist kesiapan alat">i</button>
+              </span>
               <span id="checklistSummaryPill" class="status-pill st-warn"><span class="status-dot"></span><span id="checklistPillText">--</span></span>
             </div>
             <div id="checklistBox" class="checklist-list"></div>
@@ -887,23 +1115,26 @@
         <div class="col">
           <div class="card">
             <div class="card-head" style="margin-bottom:10px">
-              <span class="label">MATRIKS PARAMETER SENSOR LENGKAP</span>
-              <span class="mono muted-sm" id="lastRxLabel">RX: --</span>
+              <span class="ina-v2-title-inline">
+                <span class="label">Tabel Pembacaan Sensor Cahaya</span>
+                <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="chk_matrix" aria-label="Penjelasan tabel pembacaan sensor cahaya">i</button>
+              </span>
+              <span class="mono muted-sm" id="lastRxLabel">Data terakhir: --</span>
             </div>
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
-                  <tr><th>Parameter</th><th>LDR 1 (GPIO34 · Timur)</th><th>LDR 2 (GPIO35 · Barat)</th><th>Target Ideal</th></tr>
+                  <tr><th>Bagian yang Diukur</th><th>Sensor Timur (Pin 34)</th><th>Sensor Barat (Pin 35)</th><th>Patokan Normal</th></tr>
                 </thead>
                 <tbody>
-                  <tr><td>Raw ADC (12-bit)</td><td class="mono" id="tbRaw1">--</td><td class="mono" id="tbRaw2">--</td><td>180 – 3850</td></tr>
-                  <tr><td>Tegangan AO</td><td class="mono" id="tbMv1">--</td><td class="mono" id="tbMv2">--</td><td>150 – 3100 mV</td></tr>
-                  <tr><td>Level Cahaya</td><td class="mono" id="tbPct1">--</td><td class="mono" id="tbPct2">--</td><td>0 – 100%</td></tr>
-                  <tr><td>Min / Maks (1 dtk)</td><td class="mono" id="tbMinMax1">--</td><td class="mono" id="tbMinMax2">--</td><td>Stabil</td></tr>
-                  <tr><td>Noise (StdDev)</td><td class="mono" id="tbSd1">--</td><td class="mono" id="tbSd2">--</td><td>&lt; 25 Stabil</td></tr>
-                  <tr><td>Kalibrasi NVS</td><td class="mono" id="tbCal1">--</td><td class="mono" id="tbCal2">--</td><td>Gelap .. Terang</td></tr>
-                  <tr><td>Min/Maks Sesi Ini</td><td class="mono" id="tbSess1">--</td><td class="mono" id="tbSess2">--</td><td>Rentang Tes</td></tr>
-                  <tr><td>Status Health</td><td class="mono" id="tbHealth1">--</td><td class="mono" id="tbHealth2">--</td><td>OK</td></tr>
+                  <tr><td>Nilai Mentah Sensor</td><td class="mono" id="tbRaw1">--</td><td class="mono" id="tbRaw2">--</td><td>180 – 3850</td></tr>
+                  <tr><td>Tegangan Sensor</td><td class="mono" id="tbMv1">--</td><td class="mono" id="tbMv2">--</td><td>150 – 3100 mV</td></tr>
+                  <tr><td>Tingkat Cahaya</td><td class="mono" id="tbPct1">--</td><td class="mono" id="tbPct2">--</td><td>0 – 100%</td></tr>
+                  <tr><td>Rentang 1 Detik</td><td class="mono" id="tbMinMax1">--</td><td class="mono" id="tbMinMax2">--</td><td>Stabil</td></tr>
+                  <tr><td>Kestabilan Sinyal</td><td class="mono" id="tbSd1">--</td><td class="mono" id="tbSd2">--</td><td>&lt; 25 Stabil</td></tr>
+                  <tr><td>Rentang Kalibrasi</td><td class="mono" id="tbCal1">--</td><td class="mono" id="tbCal2">--</td><td>Gelap .. Terang</td></tr>
+                  <tr><td>Min / Maks Sesi Ini</td><td class="mono" id="tbSess1">--</td><td class="mono" id="tbSess2">--</td><td>Rentang Uji</td></tr>
+                  <tr><td>Kondisi Sensor</td><td class="mono" id="tbHealth1">--</td><td class="mono" id="tbHealth2">--</td><td>OK</td></tr>
                 </tbody>
               </table>
             </div>
@@ -911,18 +1142,21 @@
 
           <div class="card hw-info-card">
             <div class="card-head" style="margin-bottom:8px">
-              <span class="label">INFO HARDWARE &amp; PANDUAN PIN LENGKAP (MG996R · STAGE c8)</span>
+              <span class="ina-v2-title-inline">
+                <span class="label">Info Perangkat &amp; Jalur Kabel (Pin ESP32)</span>
+                <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="chk_hardware" aria-label="Penjelasan jalur kabel dan pin perangkat">i</button>
+              </span>
             </div>
             <div class="hw-kv-list">
-              <div class="kv"><span>ESP32 &amp; Expansion</span><strong class="mono">NodeMCU-32S (38-Pin) + GOOUUU V4 (3.3V) · Daya via UPS QF-M6001-2 → Switch 5V → 5V/GND</strong></div>
-              <div class="kv"><span>LDR 1 &amp; LDR 2</span><strong class="mono">LDR 1 Timur (GPIO34) &amp; LDR 2 Barat (GPIO35) · VCC = 3.3V · GND = ESP32 (DO Kosong)</strong></div>
-              <div class="kv"><span>Servo MG996R</span><strong class="mono">PWM → GPIO18 (P18) · VCC = ~6.5V ±0.3V (XL4015 #1) · Common GND (4 Jalur)</strong></div>
-              <div class="kv"><span>RTC I2C &amp; Dual INA219</span><strong class="mono" id="metaI2c">SDA=21 · SCL=22 · 0x68/0x40/0x41 · Err 0</strong></div>
-              <div class="kv"><span>Sistem Energi (c8)</span><strong class="mono">Panel (~25V) → Watt Meter → XL4015 #2 (~17V) → INA219 #2 (0x41) → SCC → Aki 12V → INA219 #1 (0x40) → XL4015 #1 (~6.5V)</strong></div>
-              <div class="kv"><span>WiFi &amp; MQTT</span><strong class="mono" id="metaWifi">--</strong></div>
-              <div class="kv"><span>Uptime / Suhu / Loop</span><strong class="mono" id="metaUptime">--</strong></div>
-              <div class="kv"><span>Kelistrikan &amp; EMI</span><strong class="mono" id="metaPower">--</strong></div>
-              <div class="kv"><span>Reset &amp; Brownout</span><strong class="mono" id="brownoutTxt">0</strong></div>
+              <div class="kv"><span>Otak Alat &amp; Daya 5V</span><strong class="mono">ESP32 NodeMCU-32S · Daya dari Baterai Cadangan 5V (2×18650) → Saklar 5V → Pin 5V/GND</strong></div>
+              <div class="kv"><span>Sensor Cahaya Timur/Barat</span><strong class="mono">Timur (Pin 34) &amp; Barat (Pin 35) · Daya 3.3V · Minus ke GND ESP32</strong></div>
+              <div class="kv"><span>Motor Penggerak (MG996R)</span><strong class="mono">Kabel Sinyal → Pin 18 · Daya ~6.5V (XL4015 #1) · Minus Gabung (4 Jalur)</strong></div>
+              <div class="kv"><span>Jam RTC &amp; 2 Sensor Daya</span><strong class="mono" id="metaI2c">I2C Bersama (Pin 21/22): RTC 0x68 + INA #1 (0x40) + INA #2 (0x41) · Cadangan Pin 25/26 · Error 0</strong></div>
+              <div class="kv"><span>Alur Listrik Panel → Motor</span><strong class="mono">Panel (~25V) → Watt Meter → XL4015 #2 (~17V) → INA #2 → Pengatur Cas (SCC) → Aki 12V → INA #1 → XL4015 #1 (~6.5V) → Motor</strong></div>
+              <div class="kv"><span>WiFi &amp; Cloud</span><strong class="mono" id="metaWifi">--</strong></div>
+              <div class="kv"><span>Waktu Nyala / Suhu / Kecepatan</span><strong class="mono" id="metaUptime">--</strong></div>
+              <div class="kv"><span>Kestabilan Listrik 3.3V</span><strong class="mono" id="metaPower">--</strong></div>
+              <div class="kv"><span>Riwayat Restart &amp; Drop</span><strong class="mono" id="brownoutTxt">Drop 0x</strong></div>
             </div>
           </div>
         </div>
@@ -949,10 +1183,13 @@
         <div class="rig3d-top-left-stack">
           <div class="rig3d-hud-top">
             <div class="rig3d-hud-head">
-              <div class="rig3d-hud-title">Rendering 3D · SolarTracker</div>
+              <span class="ina-v2-title-inline" style="flex-wrap:nowrap">
+                <span class="rig3d-hud-title">Rendering 3D · SolarTracker</span>
+                <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="rig3d_hud" aria-label="Penjelasan data langsung di tampilan 3D">i</button>
+              </span>
               <button id="btnCamHelp" class="hud-help-btn" type="button" aria-expanded="false" aria-controls="rig3dHelpPopover" title="Lihat panduan mouse & keyboard">? Panduan</button>
             </div>
-            <div id="rig3dHudTelemetry" class="rig3d-hud-sub mono">Menghubungkan telemetri...</div>
+            <div id="rig3dHudTelemetry" class="rig3d-hud-sub mono">Menghubungkan data langsung...</div>
             <div id="rig3dHelpPopover" class="rig3d-help-popover" style="display:none">
               <div><strong>Putar kamera:</strong> Seret kiri / 1 jari</div>
               <div><strong>Geser (pan):</strong> Seret kanan / 2 jari / tombol arah</div>
@@ -1154,9 +1391,11 @@
     </div>
   </div>
 
+  <div id="macToast" class="mac-toast" role="status" aria-live="polite" hidden></div>
+
   <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"></script>
-  <script src="./energy-math.js?v=1"></script>
-  <script src="./app.js?v=37"></script>
-  <script type="module" src="./rig3d.js?v=13"></script>
+  <script src="./energy-math.js?v=9"></script>
+  <script src="./app.js?v=48"></script>
+  <script type="module" src="./rig3d.js?v=14"></script>
 </body>
 </html>

@@ -1,11 +1,14 @@
 // ============================================================================
-// ESP32 Solar-Tracker Sensor & Servo MG996R Rig — Single-File Firmware v0.7.0-dual-ina-xl4015
-// Features: LDR1(Timur)/LDR2(Barat) + DS1307 RTC + Dual INA219 (0x40 Load / 0x41 PV)
+// ESP32 Solar-Tracker Sensor & Servo MG996R Rig — Single-File Firmware v0.7.1-dual-ina-ups-3d
+// Features: LDR1(Timur)/LDR2(Barat) + DS1307 RTC + Dual INA219 (0x40 Load / 0x41 PV on shared I2C)
 //           + Dual XL4015 (#1 ~6.5V Servo, #2 ~17.0V PV Clamp) + UPS 5V ADC (GPIO32/33)
+//           + UPS Charge/Discharge Daily Telemetry (mAh/Wh/chgMin/lastChg/useW/chgW)
 //           + MG996R Soft-Start/Slew + Brownout Safe-Lock + Captive Portal WiFi + MQTT TLS + NOAA Astro
-// Board: NodeMCU-32S / esp32dev on GOOUUU ESP32-S 38-Pin V4 Expansion Board
+// Board: NodeMCU-32S / esp32dev on GOOUUU ESP32-S 38-Pin V4 Expansion Board (Matches Tab 5 3D Rig IRL)
 // LDR1 (Timur / 15 deg) AO -> GPIO34 (3.3V!) | LDR2 (Barat / 165 deg) AO -> GPIO35 (3.3V!)
-// I2C Bus (SDA=21, SCL=22): DS1307 RTC (0x68), AT24C32 (0x50), INA219 #1 Load (0x40), INA219 #2 PV (0x41, A0)
+// UPS 18650 B+ (2x10k 1:1) -> GPIO32 | UPS 5V+ IN (2x10k 1:1) -> GPIO33
+// I2C-1 Bus (Wire SDA=21, SCL=22): DS1307 RTC (0x68), AT24C32 (0x50), INA219 #1 Load (0x40), INA219 #2 PV (0x41, A0 bridged)
+// I2C-2 Bus (Wire1 SDA=25, SCL=26): Optional fallback for INA219 #2 PV if wired on separate bus
 // Servo MG996R PWM -> GPIO18 (VCC -> XL4015 #1 ~6.5V ±0.3V, GND -> Common GND shared with ESP32)
 // NOTE: MG996R start/stall current 1.2-2.5 A. Powered via XL4015 #1 from SCC 12V LOAD
 //       while ESP32 runs isolated on QF-M6001-2 UPS 5V USB-C (prevents BROWNOUT reset).
@@ -67,15 +70,17 @@
 // 1. Hardware Pins & Configuration Constants
 // ============================================================================
 namespace Config {
-constexpr const char* FIRMWARE_VERSION = "0.7.0-dual-ina-xl4015";
+constexpr const char* FIRMWARE_VERSION = "0.7.1-dual-ina-ups-3d";
 constexpr const char* PROJECT_NAME     = "Solar Tracker ESP32 + Optical & Solar Physics";
 
 constexpr uint8_t PIN_LDR1_AO     = 34; // ADC1_CH6 (input-only, WiFi-safe)
 constexpr uint8_t PIN_LDR2_AO     = 35; // ADC1_CH7 (input-only, WiFi-safe)
 constexpr uint8_t PIN_UPS_BAT_ADC = 32; // ADC1_CH4 (WiFi-safe, 1:1 divider -> UPS 18650 B+)
 constexpr uint8_t PIN_UPS_VIN_ADC = 33; // ADC1_CH5 (WiFi-safe, 1:1 divider -> UPS 5V+ IN USB-C)
-constexpr uint8_t PIN_I2C_SDA     = 21; // I2C SDA
-constexpr uint8_t PIN_I2C_SCL     = 22; // I2C SCL
+constexpr uint8_t PIN_I2C_SDA     = 21; // I2C-1 (Wire) SDA -> DS1307 (0x68), EEPROM (0x50), INA219 #1 Load (0x40), INA219 #2 PV (0x41, A0 bridged)
+constexpr uint8_t PIN_I2C_SCL     = 22; // I2C-1 (Wire) SCL
+constexpr uint8_t PIN_I2C2_SDA    = 25; // I2C-2 (Wire1) SDA -> Optional fallback bus for INA219 #2 PV
+constexpr uint8_t PIN_I2C2_SCL    = 26; // I2C-2 (Wire1) SCL
 constexpr uint8_t PIN_SERVO_PWM   = 18; // MG996R PWM signal (safe GPIO, non-strapping)
 constexpr uint8_t PIN_BOOT_BTN    = 0;  // Built-in BOOT button (hold 3s -> WiFi Setup)
 
@@ -95,12 +100,14 @@ static_assert(!isForbiddenPin(PIN_UPS_BAT_ADC), "PIN_UPS_BAT_ADC dilarang menggu
 static_assert(!isForbiddenPin(PIN_UPS_VIN_ADC), "PIN_UPS_VIN_ADC dilarang menggunakan pin strapping/flash");
 static_assert(!isForbiddenPin(PIN_I2C_SDA), "PIN_I2C_SDA dilarang menggunakan pin strapping/flash");
 static_assert(!isForbiddenPin(PIN_I2C_SCL), "PIN_I2C_SCL dilarang menggunakan pin strapping/flash");
+static_assert(!isForbiddenPin(PIN_I2C2_SDA), "PIN_I2C2_SDA dilarang menggunakan pin strapping/flash");
+static_assert(!isForbiddenPin(PIN_I2C2_SCL), "PIN_I2C2_SCL dilarang menggunakan pin strapping/flash");
 static_assert(!isForbiddenPin(PIN_SERVO_PWM), "PIN_SERVO_PWM dilarang menggunakan pin strapping/flash");
 
 constexpr uint8_t  I2C_ADDR_DS1307   = 0x68;
 constexpr uint8_t  I2C_ADDR_AT24C32  = 0x50;
-constexpr uint8_t  I2C_ADDR_INA219    = 0x40; // INA219 #1 High-Side 12V Load Shunt (SCC LOAD+ -> XL4015 #1 IN+, out ~6.5V servo)
-constexpr uint8_t  I2C_ADDR_INA219_PV = 0x41; // INA219 #2 High-Side PV Shunt (XL4015 #2 OUT+ ~17.0V clamp -> SCC PV+, pad A0 disolder)
+constexpr uint8_t  I2C_ADDR_INA219    = 0x40; // INA219 #1 High-Side 12V Load Shunt (Wire GPIO21/22, 0x40)
+constexpr uint8_t  I2C_ADDR_INA219_PV = 0x41; // INA219 #2 High-Side PV Shunt (Wire1 GPIO25/26 auto-detect 0x40/0x41, atau Wire 0x41)
 constexpr float    BATT_USABLE_AH     = 11.0f; // INCOE SA-20 22Ah VRLA @ 50% safe DoD
 constexpr uint32_t I2C_CLOCK_HZ      = 100000;
 constexpr uint16_t I2C_TIMEOUT_MS    = 50;    // Prevent stuck SDA/SCL from blocking loop()
@@ -1009,6 +1016,12 @@ struct Ina219Monitor {
         ovf = (rawBus & 0x0001) != 0;
         busV = static_cast<float>(rawBus >> 3) * 0.004f;
         shuntMv = static_cast<float>(static_cast<int16_t>(rawShunt)) * 0.01f;
+        // ERP Sensor Sanity Guard: reject non-finite or physically impossible I2C glitches
+        if (!isfinite(busV) || busV < 0.0f) busV = 0.0f;
+        if (busV > 32.0f) busV = 32.0f;
+        if (!isfinite(shuntMv)) shuntMv = 0.0f;
+        if (shuntMv > 320.0f) shuntMv = 320.0f;
+        if (shuntMv < -320.0f) shuntMv = -320.0f;
         // Guard against floating shunt noise when 12V rail is disconnected / OFF (< 5.0V)
         bool railOn = (busV >= 5.0f);
         if (!railOn) {
@@ -1022,8 +1035,12 @@ struct Ina219Monitor {
             loadV = busV + (shuntMv / 1000.0f);
             // Compute current directly from shuntMv / 0.1 ohm (= shuntMv * 10 mA) for noise-free signed precision
             currentMa = shuntMv * 10.0f;
+            if (!isfinite(currentMa)) currentMa = 0.0f;
+            if (currentMa > 5000.0f) currentMa = 5000.0f;
+            if (currentMa < -5000.0f) currentMa = -5000.0f;
             if (fabsf(currentMa) < 1.5f) currentMa = 0.0f; // kill sub-1.5mA zero offset jitter
             powerW = busV * fabsf(currentMa) / 1000.0f;
+            if (!isfinite(powerW) || powerW < 0.0f) powerW = 0.0f;
             if (minBusV < 5.0f || busV < minBusV) minBusV = busV;
             if (busV > maxBusV) maxBusV = busV;
             avgMa = (sampleCount == 0 || avgMa <= 0.1f) ? fabsf(currentMa) : ((avgMa * 0.85f) + (fabsf(currentMa) * 0.15f));
@@ -1209,28 +1226,38 @@ struct PvIna219Monitor {
     uint32_t lastProbeMs  = 0;
     uint32_t lastWarnMs   = 0;
     uint8_t  i2cErrStreak = 0;
+    TwoWire* bus          = &Wire;                      // Shared I2C-1 (GPIO21 SDA / GPIO22 SCL, 0x41 A0 bridged) primary matching 3D IRL rig; Wire1 fallback
+    uint8_t  i2cAddr      = Config::I2C_ADDR_INA219_PV; // Auto-detects 0x41 on Wire (or 0x40/0x41 on Wire1)
     const char* pvState   = "OFFLINE"; // PRODUCING | OPEN_CIRCUIT | LOW_LIGHT | NIGHT_CUTOFF | OFFLINE
 
-    static bool writeReg16(uint8_t reg, uint16_t val) {
-        Wire.beginTransmission(Config::I2C_ADDR_INA219_PV);
-        Wire.write(reg);
-        Wire.write(static_cast<uint8_t>((val >> 8) & 0xFF));
-        Wire.write(static_cast<uint8_t>(val & 0xFF));
-        return (Wire.endTransmission() == 0);
+    const char* busName() const {
+        return (bus == &Wire1) ? "Wire1(25/26)" : "Wire(21/22)";
     }
 
-    static bool readReg16(uint8_t reg, uint16_t* out) {
-        Wire.beginTransmission(Config::I2C_ADDR_INA219_PV);
-        Wire.write(reg);
-        if (Wire.endTransmission() != 0) return false;
-        if (Wire.requestFrom(static_cast<int>(Config::I2C_ADDR_INA219_PV), 2) != 2) return false;
-        uint16_t hi = static_cast<uint16_t>(Wire.read());
-        uint16_t lo = static_cast<uint16_t>(Wire.read());
+    bool writeReg16(uint8_t reg, uint16_t val) const {
+        if (!bus) return false;
+        bus->beginTransmission(i2cAddr);
+        bus->write(reg);
+        bus->write(static_cast<uint8_t>((val >> 8) & 0xFF));
+        bus->write(static_cast<uint8_t>(val & 0xFF));
+        return (bus->endTransmission() == 0);
+    }
+
+    bool readReg16(uint8_t reg, uint16_t* out) const {
+        if (!bus) return false;
+        bus->beginTransmission(i2cAddr);
+        bus->write(reg);
+        if (bus->endTransmission() != 0) return false;
+        if (bus->requestFrom(static_cast<int>(i2cAddr), 2) != 2) return false;
+        uint16_t hi = static_cast<uint16_t>(bus->read());
+        uint16_t lo = static_cast<uint16_t>(bus->read());
         *out = static_cast<uint16_t>((hi << 8) | lo);
         return true;
     }
 
-    bool begin() {
+    bool beginOn(TwoWire* targetBus, uint8_t addr) {
+        bus = targetBus;
+        i2cAddr = addr;
         // 32V bus range (26V chip safe max), +-320mV shunt, 12-bit 16-sample avg
         if (!writeReg16(0x00, 0x3E67)) { present = false; pvState = "OFFLINE"; return false; }
         // Cal = 4096 (0x1000) for R100 (0.1 ohm)
@@ -1240,6 +1267,25 @@ struct PvIna219Monitor {
         lastSampleMs = millis();
         pvState = "LOW_LIGHT";
         return true;
+    }
+
+    bool probeAndBegin() {
+        // Priority 1: Shared Wire (GPIO21 SDA / GPIO22 SCL) at 0x41 (A0 bridged) — matches Tab 5 3D Rig IRL wiring!
+        Wire.beginTransmission(Config::I2C_ADDR_INA219_PV);
+        if (Wire.endTransmission() == 0 && beginOn(&Wire, Config::I2C_ADDR_INA219_PV)) {
+            return true;
+        }
+        // Priority 2: Optional dedicated Wire1 (GPIO25 SDA / GPIO26 SCL) at 0x40 or 0x41
+        const uint8_t w1Addrs[2] = { Config::I2C_ADDR_INA219, Config::I2C_ADDR_INA219_PV };
+        for (uint8_t addr : w1Addrs) {
+            Wire1.beginTransmission(addr);
+            if (Wire1.endTransmission() == 0 && beginOn(&Wire1, addr)) {
+                return true;
+            }
+        }
+        present = false;
+        pvState = "OFFLINE";
+        return false;
     }
 
     void resetCounters() {
@@ -1257,12 +1303,11 @@ struct PvIna219Monitor {
     void sample(uint8_t rtcDay, bool rtcValid) {
         uint32_t now = millis();
         if (!present) {
-            // Non-blocking hot-detect every 5s in case PV INA219 is plugged in at runtime
+            // Non-blocking hot-detect every 5s across Wire1 (GPIO25/26: 0x40/0x41) and Wire (GPIO21/22: 0x41)
             if ((now - lastProbeMs) >= 5000UL) {
                 lastProbeMs = now;
-                Wire.beginTransmission(Config::I2C_ADDR_INA219_PV);
-                if (Wire.endTransmission() == 0 && begin()) {
-                    logf(LogLevel::INFO, "I2C", "INA219 PV (0x%02X) terdeteksi aktif — pengukuran panel surya nyata dimulai!", Config::I2C_ADDR_INA219_PV);
+                if (probeAndBegin()) {
+                    logf(LogLevel::INFO, "I2C", "INA219 #2 PV (0x%02X di %s) terdeteksi aktif — pengukuran panel surya nyata dimulai!", i2cAddr, busName());
                 }
             }
             return;
@@ -1308,6 +1353,11 @@ struct PvIna219Monitor {
         ovf     = (rawBus & 0x0001) != 0;
         busV    = static_cast<float>(rawBus >> 3) * 0.004f;
         shuntMv = static_cast<float>(static_cast<int16_t>(rawShunt)) * 0.01f;
+        if (!isfinite(busV) || busV < 0.0f) busV = 0.0f;
+        if (busV > 32.0f) busV = 32.0f;
+        if (!isfinite(shuntMv)) shuntMv = 0.0f;
+        if (shuntMv > 320.0f) shuntMv = 320.0f;
+        if (shuntMv < -320.0f) shuntMv = -320.0f;
 
         if (busV < 1.0f) {
             shuntMv   = 0.0f;
@@ -1319,8 +1369,10 @@ struct PvIna219Monitor {
         } else {
             // Absolute magnitude tolerates either wiring polarity on PV+ shunt
             currentMa = fabsf(shuntMv * 10.0f);
-            if (currentMa < 1.5f) currentMa = 0.0f;
+            if (!isfinite(currentMa) || currentMa < 1.5f) currentMa = 0.0f;
+            if (currentMa > 5000.0f) currentMa = 5000.0f;
             powerW = busV * currentMa / 1000.0f;
+            if (!isfinite(powerW) || powerW < 0.0f) powerW = 0.0f;
             if (minBusV < 1.0f || busV < minBusV) minBusV = busV;
             if (busV > maxBusV) maxBusV = busV;
             avgMa = (sampleCount == 0 || avgMa <= 0.1f) ? currentMa : ((avgMa * 0.85f) + (currentMa * 0.15f));
@@ -1334,13 +1386,11 @@ struct PvIna219Monitor {
         if (currentMa > peakMa) peakMa = currentMa;
         if (powerW > peakW) peakW = powerW;
 
-        if (dtH > 0.0f && powerW > 0.0f) {
+        if (dtH > 0.0f && powerW > 0.0f && isfinite(currentMa) && isfinite(powerW)) {
             float dMah = currentMa * dtH;
             float dWh  = powerW * dtH;
-            totalMah += dMah;
-            totalWh  += dWh;
-            todayMah += dMah;
-            todayWh  += dWh;
+            if (isfinite(dMah) && dMah >= 0.0f) { totalMah += dMah; todayMah += dMah; }
+            if (isfinite(dWh)  && dWh  >= 0.0f) { totalWh  += dWh;  todayWh  += dWh; }
         }
 
         overVolt    = (busV > 24.5f);
@@ -1369,15 +1419,25 @@ struct UpsEstimator {
     bool     charging     = false;                 // True when GPIO33 divider reads >= 4.1V USB-C input
     float    batV         = 0.0f;                  // Measured 18650 cell voltage (V) when hwDetected
     float    vinV         = 0.0f;                  // Measured UPS 5V USB-C input (V) when wired
-    float    usedCellMah  = 0.0f;
-    int      estMa5v      = 145;
-    int      pct          = 100;
-    int      needFullPct  = 0;
-    float    remH         = 19.0f;
+    float    usedCellMah    = 0.0f;
+    uint8_t  todayDay       = 0;                   // RTC day-of-month for daily midnight reset
+    float    todayUsedMah   = 0.0f;                // Daily 18650 cell mAh discharged
+    float    todayUsedWh    = 0.0f;                // Daily energy drawn from 5V UPS (Wh)
+    float    todayChgWh     = 0.0f;                // Daily USB-C charging energy added (Wh)
+    uint32_t chargeSecToday = 0;                   // Seconds spent charging today
+    uint16_t chgMsAcc       = 0;
+    uint32_t lastChgTickMs  = 0;
+    float    useW           = 0.85f;               // Live ESP32+boost discharge draw (W)
+    float    chgW           = 0.0f;                // Live USB-C charging power (W)
+    int      estMa5v        = 145;
+    int      pct            = 100;
+    int      needFullPct    = 0;
+    float    remH           = 19.0f;
     char     lastFullStr[28] = "--";
-    uint32_t lastTickMs   = 0;
-    uint8_t  hwConfirmCnt = 0;
-    uint8_t  hwLossCnt    = 0;
+    char     lastChgStr[28]  = "--";
+    uint32_t lastTickMs     = 0;
+    uint8_t  hwConfirmCnt   = 0;
+    uint8_t  hwLossCnt      = 0;
 
     void begin() {
         pinMode(Config::PIN_UPS_BAT_ADC, INPUT);
@@ -1417,6 +1477,15 @@ struct UpsEstimator {
         return 85 + static_cast<int>(roundf((vc - 4.00f) / 0.18f * 15.0f));
     }
 
+    void resetDaily() {
+        todayUsedMah   = 0.0f;
+        todayUsedWh    = 0.0f;
+        todayChgWh     = 0.0f;
+        chargeSecToday = 0;
+        chgMsAcc       = 0;
+        lastChgTickMs  = 0;
+    }
+
     void markFull(bool rtcValid) {
         usedCellMah = 0.0f;
         if (!hwDetected) {
@@ -1428,19 +1497,33 @@ struct UpsEstimator {
                      static_cast<unsigned>(gRtcY), static_cast<unsigned>(gRtcMo),
                      static_cast<unsigned>(gRtcD), static_cast<unsigned>(gRtcH),
                      static_cast<unsigned>(gRtcMi), static_cast<unsigned>(gRtcS));
+            strncpy(lastChgStr, lastFullStr, sizeof(lastChgStr) - 1);
+            lastChgStr[sizeof(lastChgStr) - 1] = '\0';
         }
     }
 
     void update(uint32_t now, bool wifiOk, bool setupMode, bool rtcValid = false) {
         estMa5v = setupMode ? 175 : (wifiOk ? 145 : 85);
-        // Convert 5V draw to 3.7V cell draw assuming ~85% boost efficiency
+        // Convert 5V draw to 3.7V cell draw & battery power assuming ~85% boost efficiency
         float cellMa = static_cast<float>(estMa5v) * (5.0f / 3.7f) / 0.85f;
+        useW = (static_cast<float>(estMa5v) * 5.0f / 1000.0f) / 0.85f;
         float dtH = 0.0f;
         if (lastTickMs > 0 && now > lastTickMs) {
             dtH = static_cast<float>(now - lastTickMs) / 3600000.0f;
             if (!isfinite(dtH) || dtH < 0.0f || dtH >= 0.05f) dtH = 0.0f;
         }
         lastTickMs = now;
+
+        // Automatic midnight daily reset via DS1307 RTC
+        if (rtcValid && gRtcD >= 1 && gRtcD <= 31) {
+            if (todayDay == 0) {
+                todayDay = gRtcD;
+            } else if (gRtcD != todayDay) {
+                todayDay = gRtcD;
+                resetDaily();
+                logf(LogLevel::INFO, "UPS", "Reset statistik harian UPS 5V otomatis (tanggal %u).", static_cast<unsigned>(gRtcD));
+            }
+        }
 
         // Sample GPIO32 (UPS B+ / 2) and GPIO33 (UPS 5V IN / 2) with floating-pin noise rejection
         uint16_t batSpread = 0, vinSpread = 0;
@@ -1495,7 +1578,7 @@ struct UpsEstimator {
                          static_cast<unsigned>(gRtcMi), static_cast<unsigned>(gRtcS));
             }
         } else {
-            if (dtH > 0.0f) {
+            if (dtH > 0.0f && !charging) {
                 usedCellMah += cellMa * dtH;
                 if (usedCellMah > CAP_CELL_MAH) usedCellMah = CAP_CELL_MAH;
             }
@@ -1504,6 +1587,35 @@ struct UpsEstimator {
             pct = static_cast<int>(roundf((remMahEst / CAP_CELL_MAH) * 100.0f));
             if (pct < 0) pct = 0;
             if (pct > 100) pct = 100;
+        }
+
+        // Track charge vs discharge daily metrics (matches Tab 1 UPS 5V & Tab 2 ledgers)
+        chgW = charging ? (pct >= 99 ? 0.25f : 2.50f) : 0.0f;
+        if (charging) {
+            if (rtcValid) {
+                snprintf(lastChgStr, sizeof(lastChgStr), "%04u-%02u-%02u %02u:%02u:%02u",
+                         static_cast<unsigned>(gRtcY), static_cast<unsigned>(gRtcMo),
+                         static_cast<unsigned>(gRtcD), static_cast<unsigned>(gRtcH),
+                         static_cast<unsigned>(gRtcMi), static_cast<unsigned>(gRtcS));
+            }
+            if (lastChgTickMs > 0 && now > lastChgTickMs) {
+                uint32_t dMs = now - lastChgTickMs;
+                if (dMs < 15000UL) {
+                    uint32_t tot = static_cast<uint32_t>(chgMsAcc) + dMs;
+                    chargeSecToday += tot / 1000UL;
+                    chgMsAcc = static_cast<uint16_t>(tot % 1000UL);
+                }
+            }
+            lastChgTickMs = now;
+            if (dtH > 0.0f && isfinite(chgW)) {
+                todayChgWh += chgW * dtH;
+            }
+        } else {
+            lastChgTickMs = 0;
+            if (dtH > 0.0f && isfinite(cellMa) && isfinite(useW)) {
+                todayUsedMah += cellMa * dtH;
+                todayUsedWh  += useW * dtH;
+            }
         }
 
         needFullPct = 100 - pct;
@@ -1735,9 +1847,13 @@ static void eepromClearEvents() {
     logf(LogLevel::INFO, "EPRM", "Blackbox EEPROM 0x50 dikosongkan.");
 }
 
+static bool probeI2cOn(TwoWire& wireBus, uint8_t addr) {
+    wireBus.beginTransmission(addr);
+    return (wireBus.endTransmission() == 0);
+}
+
 static bool probeI2c(uint8_t addr) {
-    Wire.beginTransmission(addr);
-    return (Wire.endTransmission() == 0);
+    return probeI2cOn(Wire, addr);
 }
 
 static void scanI2c() {
@@ -1746,26 +1862,40 @@ static void scanI2c() {
     gIna.present = false;
     gPvIna.present = false;
     uint8_t count = 0;
-    logf(LogLevel::INFO, "I2C", "Memindai bus I2C (SDA=%u, SCL=%u)...", Config::PIN_I2C_SDA, Config::PIN_I2C_SCL);
+    logf(LogLevel::INFO, "I2C", "Memindai bus I2C-1 Wire (SDA=%u, SCL=%u)...", Config::PIN_I2C_SDA, Config::PIN_I2C_SCL);
     for (uint8_t a = 1; a < 127; ++a) {
-        if (probeI2c(a)) {
+        if (probeI2cOn(Wire, a)) {
             ++count;
             if (a == Config::I2C_ADDR_DS1307) {
                 gRtcPresent = true;
-                logf(LogLevel::INFO, "I2C", "Ditemukan 0x%02X (RTC)", a);
+                logf(LogLevel::INFO, "I2C", "Wire(21/22): Ditemukan 0x%02X (RTC DS1307)", a);
             } else if (a == Config::I2C_ADDR_AT24C32) {
                 gEepromPresent = true;
-                logf(LogLevel::INFO, "I2C", "Ditemukan 0x%02X (AT24C32 EEPROM)", a);
+                logf(LogLevel::INFO, "I2C", "Wire(21/22): Ditemukan 0x%02X (AT24C32 EEPROM)", a);
             } else if (a == Config::I2C_ADDR_INA219) {
                 if (gIna.begin()) {
-                    logf(LogLevel::INFO, "I2C", "Ditemukan 0x%02X (INA219 Load 12V Shunt 0.1ohm)", a);
+                    logf(LogLevel::INFO, "I2C", "Wire(21/22): Ditemukan 0x%02X (INA219 #1 Load 12V Shunt 0.1ohm)", a);
                 }
             } else if (a == Config::I2C_ADDR_INA219_PV) {
-                if (gPvIna.begin()) {
-                    logf(LogLevel::INFO, "I2C", "Ditemukan 0x%02X (INA219 PV Panel Surya Shunt 0.1ohm)", a);
+                if (gPvIna.beginOn(&Wire, a)) {
+                    logf(LogLevel::INFO, "I2C", "Wire(21/22): Ditemukan 0x%02X (INA219 #2 PV Panel Surya Shunt 0.1ohm)", a);
                 }
             } else {
-                logf(LogLevel::INFO, "I2C", "Ditemukan perangkat di 0x%02X", a);
+                logf(LogLevel::INFO, "I2C", "Wire(21/22): Ditemukan perangkat di 0x%02X", a);
+            }
+        }
+    }
+
+    logf(LogLevel::INFO, "I2C", "Memindai bus I2C-2 Wire1 (SDA=%u, SCL=%u)...", Config::PIN_I2C2_SDA, Config::PIN_I2C2_SCL);
+    for (uint8_t a = 1; a < 127; ++a) {
+        if (probeI2cOn(Wire1, a)) {
+            ++count;
+            if (!gPvIna.present && (a == Config::I2C_ADDR_INA219 || a == Config::I2C_ADDR_INA219_PV)) {
+                if (gPvIna.beginOn(&Wire1, a)) {
+                    logf(LogLevel::INFO, "I2C", "Wire1(25/26): Ditemukan 0x%02X (INA219 #2 PV Panel Surya Shunt 0.1ohm)", a);
+                }
+            } else {
+                logf(LogLevel::INFO, "I2C", "Wire1(25/26): Ditemukan perangkat di 0x%02X", a);
             }
         }
     }
@@ -1853,11 +1983,22 @@ static void loadCalAndCounters() {
             gIna.lastChgStr[sizeof(gIna.lastChgStr) - 1] = '\0';
         }
         gUps.usedCellMah    = gPrefs.getFloat("ups_used", 0.0f);
-        if (isnan(gUps.usedCellMah) || gUps.usedCellMah < 0.0f) gUps.usedCellMah = 0.0f;
+        gUps.todayUsedMah   = gPrefs.getFloat("ups_tdmah", 0.0f);
+        gUps.todayUsedWh    = gPrefs.getFloat("ups_tdwh", 0.0f);
+        gUps.todayChgWh     = gPrefs.getFloat("ups_tchg", 0.0f);
+        gUps.chargeSecToday = gPrefs.getUInt("ups_csec", 0);
+        gUps.todayDay       = gPrefs.getUChar("ups_day", 0);
+        if (!isfinite(gUps.usedCellMah)  || gUps.usedCellMah < 0.0f)  gUps.usedCellMah = 0.0f;
+        if (!isfinite(gUps.todayUsedMah) || gUps.todayUsedMah < 0.0f) gUps.todayUsedMah = 0.0f;
+        if (!isfinite(gUps.todayUsedWh)  || gUps.todayUsedWh < 0.0f)  gUps.todayUsedWh = 0.0f;
+        if (!isfinite(gUps.todayChgWh)   || gUps.todayChgWh < 0.0f)   gUps.todayChgWh = 0.0f;
         {
             String lf = gPrefs.getString("ups_lful", "--");
             strncpy(gUps.lastFullStr, lf.c_str(), sizeof(gUps.lastFullStr) - 1);
             gUps.lastFullStr[sizeof(gUps.lastFullStr) - 1] = '\0';
+            String lc = gPrefs.getString("ups_lchg", "--");
+            strncpy(gUps.lastChgStr, lc.c_str(), sizeof(gUps.lastChgStr) - 1);
+            gUps.lastChgStr[sizeof(gUps.lastChgStr) - 1] = '\0';
         }
         if (isnan(gIna.totalMah) || gIna.totalMah < 0.0f) gIna.totalMah = 0.0f;
         if (isnan(gIna.totalWh)  || gIna.totalWh < 0.0f)  gIna.totalWh  = 0.0f;
@@ -1929,7 +2070,13 @@ static void saveCal() {
         gPrefs.putFloat("pv_twh", gPvIna.todayWh);
         gPrefs.putUChar("pv_day", gPvIna.todayDay);
         gPrefs.putFloat("ups_used", gUps.usedCellMah);
+        gPrefs.putFloat("ups_tdmah", gUps.todayUsedMah);
+        gPrefs.putFloat("ups_tdwh", gUps.todayUsedWh);
+        gPrefs.putFloat("ups_tchg", gUps.todayChgWh);
+        gPrefs.putUInt("ups_csec", gUps.chargeSecToday);
+        gPrefs.putUChar("ups_day", gUps.todayDay);
         gPrefs.putString("ups_lful", gUps.lastFullStr);
+        gPrefs.putString("ups_lchg", gUps.lastChgStr);
         if (gServo.mode != ServoMode::MANUAL) {
             gPrefs.putUChar("srv_mode", static_cast<uint8_t>(gServo.mode));
         }
@@ -3494,7 +3641,9 @@ static void publishStructuredTelemetry() {
                           : 0.0f;
     JsonObject jpv = doc["pv"].to<JsonObject>();
     jpv["ok"]      = gPvIna.present;
-    jpv["src"]     = gPvIna.present ? "INA219_0x41" : "EST_OPTIC";
+    jpv["src"]     = gPvIna.present ? (gPvIna.i2cAddr == Config::I2C_ADDR_INA219_PV ? "INA219_0x41" : "INA219_0x40_W1") : "EST_OPTIC";
+    jpv["bus"]     = gPvIna.present ? gPvIna.busName() : "NONE";
+    jpv["addr"]    = gPvIna.present ? (gPvIna.i2cAddr == Config::I2C_ADDR_INA219_PV ? "0x41" : "0x40") : "--";
     jpv["st"]      = gPvIna.present ? gPvIna.pvState : (gSunDiag.sunDetected ? "EST_SUN" : "DARK");
     jpv["busV"]    = static_cast<int>(roundf((gPvIna.present ? gPvIna.busV : 0.0f) * 100.0f)) / 100.0f;
     jpv["shuntMv"] = static_cast<int>(roundf((gPvIna.present ? gPvIna.shuntMv : 0.0f) * 10.0f)) / 10.0f;
@@ -3516,18 +3665,25 @@ static void publishStructuredTelemetry() {
     jpv["xl2V"]    = static_cast<int>(roundf(gXl2OutV * 100.0f)) / 100.0f;
 
     JsonObject ju = doc["ups"].to<JsonObject>();
-    ju["hw"]       = gUps.hwDetected;
-    ju["est"]      = !gUps.hwDetected;
-    ju["batV"]     = static_cast<int>(roundf(gUps.batV * 100.0f)) / 100.0f;
-    ju["vinV"]     = static_cast<int>(roundf(gUps.vinV * 100.0f)) / 100.0f;
-    ju["chg"]      = gUps.charging;
-    ju["pct"]      = gUps.pct;
-    ju["needPct"]  = gUps.needFullPct;
-    ju["ma"]       = gUps.estMa5v;
-    ju["usedMah"]  = static_cast<int>(roundf(gUps.usedCellMah));
-    ju["capMah"]   = static_cast<int>(UpsEstimator::CAP_CELL_MAH);
-    ju["remH"]     = static_cast<int>(roundf(gUps.remH * 10.0f)) / 10.0f;
-    ju["lastFull"] = gUps.lastFullStr;
+    ju["hw"]           = gUps.hwDetected;
+    ju["est"]          = !gUps.hwDetected;
+    ju["batV"]         = static_cast<int>(roundf(gUps.batV * 100.0f)) / 100.0f;
+    ju["vinV"]         = static_cast<int>(roundf(gUps.vinV * 100.0f)) / 100.0f;
+    ju["chg"]          = gUps.charging;
+    ju["pct"]          = gUps.pct;
+    ju["needPct"]      = gUps.needFullPct;
+    ju["ma"]           = gUps.estMa5v;
+    ju["usedMah"]      = static_cast<int>(roundf(gUps.usedCellMah));
+    ju["capMah"]       = static_cast<int>(UpsEstimator::CAP_CELL_MAH);
+    ju["remH"]         = static_cast<int>(roundf(gUps.remH * 10.0f)) / 10.0f;
+    ju["lastFull"]     = gUps.lastFullStr;
+    ju["lastChg"]      = gUps.lastChgStr;
+    ju["chgMin"]       = static_cast<int>(roundf((static_cast<float>(gUps.chargeSecToday) / 60.0f) * 100.0f)) / 100.0f;
+    ju["todayUsedMah"] = static_cast<int>(roundf(gUps.todayUsedMah * 100.0f)) / 100.0f;
+    ju["todayUsedWh"]  = static_cast<int>(roundf(gUps.todayUsedWh * 1000.0f)) / 1000.0f;
+    ju["todayChgWh"]   = static_cast<int>(roundf(gUps.todayChgWh * 1000.0f)) / 1000.0f;
+    ju["chgW"]         = static_cast<int>(roundf(gUps.chgW * 100.0f)) / 100.0f;
+    ju["useW"]         = static_cast<int>(roundf(gUps.useW * 100.0f)) / 100.0f;
 
     JsonObject jw = doc["wifi"].to<JsonObject>();
     jw["ok"]    = (WiFi.status() == WL_CONNECTED);
@@ -3589,7 +3745,7 @@ static void publishStructuredTelemetry() {
     if (!gRtcPresent || !gRtcRunning || !gRtcPlausible) faults.add("RTC_INVALID");
     if (ESP.getMaxAllocHeap() < 36000) faults.add("LOW_HEAP_CONTIG");
 
-    char payload[3584];
+    char payload[4096];
     size_t len = serializeJson(doc, payload, sizeof(payload));
     if (len > 0 && len < sizeof(payload) - 1) {
         Serial.print("[TELEM] ");
@@ -3715,6 +3871,10 @@ static void handleSerialCommand(char* line) {
         gUps.markFull(gRtcPresent && gRtcPlausible);
         saveCal();
         logf(LogLevel::INFO, "PWR", "UPS 5V (2x18650) ditandai PENUH 100%% (terakhir penuh: %s).", gUps.lastFullStr);
+    } else if (strcmp(line, "ups reset") == 0) {
+        gUps.resetDaily();
+        saveCal();
+        logf(LogLevel::INFO, "PWR", "Statistik harian UPS 5V (mAh/Wh/lama cas) di-reset ke 0.");
     } else if (strcmp(line, "rtc") == 0) {
         updateRtc();
         logf(LogLevel::INFO, "RTC", "%04u-%02u-%02u %02u:%02u:%02u running=%s plausible=%s",
@@ -4173,14 +4333,17 @@ void setup() {
                   static_cast<unsigned long>(gPanicTotal),
                   resetReasonToString(gResetReason),
                   static_cast<unsigned long>(ESP.getFreeHeap()));
-    Serial.printf("  LDR1=GPIO%u | LDR2=GPIO%u | UPS_BAT=GPIO%u | UPS_VIN=GPIO%u | SERVO=GPIO%u | I2C=SDA%u/SCL%u\n",
+    Serial.printf("  LDR1=GPIO%u | LDR2=GPIO%u | UPS_BAT=GPIO%u | UPS_VIN=GPIO%u | SERVO=GPIO%u | I2C1=%u/%u | I2C2=%u/%u\n",
                   Config::PIN_LDR1_AO, Config::PIN_LDR2_AO,
                   Config::PIN_UPS_BAT_ADC, Config::PIN_UPS_VIN_ADC,
-                  Config::PIN_SERVO_PWM, Config::PIN_I2C_SDA, Config::PIN_I2C_SCL);
+                  Config::PIN_SERVO_PWM, Config::PIN_I2C_SDA, Config::PIN_I2C_SCL,
+                  Config::PIN_I2C2_SDA, Config::PIN_I2C2_SCL);
     Serial.println(F("================================================================"));
 
     Wire.begin(Config::PIN_I2C_SDA, Config::PIN_I2C_SCL, Config::I2C_CLOCK_HZ);
     Wire.setTimeOut(Config::I2C_TIMEOUT_MS);
+    Wire1.begin(Config::PIN_I2C2_SDA, Config::PIN_I2C2_SCL, Config::I2C_CLOCK_HZ);
+    Wire1.setTimeOut(Config::I2C_TIMEOUT_MS);
     scanI2c();
     if (gRtcPresent) {
         gRtcDev.begin(&Wire);

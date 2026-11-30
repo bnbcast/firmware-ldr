@@ -66,6 +66,7 @@ let wsLastTrim = 0;
 
 // Offline detection & timestamped Event Log state
 const ESP_OFFLINE_TIMEOUT_MS = 6000;
+const ESP_INITIAL_VERIFY_TIMEOUT_MS = 3500;
 let lastTelemRxAt = 0;
 let espCurrentlyOnline = false;
 let localServerOnline = true;
@@ -119,38 +120,52 @@ function renderEventLog() {
   }
 }
 
+let macToastTimer = 0;
+function showMacToast(msg, tone = 'info') {
+  const el = document.getElementById('macToast');
+  if (!el || !msg) return;
+  clearTimeout(macToastTimer);
+  el.textContent = String(msg);
+  el.className = `mac-toast is-${tone} is-open`;
+  el.hidden = false;
+  macToastTimer = setTimeout(() => {
+    el.classList.remove('is-open');
+    setTimeout(() => { el.hidden = true; }, 220);
+  }, 2400);
+}
+
 function renderSunDebug(d) {
   const sun = d.sun;
   const txtEl = document.getElementById('sunDebugText');
   const metEl = document.getElementById('sunDebugMetrics');
   if (!txtEl || !metEl) return;
   if (!sun) {
-    setPill('sunStatePill', 'sunStateText', 'st-neutral', 'FIRMWARE LAMA');
-    txtEl.textContent = 'Flash firmware v0.7.0-dual-ina-xl4015 untuk diagnostik cahaya/matahari, dual INA219 & NOAA lengkap.';
-    metEl.textContent = `LDR1: ${d.ldr1?.raw ?? '--'} (${d.ldr1?.pct ?? 0}%) · LDR2: ${d.ldr2?.raw ?? '--'} (${d.ldr2?.pct ?? 0}%)`;
+    setPill('sunStatePill', 'sunStateText', 'st-neutral', 'Perlu Update');
+    txtEl.textContent = 'Perbarui program ESP32 untuk melihat kondisi cahaya dan sensor daya secara lengkap.';
+    metEl.textContent = `Timur: ${d.ldr1?.pct ?? 0}% · Barat: ${d.ldr2?.pct ?? 0}%`;
     return;
   }
   const map = {
-    TRACKING_LDR1:       ['st-ok',      'TRACKING → TIMUR (LDR1)', 'Matahari/cahaya lebih terang di sisi Timur (LDR1) — panel sedang bergerak mengikuti cahaya.'],
-    TRACKING_LDR2:       ['st-ok',      'TRACKING → BARAT (LDR2)', 'Matahari/cahaya lebih terang di sisi Barat (LDR2) — panel sedang bergerak mengikuti cahaya.'],
-    BALANCED_ON_SUN:     ['st-ok',      'SEIMBANG (ALIGNED)','Cahaya diterima merata di LDR1 (Timur) & LDR2 (Barat) — panel sudah menghadap lurus ke matahari.'],
-    DIFF_BELOW_THRESH:   ['st-warn',    'SELISIH KECIL',     `Cahaya terdeteksi, tapi selisih LDR (${sun.adv >= 0 ? '+' : ''}${sun.adv}) < ambang (${sun.thr}). Untuk sumber cahaya jauh (>1–3 m), pasang sekat/baffle pemisah di antara LDR1 & LDR2 agar bayangan lebih kontras.`],
-    TOO_DARK_NO_SUN:     ['st-neutral', 'GELAP / NO SUN',    `Belum ada cahaya cukup di atas dasar gelap (Exc LDR1=${sun.e1}, LDR2=${sun.e2}, ambang=${sun.thr}). Jika di ruangan redup/cahaya jauh, klik "Gelap 0%" dulu di kondisi gelap.`],
-    BOTH_SATURATED_EQUAL:['st-warn',    'MENTOK CAHAYA',     'Kedua LDR mentok jenuh oleh matahari terik dengan nilai sama — pasang sekat bayangan di antara LDR atau putar trimpot modul LM393.'],
-    CLOCK_MODE:          ['st-ok',      'CLOCK (ASTRO RTC)', 'Mode CLOCK (NOAA Astro) aktif — panel mengikuti sudut matahari dari jam RTC (bebas gangguan bayangan/awan).'],
-    MANUAL_MODE:         ['st-warn',    'MODE MANUAL',       'Cahaya terdeteksi, tapi servo sedang di mode MANUAL. Klik "AUTO (LDR)" / "CLOCK" / "HYBRID" untuk tracking otomatis.'],
-    SAFE_LOCKED:         ['st-err',     'SAFE-LOCK AKTIF',   d.ina?.stall ? 'Cahaya terdeteksi, tapi PWM dikunci oleh STALL PROTECT (arus 12V tinggi). Cek mekanik lalu klik AUTO / unlock.' : (Array.isArray(d.faults) && d.faults.includes('BROWNOUT_RESET') ? 'Cahaya terdeteksi, tapi PWM dikunci pasca BROWNOUT. Cek suplai ~6.5V XL4015 #1 lalu klik AUTO / unlock.' : 'Cahaya terdeteksi, tapi servo sedang dikunci (STOP PWM / Safe-Lock). Klik AUTO / unlock untuk membuka.')],
-    AT_LIMIT:            ['st-warn',    'MENTOK BATAS AMAN', `Cahaya masih lebih terang di satu sisi, tapi servo sudah di batas aman (${d.servo?.min ?? 15}°–${d.servo?.max ?? 165}°).`],
-    NIGHT_PARKED:        ['st-neutral', 'NIGHT-PARK AKTIF',  `Panel diparkir di ${d.park?.deg ?? 90}° (PWM OFF) menunggu matahari pagi. Otomatis bangun saat cahaya terdeteksi > 10 dtk.`],
-    WIRING_FAULT:        ['st-err',     'CEK KABEL LDR',     'Sensor LDR mengalami error wiring/noise — tracking dihentikan sementara.']
+    TRACKING_LDR1:       ['st-ok',      'Mengikuti Timur',   'Cahaya lebih terang di sisi Timur — panel sedang bergerak menghadap ke Timur.'],
+    TRACKING_LDR2:       ['st-ok',      'Mengikuti Barat',   'Cahaya lebih terang di sisi Barat — panel sedang bergerak menghadap ke Barat.'],
+    BALANCED_ON_SUN:     ['st-ok',      'Seimbang (Pas)',    'Cahaya Timur dan Barat sudah merata — panel menghadap lurus ke matahari.'],
+    DIFF_BELOW_THRESH:   ['st-warn',    'Selisih Tipis',     `Cahaya terdeteksi, tetapi perbedaan Timur & Barat (${sun.adv >= 0 ? '+' : ''}${sun.adv}) masih di bawah batas gerak (±${sun.thr}) supaya motor tidak bolak-balik.`],
+    TOO_DARK_NO_SUN:     ['st-neutral', 'Cahaya Redup',      'Cahaya masih redup atau malam hari. Jika sedang di ruangan redup, lakukan kalibrasi "Set Gelap 0%" terlebih dahulu.'],
+    BOTH_SATURATED_EQUAL:['st-warn',    'Cahaya Sangat Terik','Kedua sensor menerima cahaya sangat terik secara merata. Beri sekat pemisah tipis di antara kedua sensor bila perlu.'],
+    CLOCK_MODE:          ['st-ok',      'Ikut Jam Matahari', 'Mode Ikut Jam aktif — panel bergerak mengikuti jadwal matahari sehingga tidak terganggu bayangan awan.'],
+    MANUAL_MODE:         ['st-warn',    'Mode Manual',       'Panel sedang di mode Manual. Pilih "Otomatis", "Ikut Jam", atau "Gabungan" agar bergerak sendiri.'],
+    SAFE_LOCKED:         ['st-err',     'Motor Dikunci',     d.ina?.stall ? 'Motor dikunci otomatis karena tertahan (arus tinggi). Periksa engsel panel lalu pilih mode Otomatis.' : (Array.isArray(d.faults) && d.faults.includes('BROWNOUT_RESET') ? 'Motor dikunci sementara setelah listrik sempat drop. Periksa kabel daya ~6.5V lalu pilih Otomatis.' : 'Motor sedang dihentikan. Pilih mode Otomatis untuk mengaktifkan kembali.')],
+    AT_LIMIT:            ['st-warn',    'Mentok Batas Aman', `Panel sudah sampai batas gerak aman (${d.servo?.min ?? 15}°–${d.servo?.max ?? 165}°).`],
+    NIGHT_PARKED:        ['st-neutral', 'Parkir Malam',      `Panel sedang istirahat di posisi ${d.park?.deg ?? 90}° menunggu pagi. Akan bangun otomatis saat cahaya muncul.`],
+    WIRING_FAULT:        ['st-err',     'Cek Kabel Sensor',  'Salah satu sensor cahaya tidak terbaca normal — gerak otomatis dihentikan sementara.']
   };
   const [cls, badge, desc] = map[sun.rsn] || ['st-neutral', sun.st || '--', `Status: ${sun.rsn || '--'}`];
   setPill('sunStatePill', 'sunStateText', cls, badge);
   txtEl.textContent = desc;
   const parkInfo = d.park
-    ? (d.park.on ? ` · NightPark ON (${d.park.deg}°)` : (d.park.darkS > 0 ? ` · Parkir dalam ${Math.max(0, (d.park.thrS || 300) - d.park.darkS)}d` : ` · Park: ${d.park.deg}°`))
+    ? (d.park.on ? ` · Parkir aktif (${d.park.deg}°)` : (d.park.darkS > 0 ? ` · Parkir dalam ${Math.max(0, (d.park.thrS || 300) - d.park.darkS)} dtk` : ` · Parkir: ${d.park.deg}°`))
     : '';
-  metEl.textContent = `Lux: ${sun.lx1} / ${sun.lx2} lx · Exc: ${sun.e1} / ${sun.e2} · Selisih: ${sun.adv >= 0 ? '+' : ''}${sun.adv} (Ambang: ±${sun.thr})${parkInfo}`;
+  metEl.textContent = `Timur: ${sun.lx1} lx · Barat: ${sun.lx2} lx · Selisih: ${sun.adv >= 0 ? '+' : ''}${sun.adv} (Batas ±${sun.thr})${parkInfo}`;
 }
 
 const recentEventDedupMap = new Map();
@@ -202,9 +217,9 @@ function mapHealth(h) {
 }
 
 function mapDecision(dec) {
-  if (dec === 'HOLD') return 'DIAM (Deadband)';
-  if (dec === 'LDR1 BRIGHTER') return 'KE TIMUR (LDR1)';
-  if (dec === 'LDR2 BRIGHTER') return 'KE BARAT (LDR2)';
+  if (dec === 'HOLD') return 'Diam (Sudah Pas)';
+  if (dec === 'LDR1 BRIGHTER') return 'Arah ke Timur';
+  if (dec === 'LDR2 BRIGHTER') return 'Arah ke Barat';
   return dec;
 }
 
@@ -838,18 +853,20 @@ function renderStatus(d) {
   const goCtrBtn = document.getElementById('btnGoCenter');
   if (goCtrBtn) goCtrBtn.textContent = `Ke Tengah (${sCtr}°)`;
   const trimVal = srv.trim || 0;
-  document.getElementById('servoTrimTxt').textContent = `${trimVal >= 0 ? '+' : ''}${trimVal}°`;
-  document.getElementById('servoInvTxt').textContent = srv.invert ? 'Ya (Dibalik)' : 'Normal';
-  document.getElementById('servoPwmTxt').textContent = srv.locked ? 'LOCKED (OFF)' : (srv.softStart ? 'RAMPING' : (srv.pwm ? 'AKTIF' : 'IDLE'));
+  setTxt('servoTrimTxt', `${trimVal >= 0 ? '+' : ''}${trimVal}°`);
+  setTxt('servoInvTxt', srv.invert ? 'Dibalik' : 'Normal');
+  setTxt('servoPwmTxt', srv.locked ? 'Dikunci' : (srv.softStart ? 'Bergerak Halus' : (srv.pwm ? 'Aktif' : 'Siaga')));
 
+  let schedPreviewStr = '06:00–18:00';
   const clkEl = document.getElementById('clockTargetTxt');
   if (clkEl && d.clk) {
     const fmtMin = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
     const sStr = fmtMin(d.clk.sMin ?? 360);
     const eStr = fmtMin(d.clk.eMin ?? 1080);
-    const biasTxt = (srv.mode === 'HYBRID' && d.clk.bias) ? ` (bias ${d.clk.bias >= 0 ? '+' : ''}${d.clk.bias}°)` : '';
+    schedPreviewStr = `${sStr}–${eStr}`;
+    const biasTxt = (srv.mode === 'HYBRID' && d.clk.bias) ? ` (koreksi ${d.clk.bias >= 0 ? '+' : ''}${d.clk.bias}°)` : '';
     clkEl.textContent = d.clk.day
-      ? `${d.clk.deg}°${biasTxt} · ${sStr}–${eStr} (${d.clk.pct || 0}%)`
+      ? `${d.clk.deg}°${biasTxt} · ${sStr}–${eStr}`
       : `Malam → Parkir ${d.clk.deg}° (${sStr}–${eStr})`;
     const sInp = document.getElementById('clockStartInp');
     const eInp = document.getElementById('clockEndInp');
@@ -858,13 +875,11 @@ function renderStatus(d) {
     if (eInp && document.activeElement !== eInp) eInp.value = eStr;
     if (bInp && document.activeElement !== bInp && typeof d.clk.maxB === 'number') bInp.value = String(d.clk.maxB);
   }
+  setTxt('servoAdvPreview', `Batas ${sMin}°–${sMax}° · Geser ${trimVal >= 0 ? '+' : ''}${trimVal}° · ${schedPreviewStr}`);
   const astroEl = document.getElementById('astroPhysicsTxt');
   if (astroEl && d.astro) {
     const a = d.astro;
-    const eotStr = `${a.eot >= 0 ? '+' : ''}${Number(a.eot || 0).toFixed(1)}m`;
-    const aoiStr = (typeof a.aoi === 'number') ? ` · AOI ${a.aoi.toFixed(1)}°` : '';
-    const clrStr = (typeof a.clrWm2 === 'number' && a.clrWm2 > 0) ? ` · ClearSky ${a.clrWm2} W/m²` : '';
-    astroEl.textContent = `El ${Number(a.el || 0).toFixed(1)}° · Az ${a.az ?? 90}°${aoiStr} · CosEff ${Number(a.eff ?? 100).toFixed(1)}%${clrStr} · EoT ${eotStr} · w=${Number(a.w || 0).toFixed(2)} · lnR=${Number(a.logE || 0).toFixed(2)}`;
+    astroEl.textContent = `Tinggi ${Number(a.el || 0).toFixed(1)}° · Arah ${a.az ?? 90}° · Ketepatan ${Number(a.eff ?? 100).toFixed(1)}%`;
     const latInp = document.getElementById('geoLatInp');
     const lonInp = document.getElementById('geoLonInp');
     const stpInp = document.getElementById('cosStepInp');
@@ -904,7 +919,7 @@ function renderStatus(d) {
       pill.className = 'status-pill st-ok';
       const dot = document.createElement('span');
       dot.className = 'status-dot';
-      pill.append(dot, document.createTextNode('NO FAULTS'));
+      pill.append(dot, document.createTextNode('Semua Normal'));
       frag.appendChild(pill);
     } else {
       for (const f of faults) {
@@ -983,13 +998,20 @@ function renderStatus(d) {
   if (elPubUp) {
     elPubUp.textContent = upMs ? upFmt : '--';
     const sub = document.getElementById('pubBootSub');
-    if (sub) sub.textContent = `Boot #${d.bootCount ?? '--'} · ${d.resetReason || '--'}`;
+    if (sub) sub.textContent = `Mulai #${d.bootCount ?? '--'}`;
   }
   const elPubPwr = document.getElementById('pubPower');
   if (elPubPwr) {
-    elPubPwr.textContent = `${d.brownoutCount || 0}× BO`;
+    const bo = d.brownoutCount || 0;
+    const sagMv = d.pwr?.sagMv || 0;
+    const i2cErr = d.i2cErr || 0;
+    elPubPwr.textContent = bo > 0 ? `${bo}× drop` : 'Aman';
     const sub = document.getElementById('pubPowerSub');
-    if (sub) sub.textContent = `3V3 Sag ${d.pwr?.sagMv || 0} mV · I2C Err ${d.i2cErr || 0}`;
+    if (sub) {
+      sub.textContent = i2cErr > 0
+        ? `Cek kabel sensor (${i2cErr} galat)`
+        : (sagMv >= 40 ? `Tegangan 3.3V turun ${sagMv} mV` : `Tegangan 3.3V stabil (${sagMv} mV)`);
+    }
   }
 
   // INA219 12V Power & VRLA Battery Card
@@ -1005,59 +1027,61 @@ function renderStatus(d) {
     let liveUpsPctTxt = '--%';
 
     if (!ina || !ina.ok) {
-      setPill('inaStatePill', 'inaStateText', 'st-neutral', 'INA219 Tidak Terdeteksi');
+      setPill('inaStatePill', 'inaStateText', 'st-neutral', 'Menunggu Sensor');
       document.getElementById('inaBusV').textContent = '-- V';
-      document.getElementById('inaMinMaxV').textContent = 'Cek I2C SDA=21/SCL=22 & VCC 3.3V';
+      document.getElementById('inaMinMaxV').textContent = 'Menunggu bacaan sensor aki';
       document.getElementById('inaMa').textContent = '-- mA';
-      document.getElementById('inaPeakMa').textContent = 'Peak: -- mA · Shunt -- mV';
+      document.getElementById('inaPeakMa').textContent = 'Puncak: -- mA';
       document.getElementById('inaW').textContent = '-- W';
-      document.getElementById('inaSrv6Ma').textContent = 'Peak: -- W · 6.5V≈-- mA';
+      document.getElementById('inaSrv6Ma').textContent = 'Puncak: -- W · Motor ~-- mA';
       document.getElementById('inaSoc').textContent = '--%';
       document.getElementById('inaSocBar').style.width = '0%';
-      document.getElementById('inaRunH').textContent = 'Est. sisa: -- jam';
-      document.getElementById('inaCumTxt').textContent = 'Total lewat: -- mAh · -- Wh · Menunggu sensor INA219 (0x40)...';
+      document.getElementById('inaRunH').textContent = 'Perkiraan tahan: -- jam';
+      document.getElementById('inaCumTxt').textContent = 'Total lewat: -- mAh · -- Wh · Menunggu sensor daya...';
       const chgBadge = document.getElementById('inaChgBadge');
       if (chgBadge) { chgBadge.textContent = 'MENUNGGU'; chgBadge.className = 'batt-badge batt-badge-idle'; }
       setTxt('inaNeedPctTxt', '--%');
       setTxt('inaNeedWhTxt', '(~-- Wh)');
       setTxt('inaLastChgVal', '--');
       setTxt('inaDailyVal', '-- mAh · -- Wh');
-      setTxt('inaChgEffVal', '-- mnt · -- mWh/step');
+      setTxt('inaChgEffVal', '-- mnt · -- mWh/gerak');
       setTxt('inaSunYieldVal', '~-- W (~-- Wh)');
       renderChargeAcceptanceUi(null, true);
       verdictTone = 'is-warn';
-      verdictMsg = 'Sensor daya INA219 (0x40) belum terdeteksi — periksa sambungan kabel I2C (SDA=21, SCL=22) atau tunggu perangkat menyala.';
+      verdictMsg = 'Sensor aki 12V belum terbaca — tunggu alat menyala atau cek sambungan kabel.';
     } else {
       const no12v = (ina.st === 'NO_12V' || Number(ina.busV || 0) < 5.0);
       liveNo12v = no12v;
       liveBusV = Number(ina.busV || 0);
       liveLoadW = no12v ? 0 : Number(ina.w || 0);
       const stMap = {
-        CHARGING:  ['st-ok', 'Sedang Cas (Bulk)'],
-        FLOAT:     ['st-ok', 'Penuh (Float)'],
+        CHARGING:  ['st-ok', 'Sedang Cas'],
+        FLOAT:     ['st-ok', 'Aki Penuh'],
         SOLAR_CHG: ['st-ok', 'Cas Surya'],
-        NORMAL:    ['st-ok', 'Normal (Beban Aki)'],
+        NORMAL:    ['st-ok', 'Normal (Pakai Aki)'],
         LOW:       ['st-warn', 'Aki Lemah'],
         CRITICAL:  ['st-err', 'Aki Kritis!'],
         NO_12V:    ['st-warn', 'Aki 12V Off']
       };
       let [iCls, iLbl] = stMap[ina.st] || ['st-neutral', ina.st || 'OK'];
-      if (!no12v && ina.stall) { iCls = 'st-err'; iLbl = 'Proteksi Stall!'; }
+      if (!no12v && ina.stall) { iCls = 'st-err'; iLbl = 'Motor Tertahan!'; }
       else if (!no12v && ina.bSave) { iCls = 'st-warn'; iLbl = 'Mode Hemat Aki'; }
       setPill('inaStatePill', 'inaStateText', iCls, iLbl);
       document.getElementById('inaBusV').textContent = `${liveBusV.toFixed(2)} V`;
       document.getElementById('inaMinMaxV').textContent = no12v
-        ? 'Colok aki 12V / nyalakan LOAD SCC'
+        ? 'Colok aki 12V / nyalakan tombol LOAD'
         : `${Number(ina.minV || 0).toFixed(2)} / ${Number(ina.maxV || 0).toFixed(2)} V`;
       document.getElementById('inaMa').textContent = no12v ? '0 mA' : `${ina.ma ?? 0} mA`;
       document.getElementById('inaPeakMa').textContent = no12v
-        ? 'Rail 12V belum aktif (< 5V)'
-        : `Peak ${ina.peakMa ?? 0} mA · Shunt ${Number(ina.shuntMv || 0).toFixed(1)} mV`;
+        ? 'Jalur 12V belum aktif'
+        : `Puncak ${ina.peakMa ?? 0} mA`;
       document.getElementById('inaW').textContent = no12v ? '0.00 W' : `${liveLoadW.toFixed(2)} W`;
-      const xl1V = Number(ina.xl1V || 6.5).toFixed(1);
+      const recon = (window.SolarEnergyMath && typeof window.SolarEnergyMath.computeReconciledLoadSummary === 'function')
+        ? window.SolarEnergyMath.computeReconciledLoadSummary(d)
+        : null;
       document.getElementById('inaSrv6Ma').textContent = no12v
-        ? `XL4015 #1 (~${xl1V}V) belum aktif`
-        : `Peak ${Number(ina.peakW || 0).toFixed(2)} W · ${xl1V}V≈${ina.srv6Ma ?? 0} mA`;
+        ? 'Jalur 12V belum aktif'
+        : (recon ? recon.tab1Subtext : `Puncak ${Number(ina.peakW || 0).toFixed(2)} W · Motor ~${ina.srv6Ma ?? 0} mA`);
       const soc = Math.max(0, Math.min(100, ina.soc ?? 0));
       liveSoc = no12v ? null : soc;
       document.getElementById('inaSoc').textContent = no12v ? '--%' : `${soc}%`;
@@ -1066,9 +1090,9 @@ function renderStatus(d) {
       bar.style.background = soc < 25 ? '#ff3b30' : (soc < 50 ? '#ff9f0a' : 'linear-gradient(90deg,#34c759,#30d158)');
       const runH = Number(ina.runH || 0);
       const runFmt = runH >= 48 ? `~${(runH / 24).toFixed(1)} hari` : `~${runH.toFixed(1)} jam`;
-      document.getElementById('inaRunH').textContent = no12v ? 'Menunggu aki 12V' : `Est. sisa: ${runFmt}`;
+      document.getElementById('inaRunH').textContent = no12v ? 'Menunggu aki 12V' : `Perkiraan tahan: ${runFmt}`;
       document.getElementById('inaCumTxt').textContent =
-        `Total lewat: ${Number(ina.mah || 0).toFixed(1)} mAh · ${Number(ina.wh || 0).toFixed(2)} Wh · Rata²: ${no12v ? 0 : (ina.avgMa ?? 0)} mA · 12V Sag: ${ina.sagMv ?? 0} mV · Load+: ${Number(ina.loadV || 0).toFixed(2)} V`;
+        `Total lewat: ${Number(ina.mah || 0).toFixed(1)} mAh · ${Number(ina.wh || 0).toFixed(2)} Wh · Rata-rata: ${no12v ? 0 : (ina.avgMa ?? 0)} mA · Drop voltase: ${ina.sagMv ?? 0} mV`;
 
       const chgBadge = document.getElementById('inaChgBadge');
       if (chgBadge) {
@@ -1080,14 +1104,14 @@ function renderStatus(d) {
       setTxt('inaNeedWhTxt', no12v ? '(aki 12V belum aktif)' : `(~${Number(ina.needWh || 0).toFixed(1)} Wh)`);
       setTxt('inaLastChgVal', ina.lastChg || '--');
       setTxt('inaDailyVal', `${Number(ina.tMah || 0).toFixed(1)} mAh · ${Number(ina.tWh || 0).toFixed(2)} Wh`);
-      setTxt('inaChgEffVal', `${ina.chgMin ?? 0} mnt · ${Number(ina.mwhMv || 0).toFixed(1)} mWh/step`);
+      setTxt('inaChgEffVal', `${ina.chgMin ?? 0} mnt · ${Number(ina.mwhMv || 0).toFixed(1)} mWh/gerak`);
       const pv = d.pv;
       const pvMeasured = !!(pv && pv.ok);
       const pvW = pvMeasured ? Number(pv.w || 0) : Number(ina.sunW || pv?.w || 0);
       const pvTWh = pvMeasured ? Number(pv.tWh || 0) : Number(ina.sunWh || pv?.tWh || 0);
       setTxt('inaSunYieldVal', pvMeasured
-        ? `${pvW.toFixed(2)} W (${pvTWh.toFixed(2)} Wh · Terukur)`
-        : `~${pvW.toFixed(1)} W (~${pvTWh.toFixed(2)} Wh · Est)`);
+        ? `${pvW.toFixed(2)} W (${pvTWh.toFixed(2)} Wh · Sensor Aktif)`
+        : `~${pvW.toFixed(1)} W (~${pvTWh.toFixed(2)} Wh · Perkiraan)`);
       const carObj = ina.car || (window.SolarEnergyMath ? window.SolarEnergyMath.computeChargeAcceptance({
         startV: ina.minV || ina.busV,
         currentV: ina.busV,
@@ -1101,29 +1125,29 @@ function renderStatus(d) {
       }
       if (pvMeasured) {
         document.getElementById('inaCumTxt').textContent =
-          `Beban: ${Number(ina.mah || 0).toFixed(1)} mAh · ${Number(ina.wh || 0).toFixed(2)} Wh · PV Total: ${Number(pv.wh || 0).toFixed(2)} Wh · ΔV PV→Aki: ${Number(pv.dropV || 0).toFixed(2)} V · 12V Sag: ${ina.sagMv ?? 0} mV`;
+          `Dipakai: ${Number(ina.mah || 0).toFixed(1)} mAh · ${Number(ina.wh || 0).toFixed(2)} Wh · Panel Total: ${Number(pv.wh || 0).toFixed(2)} Wh · Drop voltase: ${ina.sagMv ?? 0} mV`;
       }
 
       // Compute plain-Indonesian 3-second health verdict
       const diffW = pvW - liveLoadW;
       if (no12v) {
         verdictTone = 'is-warn';
-        verdictMsg = 'Aki 12V belum aktif (< 5 V) — pastikan kabel aki terpasang dan sakelar LOAD pada SCC dalam posisi menyala.';
+        verdictMsg = 'Aki 12V belum aktif (< 5 V) — pastikan kabel aki terpasang dan tombol LOAD menyala.';
       } else if (ina.stall) {
         verdictTone = 'is-err';
-        verdictMsg = 'Proteksi arus berlebih aktif — motor servo kemungkinan tertahan. Periksa mekanisme penggerak panel.';
+        verdictMsg = 'Arus motor terlalu tinggi — motor kemungkinan tertahan. Cek engsel dan penggerak panel.';
       } else if (ina.st === 'CRITICAL' || ina.bSave) {
         verdictTone = 'is-err';
-        verdictMsg = `Kapasitas aki 12V kritis (${soc}%, ${liveBusV.toFixed(2)} V) — alat membatasi gerak servo agar aki tidak rusak.`;
+        verdictMsg = `Isi aki 12V kritis (${soc}%, ${liveBusV.toFixed(2)} V) — alat membatasi gerak motor agar aki awet.`;
       } else if (ina.st === 'LOW') {
         verdictTone = 'is-warn';
-        verdictMsg = `Kapasitas aki 12V mulai rendah (${soc}%, ${liveBusV.toFixed(2)} V) — butuh pengisian dari panel surya (saat ini ${pvW.toFixed(1)} W).`;
+        verdictMsg = `Isi aki 12V mulai rendah (${soc}%, ${liveBusV.toFixed(2)} V) — butuh pengisian dari panel surya (saat ini ${pvW.toFixed(1)} W).`;
       } else if (ina.isChg || diffW > 0.08) {
         verdictTone = 'is-ok';
-        verdictMsg = `Kondisi sehat & surplus (+${Math.max(0, diffW).toFixed(2)} W): Panel surya mencukupi beban alat dan mengisi aki 12V (${soc}% · ${liveBusV.toFixed(2)} V).`;
+        verdictMsg = `Untung listrik (+${Math.max(0, diffW).toFixed(2)} W): Panel surya mencukupi pemakaian alat dan mengisi aki 12V (${soc}% · ${liveBusV.toFixed(2)} V).`;
       } else {
         verdictTone = 'is-neutral';
-        verdictMsg = `Kondisi normal: Alat memakai ${liveLoadW.toFixed(2)} W dari aki 12V (sisa ${soc}% · estimasi bertahan ${runFmt}).`;
+        verdictMsg = `Kondisi normal: Alat memakai ${liveLoadW.toFixed(2)} W dari aki 12V (sisa ${soc}% · perkiraan tahan ${runFmt}).`;
       }
     }
 
@@ -1148,16 +1172,16 @@ function renderStatus(d) {
       }
       const pct = Math.max(0, Math.min(100, Number(car.acceptancePct || 0)));
       const gradeMap = {
-        OPTIMAL:   ['OPTIMAL', 'car-grade-ok', 'linear-gradient(90deg, #34c759, #16a34a)'],
+        OPTIMAL:   ['BAGUS', 'car-grade-ok', 'linear-gradient(90deg, #34c759, #16a34a)'],
         FAIR:      ['SEDANG', 'car-grade-warn', 'linear-gradient(90deg, #f59e0b, #fbbf24)'],
         LOW:       ['RENDAH', 'car-grade-low', 'linear-gradient(90deg, #ef4444, #f87171)'],
-        WAITING:   ['TUNGGU ΔV', 'car-grade-idle', 'linear-gradient(90deg, #94a3b8, #cbd5e1)'],
-        DISCHARGE: ['DISCHARGE', 'car-grade-low', 'linear-gradient(90deg, #ef4444, #f87171)'],
+        WAITING:   ['MENUNGGU', 'car-grade-idle', 'linear-gradient(90deg, #94a3b8, #cbd5e1)'],
+        DISCHARGE: ['TERPAKAI', 'car-grade-low', 'linear-gradient(90deg, #ef4444, #f87171)'],
         IDLE:      ['SIAGA', 'car-grade-idle', 'linear-gradient(90deg, #94a3b8, #cbd5e1)']
       };
       const [gTxt, gCls, barBg] = gradeMap[car.grade] || gradeMap.IDLE;
       if (gradeEl) {
-        gradeEl.textContent = car.overNominal ? `${gTxt} · POL` : gTxt;
+        gradeEl.textContent = gTxt;
         gradeEl.className = `car-grade-pill ${gCls}`;
       }
       setTxt('inaCarPctVal', `${pct.toFixed(1)}%`);
@@ -1185,40 +1209,36 @@ function renderStatus(d) {
       setTxt('inaCarVoltRangeVal', `${Number(car.startV || 0).toFixed(2)} → ${Number(car.currentV || 0).toFixed(2)} V`);
     }
 
-    // Panel Surya (PV) & Auto-Tracking Efficiency inside #inaPowerCard
+    // Panel Surya & Arah Matahari inside #inaPowerCard
     const pv = d.pv || null;
     const pvMeasured = !!(pv && pv.ok);
     const livePvW = pvMeasured ? Number(pv.w || 0) : Number(pv?.w ?? ina?.sunW ?? 0);
     const pvTagEl = document.getElementById('pvSourceTag');
     if (pvTagEl) {
       if (pvMeasured) {
-        pvTagEl.textContent = `Sumber PV: Sensor INA219 0x41 (Terukur) · ${pv.st || 'OK'}`;
+        pvTagEl.textContent = `Sensor Panel Surya & Aki 12V Aktif`;
         pvTagEl.className = 'pv-src-meta mono pv-src-measured';
       } else {
-        pvTagEl.textContent = `Sumber PV: Estimasi Optik CIE · ${pv?.st || (d.sun?.ok ? 'Cerah' : 'Gelap/Siaga')}`;
+        pvTagEl.textContent = `Panel Surya: Perkiraan Cahaya · Aki 12V: Sensor Aktif`;
         pvTagEl.className = 'pv-src-meta mono pv-src-est';
       }
     }
     if (pvMeasured) {
       setTxt('pvVolt', `${Number(pv.busV || 0).toFixed(2)} V`);
-      setTxt('pvMaSub', `${pv.ma ?? 0} mA · Peak ${pv.peakMa ?? 0} mA`);
+      setTxt('pvMaSub', `${pv.ma ?? 0} mA · Puncak ${pv.peakMa ?? 0} mA`);
       setTxt('pvPowerW', `${livePvW.toFixed(2)} W`);
-      setTxt('pvEnergySub', `Hari ini: ${Number(pv.tWh || 0).toFixed(2)} Wh · Peak ${Number(pv.peakW || 0).toFixed(2)} W`);
+      setTxt('pvEnergySub', `Hari ini: ${Number(pv.tWh || 0).toFixed(2)} Wh · Puncak ${Number(pv.peakW || 0).toFixed(2)} W`);
     } else {
       const estWh = Number(pv?.tWh ?? ina?.sunWh ?? 0);
       setTxt('pvVolt', '-- V');
-      setTxt('pvMaSub', '0x41 belum terpasang · mode estimasi');
+      setTxt('pvMaSub', 'Perkiraan dari sensor cahaya');
       setTxt('pvPowerW', `~${livePvW.toFixed(1)} W`);
-      setTxt('pvEnergySub', `Hari ini: ~${estWh.toFixed(2)} Wh · Est 20W`);
+      setTxt('pvEnergySub', `Hari ini: ~${estWh.toFixed(2)} Wh · Perkiraan`);
     }
     const cosEff = Number(d.astro?.eff ?? 100);
     const aoiDeg = Number(d.astro?.aoi ?? 0);
-    const wm2 = Number(d.light?.wm2 ?? 0);
-    const clrWm2 = Number(d.astro?.clrWm2 ?? 0);
-    setTxt('pvCosEff', `${cosEff.toFixed(1)}% cos`);
-    setTxt('pvTrackSub', clrWm2 > 0
-      ? `AOI ${aoiDeg.toFixed(1)}° · ${wm2.toFixed(0)} / ${clrWm2} W/m²`
-      : `AOI ${aoiDeg.toFixed(1)}° · ${wm2.toFixed(0)} W/m²`);
+    setTxt('pvCosEff', `${cosEff.toFixed(1)}% tepat`);
+    setTxt('pvTrackSub', `Meleset ${aoiDeg.toFixed(1)}°`);
 
     const loadTWh = Number(ina?.tWh || 0);
     const activeSunWh = pvMeasured ? Number(pv?.tWh || 0) : Number(pv?.tWh ?? ina?.sunWh ?? 0);
@@ -1229,45 +1249,69 @@ function renderStatus(d) {
       netEl.textContent = `${prefix}${netWh.toFixed(2)} Wh`;
       netEl.className = `ina-v2-val mono ${netWh >= 0 ? 'pv-net-pos' : 'pv-net-neg'}`;
     }
-    const parTxt = (pv && pv.parPct > 0) ? ` · Parasitik ${Number(pv.parPct).toFixed(0)}%` : '';
-    setTxt('pvNetSub', `Beban ${loadTWh.toFixed(2)} Wh · ${Number(ina?.mwhMv || 0).toFixed(1)} mWh/step${parTxt}`);
+    setTxt('pvNetSub', `Dipakai ${loadTWh.toFixed(2)} Wh · ${Number(ina?.mwhMv || 0).toFixed(1)} mWh/gerak`);
 
     if (d.ups) {
       const u = d.ups;
-      const uPct = Math.max(0, Math.min(100, u.pct ?? 100));
-      const upsHw = !!(u.hw || u.est === false);
-      const batV = Number(u.batV || 0);
-      liveUpsPctTxt = upsHw && batV > 0 ? `${uPct}% (${batV.toFixed(2)}V)` : `${uPct}%`;
+      const upsM = (window.SolarEnergyMath && typeof window.SolarEnergyMath.computeUpsMetrics === 'function')
+        ? window.SolarEnergyMath.computeUpsMetrics(u)
+        : null;
+      const uPct = upsM ? upsM.pct : Math.max(0, Math.min(100, u.pct ?? 100));
+      const upsHw = upsM ? upsM.hw : !!(u.hw || u.est === false);
+      const batV = upsM ? upsM.batV : Number(u.batV || 0);
+      const isChg = upsM ? upsM.chg : !!u.chg;
+      liveUpsPctTxt = upsHw && batV > 0
+        ? `${uPct}% (${batV.toFixed(2)}V${isChg ? ' · Cas' : ''})`
+        : `${uPct}%${isChg ? ' · Cas' : ''}`;
       setTxt('upsPctBig', `${uPct}%`);
       const uSrcTag = document.getElementById('upsSourceTag');
       if (uSrcTag) {
         if (upsHw && batV > 0) {
-          uSrcTag.textContent = `GPIO32 · ${batV.toFixed(2)}V${u.chg ? ' · CAS' : ''}`;
+          uSrcTag.textContent = `${batV.toFixed(2)}V`;
           uSrcTag.className = 'eff-mini-tag measured';
         } else {
-          uSrcTag.textContent = 'Estimasi';
+          uSrcTag.textContent = 'Perkiraan';
           uSrcTag.className = 'eff-mini-tag';
         }
+      }
+      const uModePill = document.getElementById('upsModePill');
+      if (uModePill && upsM) {
+        uModePill.className = `status-pill ${upsM.pillCls} ups-mode-pill`;
+        setTxt('upsModeText', upsM.pillLabel);
       }
       const uBar = document.getElementById('upsBarFill');
       if (uBar) {
         uBar.style.width = `${uPct}%`;
-        uBar.style.background = uPct < 25 ? '#ff3b30' : (uPct < 50 ? '#ff9f0a' : 'linear-gradient(90deg,#34c759,#30d158)');
+        uBar.style.background = isChg
+          ? 'linear-gradient(90deg,#0a84ff,#30d158)'
+          : (uPct < 25 ? '#ff3b30' : (uPct < 50 ? '#ff9f0a' : 'linear-gradient(90deg,#34c759,#30d158)'));
       }
       setTxt('upsMaVal', upsHw && batV > 0 ? `${batV.toFixed(2)} V · ~${u.ma ?? 145} mA` : `~${u.ma ?? 145} mA`);
-      setTxt('upsRemHVal', u.chg ? 'Sedang Cas USB-C' : `~${Number(u.remH || 0).toFixed(1)} jam`);
+      setTxt('upsRemHVal', isChg ? (uPct >= 100 ? 'Penuh (USB)' : `Cas ~${(upsM?.estChgRemH ?? 0).toFixed(1)} jam`) : `~${Number(u.remH || 0).toFixed(1)} jam`);
       setTxt('upsNeedVal', `+${u.needPct ?? (100 - uPct)}%`);
       setTxt('upsUsedTxt', `${u.usedMah ?? 0} / ${u.capMah ?? 4400} mAh`);
-      setTxt('upsLastFullVal', u.lastFull || '--');
+      setTxt('upsLastFullVal', `Penuh: ${upsM ? upsM.lastFull : (u.lastFull || '--')}`);
+      if (upsM) {
+        setTxt('upsStateDetailVal', isChg
+          ? (uPct >= 100 ? 'Penuh · USB Siaga' : `Sedang Cas · +${upsM.chgW.toFixed(2)} W`)
+          : `Dipakai (Discharge) · ${upsM.useW.toFixed(2)} W`);
+        setTxt('upsLastChgVal', `Cas: ${upsM.lastChg}`);
+        setTxt('upsDailyUsedVal', `${upsM.todayUsedMah.toFixed(1)} mAh · ${upsM.todayUsedWh.toFixed(2)} Wh`);
+        setTxt('upsChgMinVal', `${upsM.chgMin.toFixed(0)} mnt · penuh ~${upsM.estChgRemH.toFixed(1)} jam`);
+        setTxt('upsUsageRatesVal', `${upsM.usePerHourWh.toFixed(2)} / ${upsM.usePerDayWh.toFixed(1)} / ${upsM.usePerWeekWh.toFixed(0)} Wh`);
+        setTxt('upsChgRatesVal', `${upsM.todayChgWh.toFixed(2)} Wh · butuh ~${upsM.chgNeedPerDayWh.toFixed(1)} Wh/hr`);
+      }
       pushUpsPowerSample(uPct, liveLoadW);
       const accBody = document.getElementById('inaDetailsBody');
       if (activeViewName === 'live' && accBody && !accBody.hidden) drawUpsPowerChart();
     }
 
-    // Update 3-second verdict, live delta, accordion preview, and interactive area chart
+    // Update 3-second verdict, Watt Meter Aktual LCDs, live delta, accordion preview, simple guide, and area chart
     updateInaVerdictBanner(verdictTone, verdictMsg);
+    renderWattMeterDisplays(d);
     updateInaChartLiveDelta(livePvW, liveLoadW, !!(ina && ina.ok));
-    setTxt('inaDetailsPreview', `CAR ${liveCarPctTxt} · Tracking ${cosEff.toFixed(0)}% · UPS ${liveUpsPctTxt}`);
+    setTxt('inaDetailsPreview', `Isi Aki ${liveCarPctTxt} · Arah Panel ${cosEff.toFixed(0)}% · Baterai 5V ${liveUpsPctTxt}`);
+    updateInaLaymanGuide(d);
     pushInaPowerTrendSample({
       ts: Date.now(),
       pvW: Number(livePvW.toFixed(2)),
@@ -1280,15 +1324,15 @@ function renderStatus(d) {
   }
   const elPubMov = document.getElementById('pubMoves');
   if (elPubMov) {
-    elPubMov.textContent = `${d.servo?.moves || 0} step`;
+    elPubMov.textContent = `${d.servo?.moves || 0} kali`;
     const sub = document.getElementById('pubPwmSub');
-    if (sub) sub.textContent = `PWM ${d.servo?.us || 1500} µs · ${d.servo?.pwmS || 0} dtk`;
+    if (sub) sub.textContent = d.servo?.locked ? 'Motor dikunci' : (d.servo?.pwm ? `Aktif · ${d.servo?.pwmS || 0} dtk` : `Siaga · ${d.servo?.pwmS || 0} dtk`);
   }
   const elPubTrk = document.getElementById('pubTrack');
   if (elPubTrk) {
     elPubTrk.textContent = `${d.stats?.trackS || 0} dtk`;
     const sub = document.getElementById('pubSatSub');
-    if (sub) sub.textContent = `Diam ${d.stats?.holdS || 0}d · Gelap ${d.stats?.satS || 0}d`;
+    if (sub) sub.textContent = `Diam ${d.stats?.holdS || 0} dtk · Redup ${d.stats?.satS || 0} dtk`;
   }
   document.getElementById('lastRxLabel').textContent = d.lastRxAgoMs !== null ? `RX: ${d.lastRxAgoMs} ms lalu` : 'RX: --';
   document.getElementById('tbRaw1').textContent = d.ldr1.raw;
@@ -1311,8 +1355,8 @@ function renderStatus(d) {
   }
   document.getElementById('tbHealth1').textContent = d.ldr1.health;
   document.getElementById('tbHealth2').textContent = d.ldr2.health;
-  document.getElementById('metaI2c').textContent = `SDA=21 · SCL=22 · 0x68${d.eeprom ? ', 0x50 (EEPROM)' : ''} · Err ${d.i2cErr || 0}`;
-  document.getElementById('brownoutTxt').textContent = `BO ${d.brownoutCount || 0}x · WDT ${d.wdtCount || 0}x · Panic ${d.panicCount || 0}x (Reset: ${d.resetReason || '--'})`;
+  document.getElementById('metaI2c').textContent = `I2C Bersama (Pin 21/22): RTC 0x68${d.eeprom ? ' + EEPROM' : ''} + INA #1 (0x40) + INA #2 (0x41) · Cadangan Pin 25/26 · Error ${d.i2cErr || 0}`;
+  document.getElementById('brownoutTxt').textContent = `Drop Listrik ${d.brownoutCount || 0}x · Macet ${d.wdtCount || 0}x · Crash ${d.panicCount || 0}x (Mulai: ${d.resetReason || '--'})`;
 
   if (d.checklist) renderChecklist(d.checklist);
 
@@ -1695,7 +1739,7 @@ function postServo(payload) {
     if (payload.mode) sendSerialCmd('servo ' + payload.mode);
     return;
   }
-  if (!IS_LOCAL) { alert('Klik "MQTT" atau "Hubungkan USB" dulu untuk kontrol.'); return; }
+  if (!IS_LOCAL) { showMacToast('Hubungkan Cloud (MQTT) atau USB dulu untuk mengontrol motor.', 'warn'); return; }
   fetch(API_BASE + '/api/servo', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1715,11 +1759,32 @@ document.querySelectorAll('button[data-srv]').forEach((btn) => {
       });
     }
     postServo({ mode: btn.dataset.srv });
+    const toastLabels = {
+      auto: 'Mode Otomatis (ikut cahaya) diaktifkan',
+      clock: 'Mode Ikut Jam Matahari diaktifkan',
+      hybrid: 'Mode Gabungan (Jam + Cahaya) diaktifkan',
+      manual: 'Mode Manual diaktifkan — geser slider untuk atur sudut',
+      stop: 'Motor dihentikan & dikunci aman',
+      center: 'Menggerakkan panel ke posisi tengah',
+      setmin: 'Batas aman Timur berhasil disimpan',
+      setmax: 'Batas aman Barat berhasil disimpan',
+      park: 'Panel diarahkan ke posisi parkir malam',
+      setpark: 'Sudut parkir malam berhasil disimpan',
+      invert: 'Arah gerak motor dibalik',
+      setcenter: 'Titik tengah panel berhasil disimpan',
+      resettrim: 'Pergeseran sudut dikembalikan ke 0°',
+      resetlim: 'Batas aman dikembalikan ke 15°–165°'
+    };
+    showMacToast(toastLabels[btn.dataset.srv] || 'Perintah motor dikirim', btn.dataset.srv === 'stop' ? 'warn' : 'ok');
   });
 });
 
 document.querySelectorAll('button[data-trim]').forEach((btn) => {
-  btn.addEventListener('click', () => postServo({ trimDelta: Number(btn.dataset.trim) }));
+  btn.addEventListener('click', () => {
+    const delta = Number(btn.dataset.trim);
+    postServo({ trimDelta: delta });
+    showMacToast(`Titik tengah digeser ${delta >= 0 ? '+' : ''}${delta}°`, 'ok');
+  });
 });
 
 const btnSaveClock = document.getElementById('btnSaveClock');
@@ -1743,11 +1808,12 @@ if (btnSaveClock) {
         body: JSON.stringify({ start, end, bias, lat, lon, tz, step })
       });
     } else {
-      alert('Klik "MQTT" atau "Hubungkan USB" dulu untuk menyimpan jadwal RTC.');
+      showMacToast('Hubungkan USB atau MQTT dulu untuk menyimpan jadwal matahari.', 'warn');
       return;
     }
     const orig = btnSaveClock.textContent;
     btnSaveClock.textContent = 'Tersimpan!';
+    showMacToast(`Jadwal matahari (${start}–${end}) tersimpan`, 'ok');
     setTimeout(() => { btnSaveClock.textContent = orig; }, 1400);
   });
 }
@@ -1829,9 +1895,10 @@ async function copyAiDebug(btn) {
     }
     await navigator.clipboard.writeText('```json\n' + JSON.stringify(bundle, null, 2) + '\n```');
     btn.textContent = 'Tersalin!';
+    showMacToast('Laporan diagnostik (JSON) tersalin ke clipboard', 'ok');
     setTimeout(() => { btn.textContent = orig; }, 1600);
   } catch {
-    alert('Gagal menyalin otomatis.');
+    showMacToast('Gagal menyalin otomatis — izinkan akses clipboard di browser.', 'err');
   }
 }
 document.getElementById('btnCopyAi').addEventListener('click', (e) => copyAiDebug(e.target));
@@ -1840,34 +1907,47 @@ document.getElementById('btnCopyAi2').addEventListener('click', (e) => copyAiDeb
 // Calibration & Hardware Actions
 document.querySelectorAll('button[data-cal]').forEach((btn) => {
   btn.addEventListener('click', () => {
+    const act = btn.dataset.cal;
+    const calToast = {
+      guide: 'Tes Terpandu dimulai — ikuti petunjuk di kotak Status & Diagnosis',
+      dark: 'Patokan Gelap 0% berhasil disimpan',
+      bright: 'Patokan Terang 100% berhasil disimpan',
+      reset: 'Kalibrasi dikembalikan ke setelan awal',
+      resetstats: 'Statistik sesi berhasil direset'
+    };
     if (isDirectTransport()) {
-      const act = btn.dataset.cal;
       sendSerialCmd(act === 'resetstats' ? 'resetstats' : ('cal ' + act));
+      showMacToast(calToast[act] || 'Perintah kalibrasi dikirim', 'ok');
       return;
     }
-    if (!IS_LOCAL) { alert('Klik "MQTT" atau "Hubungkan USB" dulu untuk kalibrasi.'); return; }
+    if (!IS_LOCAL) { showMacToast('Hubungkan Cloud (MQTT) atau USB dulu untuk kalibrasi.', 'warn'); return; }
     fetch(API_BASE + '/api/cal', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: btn.dataset.cal })
+      body: JSON.stringify({ action: act })
     });
+    showMacToast(calToast[act] || 'Perintah kalibrasi dikirim', 'ok');
   });
 });
 
 document.getElementById('btnHeaderFlash').addEventListener('click', () => {
   if (!IS_LOCAL) { connectWebSerial(); return; }
   fetch(API_BASE + '/api/pio/flash', { method: 'POST' });
+  showMacToast('Proses upload firmware ESP32 dimulai — pantau di tab Serial & Log', 'info');
 });
 document.getElementById('btnSelfTest').addEventListener('click', () => {
-  if (isDirectTransport()) { sendSerialCmd('selftest'); return; }
-  if (!IS_LOCAL) return;
+  if (isDirectTransport()) { sendSerialCmd('selftest'); showMacToast('Tes Mandiri 8 Titik dijalankan', 'info'); return; }
+  if (!IS_LOCAL) { showMacToast('Hubungkan Cloud (MQTT) atau USB dulu untuk Tes Mandiri.', 'warn'); return; }
   fetch(API_BASE + '/api/selftest', { method: 'POST' });
+  showMacToast('Tes Mandiri 8 Titik dijalankan', 'info');
 });
 document.getElementById('btnReconnect').addEventListener('click', () => {
   if (!IS_LOCAL) { connectWebSerial(); return; }
   fetch(API_BASE + '/api/pio/reconnect', { method: 'POST' });
+  showMacToast('Mencoba menyambung ulang kabel USB ESP32...', 'info');
 });
 function triggerThesisCsvDownload() {
+  showMacToast('Mengunduh file data CSV...', 'ok');
   if (!IS_LOCAL) {
     const r = activeChartRange === 'live' ? '7d' : activeChartRange;
     window.location = `${CF_API_BASE}/api/history.csv?dev=${encodeURIComponent(mqttDevId)}&range=${encodeURIComponent(r)}`;
@@ -1881,7 +1961,8 @@ if (btnInaThesisCsv) {
   btnInaThesisCsv.addEventListener('click', triggerThesisCsvDownload);
 }
 document.getElementById('btnJsonl').addEventListener('click', () => {
-  if (!IS_LOCAL) { alert('Export JSONL tersedia di server lokal (npm run dev).'); return; }
+  if (!IS_LOCAL) { showMacToast('Unduh catatan lengkap (.jsonl) hanya tersedia saat server lokal aktif.', 'warn'); return; }
+  showMacToast('Mengunduh catatan sesi lengkap...', 'ok');
   window.location = API_BASE + '/api/export.jsonl';
 });
 
@@ -1891,9 +1972,10 @@ document.getElementById('btnRtc').addEventListener('click', () => {
     const pad = (n) => String(n).padStart(2, '0');
     const ts = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
     sendSerialCmd('settime ' + ts);
+    showMacToast(`Jam alat disamakan ke ${ts} WIB`, 'ok');
     return;
   }
-  if (!IS_LOCAL) { alert('Klik "MQTT" atau "Hubungkan USB" dulu untuk sinkron RTC.'); return; }
+  if (!IS_LOCAL) { showMacToast('Hubungkan Cloud (MQTT) atau USB dulu untuk menyamakan jam.', 'warn'); return; }
   const utcEpoch = Math.floor(now.getTime() / 1000);
   const localEpoch = Math.floor((now.getTime() - now.getTimezoneOffset() * 60000) / 1000);
   fetch(API_BASE + '/api/rtc', {
@@ -1901,6 +1983,7 @@ document.getElementById('btnRtc').addEventListener('click', () => {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ epoch: localEpoch, utcEpoch })
   });
+  showMacToast('Jam alat berhasil disamakan dengan waktu komputer (WIB)', 'ok');
 });
 
 document.getElementById('presetSelect').addEventListener('change', (e) => {
@@ -2060,28 +2143,36 @@ function drawUpsPowerChart() {
 }
 
 const btnUpsFull = document.getElementById('btnUpsFull');
+let upsFullArmUntil = 0;
 if (btnUpsFull) {
   btnUpsFull.addEventListener('click', () => {
     if (!isAdmin) return;
-    if (confirm('Tandai baterai UPS 5V (2x18650) sudah dicas penuh 100%?')) {
-      sendSerialCmd('ups full');
+    const now = Date.now();
+    if (now > upsFullArmUntil) {
+      upsFullArmUntil = now + 5000;
+      showMacToast('Klik sekali lagi dalam 5 detik untuk menandai baterai 5V penuh 100%.', 'warn');
+      return;
     }
+    upsFullArmUntil = 0;
+    sendSerialCmd('ups full');
+    showMacToast('Baterai cadangan 5V ditandai penuh 100%', 'ok');
   });
 }
 
 document.getElementById('lvlFilter').addEventListener('change', renderLogs);
 document.getElementById('logSearch').addEventListener('input', renderLogs);
 document.getElementById('pauseBtn').addEventListener('click', (e) => { paused = !paused; e.target.textContent = paused ? 'Lanjut' : 'Jeda'; });
-document.getElementById('clearLogBtn').addEventListener('click', () => { allLogs.length = 0; renderLogs(); });
+document.getElementById('clearLogBtn').addEventListener('click', () => { allLogs.length = 0; renderLogs(); showMacToast('Catatan layar dibersihkan', 'info'); });
 const clearEventsBtn = document.getElementById('clearEventsBtn');
 if (clearEventsBtn) {
-  clearEventsBtn.addEventListener('click', () => { eventLog.length = 0; renderEventLog(); });
+  clearEventsBtn.addEventListener('click', () => { eventLog.length = 0; renderEventLog(); showMacToast('Daftar kejadian dibersihkan', 'info'); });
 }
 const btnResetEnergy = document.getElementById('btnResetEnergy');
 if (btnResetEnergy) {
   btnResetEnergy.addEventListener('click', () => {
     if (!isAdmin) return;
     sendSerialCmd('energy reset');
+    showMacToast('Hitungan listrik harian direset ke 0 Wh', 'ok');
   });
 }
 const toggleEventsBtn = document.getElementById('toggleEventsBtn');
@@ -2090,7 +2181,7 @@ if (toggleEventsBtn) {
 }
 
 async function connectWebSerial() {
-  if (!('serial' in navigator)) { alert('Gunakan Chrome/Edge untuk Web Serial USB.'); return; }
+  if (!('serial' in navigator)) { showMacToast('Gunakan browser Chrome atau Edge untuk koneksi USB langsung.', 'warn'); return; }
   try {
     serialPort = await navigator.serial.requestPort();
     await serialPort.open({ baudRate: 115200 });
@@ -2183,7 +2274,7 @@ function disconnectMqtt() {
 }
 
 function connectMqtt(cfg) {
-  if (typeof window.mqtt === 'undefined') { alert('Library mqtt.js belum termuat. Cek koneksi internet.'); return; }
+  if (typeof window.mqtt === 'undefined') { showMacToast('Modul koneksi Cloud (MQTT) belum termuat. Periksa koneksi internet.', 'err'); return; }
   if (!cfg || !cfg.url) return;
   disconnectMqtt();
   mqttDevId = (cfg.dev || 'rig1').trim() || 'rig1';
@@ -2204,37 +2295,61 @@ function connectMqtt(cfg) {
   mqttClient.on('connect', () => {
     mqttConnected = true;
     mqttConnectedAt = Date.now();
+    lastTelemRxAt = 0;
+    espCurrentlyOnline = false;
+    mqttDeviceOnline = false;
     wsPacketCount = 0;
     setPill('mqttModalPill', 'mqttModalStatus', 'st-ok', 'Terhubung');
-    setPill('connPill', 'connText', 'st-warn', `MQTT · MENUNGGU ESP32...`);
+    setPill('connPill', 'connText', 'st-warn', 'MQTT · CEK ESP32...');
     mqttClient.subscribe([
       `solartracker/${mqttDevId}/status`,
       `solartracker/${mqttDevId}/telem`,
       `solartracker/${mqttDevId}/log`
     ], { qos: 0 });
-    pushClientLog(2, `[MQTT] Terhubung ke ${cfg.url} (device: ${mqttDevId})`);
+    pushClientLog(2, `[MQTT] Terhubung ke ${cfg.url} (device: ${mqttDevId}) · verifikasi sinyal live ESP32`);
   });
 
   mqttClient.on('reconnect', () => {
+    espCurrentlyOnline = false;
+    mqttDeviceOnline = false;
     setPill('mqttModalPill', 'mqttModalStatus', 'st-warn', 'Menghubungkan ulang...');
     setPill('connPill', 'connText', 'st-warn', 'MQTT RECONNECT...');
   });
 
-  mqttClient.on('message', (topic, payload) => {
+  mqttClient.on('message', (topic, payload, packet) => {
     const txt = payload.toString();
+    const isRetained = !!(packet && packet.retain);
+    const evalFn = window.SolarEnergyMath && window.SolarEnergyMath.evaluateMqttConnMessage;
+    const decision = evalFn
+      ? evalFn({ topic, payload: txt, retain: isRetained, hasFreshTelem: lastTelemRxAt > 0 })
+      : null;
+
     if (topic.endsWith('/status')) {
-      mqttDeviceOnline = (txt.trim() === 'online');
-      if (mqttDeviceOnline) {
+      const action = decision ? decision.action : (txt.trim() === 'online' ? (isRetained && lastTelemRxAt === 0 ? 'verify' : 'online') : 'offline');
+      if (action === 'online') {
+        mqttDeviceOnline = true;
         espCurrentlyOnline = true;
         setPill('connPill', 'connText', 'st-ok', `MQTT ONLINE (${mqttDevId})`);
         pushEvent('INFO', 'CONN', `ESP32 ONLINE (MQTT status: online · ${mqttDevId})`);
+      } else if (action === 'verify') {
+        // Retained "online" from broker may be stale when ESP32 lost power abruptly;
+        // keep amber verifying state until a fresh non-retained /telem packet arrives.
+        mqttDeviceOnline = false;
+        espCurrentlyOnline = false;
+        setPill('connPill', 'connText', 'st-warn', 'MQTT · CEK ESP32...');
       } else {
-        markEspOffline(`Status MQTT LWT = "${txt.trim() || 'offline'}"`);
+        markEspOffline(decision ? decision.reason : `Status MQTT LWT = "${txt.trim() || 'offline'}"`);
       }
-      pushClientLog(mqttDeviceOnline ? 2 : 1, `[MQTT STATUS] ESP32 ${txt.trim().toUpperCase()}`);
+      pushClientLog(action === 'online' ? 2 : 1, `[MQTT STATUS${isRetained ? ' RETAINED' : ''}] ESP32 ${txt.trim().toUpperCase()}`);
     } else if (topic.endsWith('/telem')) {
+      const action = decision ? decision.action : (isRetained ? 'ignore_retained_telem' : 'live_telem');
+      if (action === 'ignore_retained_telem') {
+        pushClientLog(1, '[MQTT TELEM RETAINED] Diabaikan — menunggu paket live ESP32');
+        return;
+      }
       try { handleDirectTelem(JSON.parse(txt), 'MQTT'); } catch {}
     } else if (topic.endsWith('/log')) {
+      if (isRetained) return;
       const m = txt.match(/\[PONG\]\s+(\d+)/);
       if (m) {
         const rtt = Date.now() - Number(m[1]);
@@ -2270,9 +2385,9 @@ setInterval(() => {
         const rx = document.getElementById('lastRxLabel');
         if (rx) rx.textContent = `RX: ${Math.round((now - lastTelemRxAt) / 1000)} dtk lalu (OFFLINE)`;
       }
-    } else if (lastTelemRxAt === 0 && mqttConnectedAt > 0 && (now - mqttConnectedAt) > ESP_OFFLINE_TIMEOUT_MS) {
+    } else if (lastTelemRxAt === 0 && mqttConnectedAt > 0 && (now - mqttConnectedAt) > ESP_INITIAL_VERIFY_TIMEOUT_MS) {
       if (espCurrentlyOnline || document.getElementById('connText')?.textContent !== 'ESP32 OFFLINE') {
-        markEspOffline(`ESP32 belum mengirim data dalam ${ESP_OFFLINE_TIMEOUT_MS / 1000} dtk`);
+        markEspOffline(`ESP32 tidak merespons dalam ${(ESP_INITIAL_VERIFY_TIMEOUT_MS / 1000).toFixed(1)} dtk`);
       }
     }
   } else if (webSerialActive && lastTelemRxAt > 0 && (now - lastTelemRxAt) > ESP_OFFLINE_TIMEOUT_MS) {
@@ -2280,7 +2395,7 @@ setInterval(() => {
       markEspOffline(`Tidak ada data Web Serial > ${ESP_OFFLINE_TIMEOUT_MS / 1000} dtk`);
     }
   }
-}, 1000);
+}, 500);
 
 // ==================== ADMIN AUTH (Cloudflare Workers) & HISTORY (D1) ====================
 function setAdminRole(flag) {
@@ -2575,19 +2690,20 @@ const btnAuditLog = document.getElementById('btnAuditLog');
 if (btnAuditLog) {
   btnAuditLog.addEventListener('click', async () => {
     const tok = localStorage.getItem(ADMIN_TOKEN_KEY);
-    if (!tok) { alert('Login Admin dulu untuk melihat log login & audit.'); return; }
+    if (!tok) { showMacToast('Masuk sebagai Admin dulu untuk melihat riwayat login & aksi.', 'warn'); return; }
     try {
       const r = await fetch(`${CF_API_BASE}/api/events?limit=40`, { headers: { Authorization: `Bearer ${tok}` }, cache: 'no-store' });
       const d = await r.json();
-      if (!r.ok || !d.ok) { alert('Gagal memuat audit log.'); return; }
+      if (!r.ok || !d.ok) { showMacToast('Gagal memuat riwayat audit dari Cloud.', 'err'); return; }
       pushClientLog(2, `=== AUDIT CLOUDFLARE D1 (${(d.events || []).length} event terakhir) ===`);
       for (const ev of (d.events || []).slice().reverse()) {
         const dt = new Date(ev.ts).toLocaleString('id-ID', { hour12: false });
         const lvl = ev.detail.includes('FAILED') || ev.category === 'FAULT' ? 1 : 2;
         pushClientLog(lvl, `[${dt}][${ev.category}][${ev.actor}@${ev.ip}] ${ev.detail}`);
       }
+      showMacToast(`Riwayat audit dimuat (${(d.events || []).length} catatan)`, 'ok');
     } catch {
-      alert('Gagal menghubungi Cloudflare Audit API.');
+      showMacToast('Tidak dapat menghubungi server audit Cloud.', 'err');
     }
   });
 }
@@ -2611,7 +2727,13 @@ if (IS_LOCAL) {
 
 // ==================== MULTI-HORIZON ENERGY FLOW & COMPONENT ANALYTICS ====================
 const EM = window.SolarEnergyMath;
-let activeEnergyHorizon = '1h'; // '1s' | '1m' | '1h' | '24h' | '7d' | '30d'
+let activeEnergyHorizon = '1s'; // '1s' | '1m' | '1h' | '24h' | '7d' | '30d'
+let activeWattMeterChannel = 'pv'; // 'pv' (Panel Surya) | 'load' (Beban Aki 12V)
+const WM_QUEUE_ORDER = ['wh', 'ah', 'ap', 'vm', 'wp'];
+const WM_QUEUE_MODES = ['auto', 'ah', 'wh', 'ap', 'vm', 'wp'];
+let activeWattMeterQueueMode = 'auto'; // 'auto' rotates every 2.5s like the real 0-60V/100A blue LCD
+let activeWattMeterQueueIdx = 0;
+let wmQueueTimerId = null;
 let activeEnergyChartMode = 'flow'; // 'flow' | 'components' | 'battery' | 'waste' | 'raw'
 let activeEffCalcMode = 'live'; // 'live' | 'manual'
 let manualEffSyncedOnce = false;
@@ -2816,57 +2938,106 @@ function getMergedEnergyView() {
 function renderLedgerRows(containerId, items, totalRefWh, isInstantMode) {
   const box = document.getElementById(containerId);
   if (!box) return;
-  const frag = document.createDocumentFragment();
   const denom = Math.max(0.0001, totalRefWh);
-  for (const it of items) {
-    const row = document.createElement('div');
-    row.className = 'ledger-row';
-    if (it.tip) row.setAttribute('data-tip', it.tip);
+  const existingByKey = new Map();
+  Array.from(box.children).forEach((child) => {
+    const k = child.dataset && child.dataset.rowkey;
+    if (k) existingByKey.set(k, child);
+  });
 
-    const top = document.createElement('div');
-    top.className = 'ledger-row-top';
-    const nameEl = document.createElement('span');
-    nameEl.className = 'ledger-name';
-    const dot = document.createElement('span');
-    dot.className = 'ledger-dot';
-    dot.style.background = it.color;
-    nameEl.appendChild(dot);
-    nameEl.appendChild(document.createTextNode(it.label));
-
-    const numEl = document.createElement('span');
-    numEl.className = 'ledger-nums mono';
+  const orderedNodes = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const rowKey = it.helpKey || it.label || String(i);
     const wVal = Number(it.w || 0);
     const wStr = `${wVal.toFixed(wVal < 0.1 && wVal > 0 ? 3 : 2)} W`;
-    numEl.textContent = isInstantMode ? `${wStr}` : `${fmtEnergyVal(it.wh)} · ${wStr}`;
-    top.appendChild(nameEl);
-    top.appendChild(numEl);
-
-    const mid = document.createElement('div');
-    mid.className = 'ledger-row-mid';
-    const descEl = document.createElement('span');
-    descEl.className = 'ledger-desc';
-    descEl.textContent = it.desc;
-    const shareEl = document.createElement('span');
-    shareEl.className = 'ledger-share mono';
+    const numTxt = isInstantMode ? `${wStr}` : `${fmtEnergyVal(it.wh)} · ${wStr}`;
     const pct = Math.min(100, Math.max(0, (Math.abs(isInstantMode ? wVal : it.wh) / denom) * 100));
-    shareEl.textContent = `${pct.toFixed(1)}%`;
-    mid.appendChild(descEl);
-    mid.appendChild(shareEl);
+    const shareTxt = `${pct.toFixed(1)}%`;
+    const fillW = `${Math.min(100, pct).toFixed(1)}%`;
 
-    const track = document.createElement('div');
-    track.className = 'ledger-bar-track';
-    const fill = document.createElement('div');
-    fill.className = 'ledger-bar-fill';
-    fill.style.width = `${Math.min(100, pct).toFixed(1)}%`;
-    fill.style.background = it.color;
-    track.appendChild(fill);
+    let row = existingByKey.get(rowKey);
+    if (!row) {
+      row = document.createElement('div');
+      row.className = 'ledger-row';
+      row.dataset.rowkey = rowKey;
 
-    row.appendChild(top);
-    row.appendChild(mid);
-    row.appendChild(track);
-    frag.appendChild(row);
+      const top = document.createElement('div');
+      top.className = 'ledger-row-top';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'ledger-name';
+      const dot = document.createElement('span');
+      dot.className = 'ledger-dot';
+      dot.style.background = it.color;
+      nameEl.appendChild(dot);
+      const lblSpan = document.createElement('span');
+      lblSpan.className = 'ledger-label-txt';
+      lblSpan.textContent = it.label;
+      nameEl.appendChild(lblSpan);
+      if (it.helpKey) {
+        const infoBtn = document.createElement('button');
+        infoBtn.type = 'button';
+        infoBtn.className = 'ina-info-btn ina-info-btn-sm';
+        infoBtn.dataset.help = it.helpKey;
+        infoBtn.setAttribute('aria-expanded', 'false');
+        infoBtn.setAttribute('aria-label', `Penjelasan cara hitung ${it.label}`);
+        infoBtn.textContent = 'i';
+        nameEl.appendChild(infoBtn);
+      }
+
+      const numEl = document.createElement('span');
+      numEl.className = 'ledger-nums mono';
+      numEl.textContent = numTxt;
+      top.appendChild(nameEl);
+      top.appendChild(numEl);
+
+      const mid = document.createElement('div');
+      mid.className = 'ledger-row-mid';
+      const descEl = document.createElement('span');
+      descEl.className = 'ledger-desc';
+      descEl.textContent = it.desc;
+      const shareEl = document.createElement('span');
+      shareEl.className = 'ledger-share mono';
+      shareEl.textContent = shareTxt;
+      mid.appendChild(descEl);
+      mid.appendChild(shareEl);
+
+      const track = document.createElement('div');
+      track.className = 'ledger-bar-track';
+      const fill = document.createElement('div');
+      fill.className = 'ledger-bar-fill';
+      fill.style.width = fillW;
+      fill.style.background = it.color;
+      track.appendChild(fill);
+
+      row.appendChild(top);
+      row.appendChild(mid);
+      row.appendChild(track);
+      row._refs = { dot, lblSpan, numEl, descEl, shareEl, fill };
+    } else {
+      // Patch values in-place so <button class="ina-info-btn"> is NEVER destroyed between mousedown & mouseup!
+      existingByKey.delete(rowKey);
+      const r = row._refs;
+      if (r) {
+        if (r.lblSpan.textContent !== it.label) r.lblSpan.textContent = it.label;
+        if (r.numEl.textContent !== numTxt) r.numEl.textContent = numTxt;
+        if (r.descEl.textContent !== it.desc) r.descEl.textContent = it.desc;
+        if (r.shareEl.textContent !== shareTxt) r.shareEl.textContent = shareTxt;
+        if (r.fill.style.width !== fillW) r.fill.style.width = fillW;
+      }
+    }
+    orderedNodes.push(row);
   }
-  box.replaceChildren(frag);
+
+  // Remove any stale rows no longer in items
+  existingByKey.forEach((stale) => stale.remove());
+  // Only append/reorder if DOM order differs (avoids disturbing active focus/click target)
+  for (let i = 0; i < orderedNodes.length; i++) {
+    const node = orderedNodes[i];
+    if (box.children[i] !== node) {
+      box.insertBefore(node, box.children[i] || null);
+    }
+  }
 }
 
 function fmtBucketLabel(b) {
@@ -3217,8 +3388,8 @@ function renderEfficiencyCalculator(view, isInst, pvOk, hShortLbl) {
   const netPrefix = eff.netBalanceWh >= 0 ? '+' : '';
   const netStr = `${netPrefix}${fmtMeasure(eff.netBalanceWh)}`;
   setTxt('effLoadShareTxt', eff.pvWh > 0.00001
-    ? `Beban: ${eff.loadOfPvPct.toFixed(1)}% dari PV · Sisa ${netStr}`
-    : `Defisit: ${netStr} (Tanpa PV)`);
+    ? `Dipakai: ${eff.loadOfPvPct.toFixed(1)}% dari Panel · Sisa ${netStr}`
+    : `Kurang: ${netStr} (Panel 0)`);
 
   const barEl = document.getElementById('effBarFill');
   const progEl = document.getElementById('effProgress');
@@ -3239,10 +3410,10 @@ function renderEfficiencyCalculator(view, isInst, pvOk, hShortLbl) {
   const srcBadge = document.getElementById('effPvSrcBadge');
   if (srcBadge) {
     if (activeEffCalcMode === 'manual') {
-      srcBadge.textContent = 'Simulasi Manual';
+      srcBadge.textContent = 'Coba Hitung';
       srcBadge.className = 'eff-mini-tag';
     } else if (pvOk) {
-      srcBadge.textContent = 'Sensor PV 0x41';
+      srcBadge.textContent = 'Sensor Panel';
       srcBadge.className = 'eff-mini-tag measured';
     } else {
       srcBadge.textContent = 'Perkiraan Cahaya';
@@ -3268,16 +3439,20 @@ function renderEfficiencyCalculator(view, isInst, pvOk, hShortLbl) {
 function renderEnergyAnalytics() {
   const view = getMergedEnergyView();
   const { inst, horizons, rates, series } = view;
-  const pvOk = !!(lastRenderedStatus?.pv?.ok);
+  const pvOk = (lastRenderedStatus && lastRenderedStatus.pv && typeof lastRenderedStatus.pv.ok === 'boolean')
+    ? lastRenderedStatus.pv.ok
+    : !!(serverEnergyReport?.pvOk || serverEnergyReport?.source === 'INA219_0x41');
   const isSim = lastRenderedStatus?.sourceMode === 'sim';
+  const dbNote = IS_LOCAL ? 'Riwayat tersimpan otomatis (Lokal)' : 'Riwayat tersimpan otomatis (Cloud 30 hari)';
   const srcMetaEl = document.getElementById('enSourceMeta');
   if (srcMetaEl) {
-    srcMetaEl.textContent = isSim
-      ? 'Sumber: Data Simulator Komputer · Sensor Aki & Perkiraan Cahaya Panel'
-      : (pvOk
-        ? 'Sumber: Sensor Listrik Panel (0x41) + Sensor Aki (0x40) + Estimasi ESP32'
-        : 'Sumber: Sensor Aki (0x40) + Perkiraan Cahaya Panel (belum ada sensor PV 0x41)');
+    const sensorSummary = isSim
+      ? 'Data Simulator'
+      : (pvOk ? 'Sensor Panel Surya & Aki 12V Aktif' : 'Sensor Aki 12V Aktif · Panel Perkiraan Cahaya');
+    srcMetaEl.textContent = `${sensorSummary} · ${dbNote}`;
   }
+
+  renderWattMeterDisplays(lastRenderedStatus);
 
   // Projection Rate Ribbon (PV & Load per hour / day / week / month)
   setTxt('enRateHour', `${Number(rates.perHourWh || 0).toFixed(2)} Wh/jam`);
@@ -3290,13 +3465,19 @@ function renderEnergyAnalytics() {
   setTxt('enRateMonthSub', `Pakai: ${Number(rates.loadPerMonthWh || 0).toFixed(0)} Wh/bln`);
 
   const curH = horizons[activeEnergyHorizon] || horizons['1h'];
+  const isInst = activeEnergyHorizon === '1s';
   const usefulOutWh = curH.servoWh + curH.idle12vWh + curH.esp32Wh + curH.sensorsWh + curH.battInWh;
+  const usefulOutW = inst.usefulW;
   const upsTotalWh = curH.upsOutWh || (curH.esp32Wh + curH.sensorsWh + curH.lossUpsWh);
   const totalPotWh = Math.max(0.0001, curH.pvPotentialWh || curH.pvWh + curH.lossAoiWh || (usefulOutWh + curH.wasteWh));
-  const effDenom = usefulOutWh + curH.wasteWh;
-  const sysEffPct = effDenom > 0 ? Math.min(100, (usefulOutWh / effDenom) * 100) : 0;
+  const effNum = isInst ? usefulOutW : usefulOutWh;
+  const effLoss = isInst ? inst.wasteW : curH.wasteWh;
+  const effDenom = effNum + effLoss;
+  const sysEffPct = effDenom > 0 ? Math.min(100, (effNum / effDenom) * 100) : 0;
   setTxt('enSysEff', `${sysEffPct.toFixed(1)}%`);
-  setTxt('enSysEffSub', `Guna ${fmtEnergyVal(usefulOutWh)} · Rugi ${fmtEnergyVal(curH.wasteWh)}`);
+  setTxt('enSysEffSub', isInst
+    ? `Terpakai ${usefulOutW.toFixed(2)} W · Hilang ${inst.wasteW.toFixed(2)} W`
+    : `Terpakai ${fmtEnergyVal(usefulOutWh)} · Hilang ${fmtEnergyVal(curH.wasteWh)}`);
 
   const hLabelMap = {
     '1s': 'Saat Ini (Live)',
@@ -3307,32 +3488,36 @@ function renderEnergyAnalytics() {
     '30d': '1 Bulan (30 Hari)'
   };
   const hShortMap = {
-    '1s': 'Saat Ini',
+    '1s': 'Saat Ini (W)',
     '1m': '1 Menit',
     '1h': '1 Jam',
     '24h': 'Hari Ini',
     '7d': '1 Minggu',
     '30d': '1 Bulan'
   };
-  const hLbl = hLabelMap[activeEnergyHorizon] || '1 Jam Terakhir';
-  setTxt('enChartTitle', `Aliran Energi · ${hLbl}`);
+  const hLbl = hLabelMap[activeEnergyHorizon] || 'Saat Ini (Live)';
+  setTxt('enChartTitle', `Aliran Listrik · ${hLbl}`);
   setTxt('enCompLedgerTitle', `Aliran Listrik & Pemakaian Alat (${hLbl})`);
-  setTxt('enWasteLedgerTitle', `Energi yang Hilang / Susut (${hLbl})`);
+  setTxt('enWasteLedgerTitle', `Listrik yang Hilang / Hangat (${hLbl})`);
 
-  const isInst = activeEnergyHorizon === '1s';
-  renderEfficiencyCalculator(view, isInst, pvOk, hShortMap[activeEnergyHorizon] || '1 Jam');
+  renderEfficiencyCalculator(view, isInst, pvOk, hShortMap[activeEnergyHorizon] || 'Saat Ini (W)');
 
   const legendMap = {
     flow: 'Kuning: Panel · Biru: Alat · Hijau/Merah: Aki · Abu: Hilang · Arahkan kursor, sentuh, atau panah keyboard',
-    components: 'Susunan: Biru Servo · Biru Muda Siaga · Ungu ESP32 · Toska Sensor · Oranye SCC · Abu Rugi Lain',
-    battery: 'Kuning: Panel · Hijau: Isi Aki (+) · Merah: Pakai Aki (-) · Ungu: UPS 5V · Biru: Dipakai Alat',
-    waste: 'Susunan Rugi: Kuning Sudut Matahari · Merah Buck ~6.5V · Oranye SCC/Kabel · Ungu Isi Aki · Abu Boost 5V',
-    raw: 'Tabel angka mentah ADC 12-bit (0–4095), tegangan sensor (mV), Aki 12V, dan kestabilan rel 3.3V'
+    components: 'Susunan: Biru Motor · Biru Muda Siaga · Ungu ESP32 · Toska Sensor · Oranye Pengatur Cas · Abu Hilang',
+    battery: 'Kuning: Panel · Hijau: Isi Aki (+) · Merah: Pakai Aki (-) · Ungu: Baterai 5V · Biru: Dipakai Alat',
+    waste: 'Susunan Hilang: Kuning Sudut Miring · Merah Penurun Tegangan · Oranye Pengatur Cas · Ungu Isi Aki · Abu Baterai 5V',
+    raw: 'Tabel angka mentah langsung dari sensor cahaya, sensor daya, dan jalur 3.3V ESP32'
   };
   if (activeEnergyChartMode === 'raw') {
-    setTxt('enChartTitle', `Data Mentah ADC & Tegangan Sensor · ${hLbl}`);
+    setTxt('enChartTitle', `Data Mentah Sensor · ${hLbl}`);
   }
   setTxt('enChartLegendTxt', legendMap[activeEnergyChartMode] || legendMap.flow);
+  const modeHelpKey = `en_mode_${activeEnergyChartMode || 'flow'}`;
+  const chartInfoBtn = document.getElementById('enChartInfoBtn');
+  if (chartInfoBtn) chartInfoBtn.dataset.help = modeHelpKey;
+  const modeInfoBtn = document.getElementById('enModeInfoBtn');
+  if (modeInfoBtn) modeInfoBtn.dataset.help = modeHelpKey;
 
   const compLoadWh = curH.servoWh + curH.idle12vWh + curH.esp32Wh + curH.sensorsWh;
   const compLoadW = inst.trackerTotalW;
@@ -3340,7 +3525,7 @@ function renderEnergyAnalytics() {
   const wasteTxt = isInst ? `${inst.wasteW.toFixed(2)} W` : fmtEnergyVal(curH.wasteWh);
   setTxt('enCompTotalBadge', `Dipakai Alat: ${compTxt}`);
   setTxt('enWasteTotalBadge', `Total Hilang: ${wasteTxt}`);
-  setTxt('enSimPreview', `Proyeksi: ${Number(rates.perDayWh || 0).toFixed(1)} Wh/hari · ${activeEffCalcMode === 'manual' ? 'Simulasi Manual' : 'Mode Live'}`);
+  setTxt('enSimPreview', `Perkiraan: ${Number(rates.perDayWh || 0).toFixed(1)} Wh/hari · ${activeEffCalcMode === 'manual' ? 'Coba Hitung' : 'Data Live'}`);
   setTxt('enLedgerPreview', `Dipakai: ${compTxt} · Hilang: ${wasteTxt}`);
 
   const battGrossInW = inst.battChargeGrossW || (inst.battInW + inst.lossBattW);
@@ -3350,25 +3535,25 @@ function renderEnergyAnalytics() {
     : Math.max(curH.pvWh, compLoadWh, battGrossInWh, curH.battOutWh, upsTotalWh, 0.00001);
 
   renderLedgerRows('enComponentRows', [
-    { label: 'Listrik Masuk Panel Surya', w: inst.pvW, wh: curH.pvWh, color: '#f59e0b', desc: pvOk ? 'Diukur langsung oleh sensor PV' : 'Diperkirakan dari terang cahaya matahari', tip: pvOk ? 'Terukur langsung dari INA219 alamat I2C 0x41.' : 'Estimasi optik CIE (Lux / 110 W/m²) × 20W × cos(AOI) karena sensor PV 0x41 belum terpasang.' },
-    { label: 'Total Pemakaian Semua Alat', w: compLoadW, wh: compLoadWh, color: '#0284c7', desc: 'Gabungan motor servo + otak ESP32 + sensor', tip: 'Total beban operasional penggerak panel, mikrokontroler, dan modul sensor.' },
-    { label: 'Motor Penggerak Panel (Servo)', w: inst.servoW, wh: curH.servoWh, color: '#007aff', desc: 'Tenaga gerak saat panel memutar arah', tip: 'Daya dinamis Servo MG996R ~6.5V lewat buck XL4015 #1 (efisiensi ~88%).' },
-    { label: 'Siaga Regulator Motor (~6.5V Idle)', w: inst.idle12vW, wh: curH.idle12vWh, color: '#60a5fa', desc: 'Listrik kecil saat motor diam menunggu', tip: 'Arus baseline ~45 mA pada rel 12V untuk standby XL4015 #1 dan holding servo.' },
-    { label: 'Otak Alat (ESP32 & WiFi)', w: inst.esp32W, wh: curH.esp32Wh, color: '#7c3aed', desc: 'Proses data, hitung posisi matahari & kirim WiFi', tip: 'Estimasi dari jalur 5V (~145 mA total rel 5V dikurangi 39 mW sensor).' },
-    { label: 'Sensor Cahaya, Jam & Daya', w: inst.sensorsW, wh: curH.sensorsWh, color: '#14b8a6', desc: 'Sensor LDR timur/barat, jam RTC & dual INA219', tip: 'Rincian tetap: 2×LDR/LM393 (~23mW) + RTC DS1307/AT24C32 (~10mW) + Dual INA219 (~12mW).' },
-    { label: 'Mengalir Mengisi Aki 12V (+)', w: battGrossInW, wh: battGrossInWh, color: '#16a34a', desc: `Tersimpan bersih ${isInst ? inst.battInW.toFixed(2) + 'W' : fmtEnergyVal(curH.battInWh)} ke aki`, tip: 'Kelebihan listrik panel setelah dikurangi beban alat (memperhitungkan efisiensi cas VRLA ~88%).' },
-    { label: 'Keluar dari Aki 12V (-)', w: inst.battOutW, wh: curH.battOutWh, color: '#ef4444', desc: 'Cadangan aki dipakai saat cahaya redup/malam', tip: 'Arus keluar dari aki VRLA 12V saat hasil panel surya lebih kecil dari pemakaian.' },
-    { label: 'Dipakai Kontroler Cas (SCC)', w: inst.lossSccW, wh: curH.lossSccWh, color: '#f97316', desc: 'Pemakaian internal kontroler & susut kabel panel', tip: 'Drop tegangan jalur PV→Aki (~4%) ditambah daya operasi PWM SCC (~0.14W).' },
-    { label: 'Dari Baterai Cadangan UPS 5V', w: inst.upsOutW, wh: upsTotalWh, color: '#a855f7', desc: 'Penopang daya khusus otak ESP32 & sensor', tip: 'Total tarikan dari 2 sel baterai 18650 modul QF-M6001-2 menuju rel 5V.' }
+    { helpKey: 'en_item_pv', label: 'Listrik Masuk Panel Surya', w: inst.pvW, wh: curH.pvWh, color: '#f59e0b', desc: pvOk ? 'Dibaca langsung dari sensor Panel Surya' : 'Diperkirakan dari terang cahaya matahari', tip: pvOk ? 'Dibaca langsung dari sensor di jalur Panel Surya.' : 'Diperkirakan dari terang cahaya matahari di sensor cahaya.' },
+    { helpKey: 'en_item_load', label: 'Total Pemakaian Semua Alat', w: compLoadW, wh: compLoadWh, color: '#0284c7', desc: 'Gabungan motor penggerak + otak ESP32 + sensor', tip: 'Total listrik untuk menggerakkan panel dan menjalankan alat.' },
+    { helpKey: 'en_item_servo', label: 'Motor Penggerak Panel', w: inst.servoW, wh: curH.servoWh, color: '#007aff', desc: 'Tenaga gerak saat panel memutar arah', tip: 'Listrik tambahan saat motor menggeser panel mengikuti matahari.' },
+    { helpKey: 'en_item_idle', label: 'Siaga Penurun Tegangan & Motor', w: inst.idle12vW, wh: curH.idle12vWh, color: '#60a5fa', desc: 'Listrik kecil saat motor diam menunggu', tip: 'Listrik siaga kecil saat motor dalam posisi diam.' },
+    { helpKey: 'en_item_esp', label: 'Otak Alat (ESP32 & WiFi)', w: inst.esp32W, wh: curH.esp32Wh, color: '#7c3aed', desc: 'Proses data, hitung posisi matahari & kirim WiFi', tip: 'Listrik untuk otak alat ESP32 dan koneksi WiFi.' },
+    { helpKey: 'en_item_sensor', label: 'Sensor Cahaya, Jam & Daya', w: inst.sensorsW, wh: curH.sensorsWh, color: '#14b8a6', desc: 'Semua sensor kecil pada alat', tip: 'Pemakaian listrik sangat kecil untuk sensor cahaya, jam, dan daya.' },
+    { helpKey: 'en_item_batt_in', label: 'Mengalir Mengisi Aki 12V (+)', w: battGrossInW, wh: battGrossInWh, color: '#16a34a', desc: `Tersimpan bersih ${isInst ? inst.battInW.toFixed(2) + 'W' : fmtEnergyVal(curH.battInWh)} ke aki`, tip: 'Kelebihan listrik panel yang masuk menabung ke aki 12V.' },
+    { helpKey: 'en_item_batt_out', label: 'Keluar dari Aki 12V (-)', w: inst.battOutW, wh: curH.battOutWh, color: '#ef4444', desc: 'Cadangan aki dipakai saat mendung/malam', tip: 'Listrik yang diambil dari aki 12V saat matahari tidak mencukupi.' },
+    { helpKey: 'en_item_scc', label: 'Dipakai Pengatur Cas & Kabel', w: inst.lossSccW, wh: curH.lossSccWh, color: '#f97316', desc: 'Pemakaian pengatur cas aki & susut kabel', tip: 'Listrik kecil untuk pengatur cas aki dan susut alami kabel.' },
+    { helpKey: 'en_item_ups', label: 'Dari Baterai Cadangan 5V', w: inst.upsOutW, wh: upsTotalWh, color: '#a855f7', desc: 'Penopang daya khusus otak ESP32 & sensor', tip: 'Total tarikan dari baterai cadangan 5V untuk ESP32 dan sensor.' }
   ], refFlow, isInst);
 
   const refWaste = isInst ? Math.max(inst.pvPotentialW || inst.pvW, inst.wasteW, 0.1) : Math.max(totalPotWh, curH.wasteWh, 0.00001);
   renderLedgerRows('enWasteRows', [
-    { label: 'Hilang Karena Sudut Matahari', w: inst.lossAoiW, wh: curH.lossAoiWh, color: '#f59e0b', desc: 'Cahaya terlewat saat posisi panel belum tegak lurus', tip: 'Kerugian Hukum Kosinus (1 - cos AOI): makin lurus panel ke matahari, angka ini mendekati 0.' },
-    { label: 'Panas Penurun Tegangan (12.6V→6.5V)', w: inst.lossBuckW, wh: curH.lossBuckWh, color: '#ef4444', desc: 'Panas wajar saat menurunkan listrik ke motor servo', tip: 'Rugi konversi step-down modul buck XL4015 #1 sekitar ~12% dari daya 12V.' },
-    { label: 'Susut Kontroler Cas & Kabel PV', w: inst.lossSccW, wh: curH.lossSccWh, color: '#f97316', desc: 'Susut di kabel panel & rangkaian kontroler surya', tip: 'Kombinasi drop kabel/diode (~4%) dan arus siaga kontroler SCC.' },
-    { label: 'Panas Pengisian Aki 12V', w: inst.lossBattW, wh: curH.lossBattWh, color: '#8b5cf6', desc: 'Energi berubah jadi hangat saat mengisi kimia aki', tip: 'In-efisiensi kimia baterai timbal-asam VRLA (~12%) saat proses pengisian.' },
-    { label: 'Panas Penguat Daya UPS 5V', w: inst.lossUpsW, wh: curH.lossUpsWh, color: '#64748b', desc: 'Panas wajar saat menaikkan tegangan ke 5V ESP32', tip: 'Rugi step-up konverter QF-M6001-2 dari 3.7V ke 5V (~15%).' }
+    { helpKey: 'en_waste_aoi', label: 'Hilang Karena Sudut Panel Miring', w: inst.lossAoiW, wh: curH.lossAoiWh, color: '#f59e0b', desc: 'Cahaya terlewat saat posisi panel belum tegak lurus', tip: 'Makin lurus panel menghadap matahari, bagian ini makin kecil.' },
+    { helpKey: 'en_waste_buck', label: 'Hangat Penurun Tegangan Motor', w: inst.lossBuckW, wh: curH.lossBuckWh, color: '#ef4444', desc: 'Hangat wajar saat menurunkan 12V ke ~6.5V untuk motor', tip: 'Sekitar 12% dari listrik 12V wajar berubah menjadi hangat ringan.' },
+    { helpKey: 'en_waste_scc', label: 'Susut Pengatur Cas & Kabel Panel', w: inst.lossSccW, wh: curH.lossSccWh, color: '#f97316', desc: 'Susut alami di kabel panel & pengatur cas', tip: 'Susut ringan di kabel panel dan pengatur cas aki.' },
+    { helpKey: 'en_waste_batt', label: 'Hangat Saat Mengisi Aki 12V', w: inst.lossBattW, wh: curH.lossBattWh, color: '#8b5cf6', desc: 'Hangat ringan alami saat aki sedang diisi', tip: 'Sekitar 12% dari listrik cas wajar berubah menjadi hangat ringan di aki.' },
+    { helpKey: 'en_waste_ups', label: 'Hangat Penaik Tegangan Baterai 5V', w: inst.lossUpsW, wh: curH.lossUpsWh, color: '#64748b', desc: 'Hangat wajar saat menaikkan daya baterai ke 5V', tip: 'Hangat ringan saat menaikkan tegangan baterai cadangan ke 5V.' }
   ], refWaste, isInst);
 
   const canvasWrap = document.getElementById('energyCanvasWrap');
@@ -3385,6 +3570,8 @@ function renderEnergyAnalytics() {
     if (canvasWrap) canvasWrap.style.display = 'block';
     drawEnergyDetailChart(series);
   }
+
+  renderSimpleEnergyGuide(view, pvOk, hLbl, isInst);
 }
 
 function getActiveRawRows() {
@@ -3528,6 +3715,56 @@ function wireCollapsibleAccordion(btnId, bodyId) {
 }
 wireCollapsibleAccordion('btnEnSimToggle', 'enSimBody');
 wireCollapsibleAccordion('btnEnLedgerToggle', 'enLedgerBody');
+{
+  const gBtn = document.getElementById('btnEnGuideToggle');
+  const gBody = document.getElementById('enGuideBody');
+  if (gBtn && gBody) {
+    gBtn.addEventListener('click', () => {
+      const nextOpen = gBody.hidden;
+      gBody.hidden = !nextOpen;
+      gBtn.setAttribute('aria-expanded', String(nextOpen));
+      if (nextOpen) {
+        lastEnGuideHtml = '';
+        renderSimpleEnergyGuide();
+      }
+    });
+  }
+  document.querySelectorAll('[data-wmchan]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextChan = btn.dataset.wmchan === 'load' ? 'load' : 'pv';
+      activeWattMeterChannel = nextChan;
+      document.querySelectorAll('[data-wmchan]').forEach((b) => {
+        const isAct = b.dataset.wmchan === activeWattMeterChannel;
+        b.classList.toggle('active', isAct);
+        b.setAttribute('aria-pressed', String(isAct));
+      });
+      renderWattMeterDisplays(lastRenderedStatus || latestInaCardStatus || {});
+    });
+  });
+
+  function cycleWattMeterQueueMode() {
+    const curPos = WM_QUEUE_MODES.indexOf(activeWattMeterQueueMode);
+    activeWattMeterQueueMode = WM_QUEUE_MODES[(curPos + 1) % WM_QUEUE_MODES.length];
+    if (activeWattMeterQueueMode === 'auto') activeWattMeterQueueIdx = 0;
+    renderWattMeterDisplays(lastRenderedStatus || latestInaCardStatus || {});
+  }
+  document.querySelectorAll('[data-wmqueue-btn]').forEach((cell) => {
+    cell.addEventListener('click', cycleWattMeterQueueMode);
+    cell.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        cycleWattMeterQueueMode();
+      }
+    });
+  });
+  if (!wmQueueTimerId) {
+    wmQueueTimerId = setInterval(() => {
+      if (activeWattMeterQueueMode !== 'auto') return;
+      activeWattMeterQueueIdx = (activeWattMeterQueueIdx + 1) % WM_QUEUE_ORDER.length;
+      renderWattMeterDisplays(lastRenderedStatus || latestInaCardStatus || {});
+    }, 2500);
+  }
+}
 
 document.querySelectorAll('[data-effmode]').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -3675,97 +3912,485 @@ setInterval(fetchServerEnergy, IS_LOCAL ? 2000 : 15000);
 // Collapsible Technical Accordion, and Plain-Indonesian Info Popovers.
 
 const INA_HELP_CATALOG = {
+  ldr_sensor: {
+    title: 'Sensor Cahaya Timur & Barat',
+    desc: 'Dua sensor cahaya (LDR) di sisi kiri dan kanan panel yang membandingkan mana sisi matahari yang lebih terang. Jika sisi Timur lebih terang, motor akan memiringkan panel ke Timur hingga kedua sensor seimbang.',
+    range: 'Normal: persentase naik mulus saat terkena cahaya terang, status NORMAL.'
+  },
+  ldr_voltage: {
+    title: 'Tegangan Sensor Cahaya (mV)',
+    desc: 'Besar tegangan listrik (milivolt) pada pin sensor cahaya (LDR) yang dibaca ESP32 antara 0 hingga 3300 mV. Makin terang cahaya, tegangannya makin berubah.',
+    range: 'Normal: 150 – 3100 mV.'
+  },
+  ldr_stability: {
+    title: 'Rentang Stabil Sensor (Min / Maks & SD)',
+    desc: 'Angka terendah dan tertinggi dalam beberapa detik terakhir beserta goyangannya (SD). Makin kecil SD, makin tenang dan bersih sinyal sensor.',
+    range: 'Stabil: SD di bawah 25.'
+  },
+  ldr_polarity: {
+    title: 'Respon Cahaya (Normal / Terbalik)',
+    desc: 'Menunjukkan apakah angka sensor naik saat terkena terang (Normal) atau turun saat terkena terang (Terbalik). Alat menyesuaikan otomatis agar panel selalu mengejar matahari.',
+    range: 'Normal: ADC naik saat terang.'
+  },
+  light_chart: {
+    title: 'Grafik Cahaya Live',
+    desc: 'Menampilkan pergerakan cahaya sisi Timur, sisi Barat, listrik yang masuk dari Panel Surya (W), dan ketepatan arah panel secara langsung dari waktu ke waktu. Klik tombol di atas grafik untuk menyalakan/mematikan garis tertentu.',
+    range: 'Normal siang hari: garis Timur dan Barat saling berdekatan karena panel mengikuti matahari.'
+  },
+  dev_summary: {
+    title: 'Kesehatan Perangkat ESP32',
+    desc: 'Ringkasan cepat kondisi otak alat (ESP32): suhu chip, kekuatan sinyal WiFi, lama menyala, kestabilan listrik 3.3V, jumlah gerak motor, dan waktu aktif mengikuti matahari.',
+    range: 'Sehat: suhu di bawah 55°C, Stabilitas Listrik "Aman" (0× drop).'
+  },
+  dev_temp: {
+    title: 'Suhu Chip ESP32 (°C)',
+    desc: 'Suhu internal prosesor utama ESP32 yang memantau sensor dan mengirim data dashboard.',
+    range: 'Normal: 32°C – 55°C.'
+  },
+  dev_wifi: {
+    title: 'Kekuatan Sinyal WiFi (dBm)',
+    desc: 'Kualitas sinyal WiFi antara ESP32 dan router. Semakin dekat ke 0 (misal -50 dBm), semakin kuat.',
+    range: 'Ideal: di atas -72 dBm.'
+  },
+  dev_uptime: {
+    title: 'Waktu Nyala & Mulai Ulang',
+    desc: 'Lama ESP32 hidup tanpa mati dan jumlah restart (Mulai #).',
+    range: 'Sehat: waktu nyala terus berjalan tanpa restart mendadak.'
+  },
+  dev_power: {
+    title: 'Stabilitas Listrik 3.3V',
+    desc: 'Memantau apakah tegangan 3.3V ESP32 tetap stabil atau sempat drop saat motor bergerak.',
+    range: 'Sehat: 0× drop dan penurunan di bawah 40 mV.'
+  },
+  dev_moves: {
+    title: 'Gerak Motor Penggerak',
+    desc: 'Total jumlah gerakan motor servo dan lama motor aktif menarik daya.',
+    range: 'Normal: bergerak halus mengikuti matahari tanpa bolak-balik.'
+  },
+  dev_track: {
+    title: 'Waktu Ikut Matahari',
+    desc: 'Total waktu panel aktif mengikuti matahari dibanding waktu diam (sudah pas) dan redup.',
+    range: 'Siang cerah normalnya banyak waktu di posisi Diam (pas).'
+  },
+  ups_state: {
+    title: 'Status Cas / Dipakai Baterai 5V',
+    desc: 'Menunjukkan apakah baterai cadangan 2×18650 sedang diisi (Cas USB 5V), penuh, atau sedang dipakai (Discharge) menopang ESP32.',
+    range: 'Colok charger USB 5V bila sisa turun di bawah 25%.'
+  },
+  ups_last_chg: {
+    title: 'Terakhir Cas & Terakhir Penuh',
+    desc: 'Waktu terakhir baterai cadangan 5V menerima pengisian daya dan terakhir penuh 100%.',
+    range: 'Isi ulang tiap 18–24 jam bila tanpa suplai USB permanen.'
+  },
+  ups_daily_used: {
+    title: 'Pemakaian Baterai 5V Hari Ini',
+    desc: 'Total mAh dan Wh yang sudah keluar dari baterai cadangan 5V hari ini untuk menyalakan ESP32 & sensor.',
+    range: 'Pemakaian 24 jam penuh ESP32 sekitar ~20.5 Wh.'
+  },
+  ups_chg_time: {
+    title: 'Lama Cas & Perkiraan Penuh',
+    desc: 'Durasi pengisian baterai cadangan 5V dan perkiraan jam tersisa hingga 100%.',
+    range: 'Cas dari 0% ke 100% sekitar 6–8 jam.'
+  },
+  ups_usage_rates: {
+    title: 'Energi Dipakai (Jam / Hari / Minggu)',
+    desc: 'Perkiraan pemakaian listrik baterai 5V per jam, per hari (24 jam), dan per minggu (7 hari).',
+    range: 'Stabil ~0.85 Wh/jam · ~20.5 Wh/hari · ~143 Wh/minggu.'
+  },
+  ups_chg_rates: {
+    title: 'Cas Masuk & Kebutuhan Cas per Hari',
+    desc: 'Total Wh cas masuk hari ini dibanding kebutuhan cas harian agar baterai cadangan 5V tidak habis.',
+    range: 'Kebutuhan cas ~24.1 Wh/hari (~169 Wh/minggu).'
+  },
+  servo_ctrl: {
+    title: 'Penggerak Panel (Motor Servo)',
+    desc: 'Mengatur kemiringan panel surya antara batas Timur dan Barat. Gunakan mode Otomatis untuk mengikuti cahaya, Ikut Jam saat banyak awan, Gabungan untuk hasil paling stabil, atau Manual untuk uji gerak. Buka "Pengaturan Lanjutan" untuk mengatur batas aman, geser sudut, dan jadwal terbit/terbenam.',
+    range: 'Rentang aman bawaan: 15° (Timur) sampai 165° (Barat), 90° = posisi datar tengah.'
+  },
+  diag_status: {
+    title: 'Status & Diagnosis Alat',
+    desc: 'Memeriksa kondisi sensor, arah gerak motor, dan listrik secara otomatis. Jika ada kabel lepas, arah motor terbalik, atau listrik sempat drop, penjelasannya langsung muncul di sini beserta langkah perbaikannya.',
+    range: 'Sehat: status "Semua Normal" dan kondisi cahaya "Seimbang" atau "Mengikuti".'
+  },
+  cal_quick: {
+    title: 'Uji & Kalibrasi Cepat',
+    desc: 'Gunakan "Tes Terpandu" untuk mengecek kedua sensor cahaya langkah demi langkah, atau tekan "Set Gelap 0%" saat sensor ditutup dan "Set Terang 100%" saat terkena cahaya terang agar pembacaan akurat sesuai kondisi ruangan/lapangan.',
+    range: 'Cukup dilakukan sekali saat pemasangan baru atau pindah lokasi.'
+  },
+  dbg_tools: {
+    title: 'Alat Ekspor & Uji Mandiri',
+    desc: 'Salin laporan lengkap untuk dibagikan saat mengecek masalah, unduh tabel Excel (CSV) untuk laporan, atau jalankan Tes Mandiri 8 Titik guna memeriksa seluruh sensor dan koneksi secara otomatis.',
+    range: 'Aman dijalankan kapan saja tanpa mengubah setelan kalibrasi.'
+  },
+  dbg_terminal: {
+    title: 'Catatan Sistem & Perintah Langsung',
+    desc: 'Menampilkan rekaman pesan langsung dari otak alat (ESP32) secara berurutan. Kamu bisa menyaring berdasarkan tingkat kepentingan atau mengirim perintah singkat lewat kotak di bagian bawah.',
+    range: 'Normal: sisa memori ESP32 stabil di atas 120 KB dan tanpa pesan Error berulang.'
+  },
+  chk_readiness: {
+    title: 'Checklist Kesiapan Alat (7 Titik)',
+    desc: 'Daftar periksa otomatis yang memastikan kabel USB, kestabilan listrik, versi program, kedua sensor cahaya, motor penggerak, dan jam alat semuanya siap sebelum alat dipakai di luar ruangan.',
+    range: 'Target siap lapangan: minimal 6–7 titik berstatus hijau (Aman/Normal).'
+  },
+  chk_matrix: {
+    title: 'Tabel Pembacaan Sensor Cahaya',
+    desc: 'Membandingkan angka mentah, tegangan (mV), persentase cahaya, kestabilan sinyal, dan rentang kalibrasi antara sensor sisi Timur dan Barat secara berdampingan.',
+    range: 'Sehat: tegangan 150–3100 mV, kestabilan sinyal < 25, dan kondisi OK.'
+  },
+  chk_hardware: {
+    title: 'Info Perangkat & Jalur Kabel (Pin ESP32)',
+    desc: 'Panduan cepat pin yang terpasang di alat asli sesuai tampilan 3D: jam RTC (0x68), sensor daya beban INA #1 (0x40), dan sensor daya panel INA #2 (0x41, pad A0 disambung) berbagi jalur I2C bersama di Pin 21 (SDA) dan Pin 22 (SCL), dengan jalur cadangan opsional Pin 25/26.',
+    range: 'Pastikan kabel minus (GND) keempat bagian terhubung bersama dan Error I2C = 0.'
+  },
+  rig3d_hud: {
+    title: 'Data Langsung di Tampilan 3D',
+    desc: 'Sudut panel, persentase cahaya Timur/Barat, daya masuk Panel Surya, dan Total Pemakaian Alat (+ESP32) diambil dari sumber hitung yang sama dengan Tab 1 dan Tab 2.',
+    range: 'Klik komponen atau kabel mana saja di 3D untuk melihat jalur sambungannya.'
+  },
+  servo_target_range: {
+    title: 'Target Sudut & Batas Aman Motor',
+    desc: 'Target adalah sudut tujuan yang sedang dituju panel, sedangkan Batas Aman membatasi gerakan Timur–Barat agar panel tidak menabrak rangka atau menarik kabel.',
+    range: 'Bawaan aman: 15° – 165° (90° = datar tepat ke atas).'
+  },
+  servo_motion: {
+    title: 'Status Gerak & Selisih Cahaya (%)',
+    desc: 'Menunjukkan apakah panel sedang diam karena cahaya sudah seimbang (selisih dalam ±5%) atau sedang memutar mengejar sisi yang lebih terang.',
+    range: 'Ideal saat matahari pas: selisih -5% sampai +5%.'
+  },
+  servo_light_vec: {
+    title: 'Arah & Intensitas Cahaya (Lux & W/m²)',
+    desc: 'Memperkirakan arah datang cahaya utama, tingkat terang (Lux), dan intensitas energi surya (W/m²) dari sensor cahaya Timur & Barat.',
+    range: 'Berawan: 10.000–35.000 lux · Terik langsung: > 50.000 lux.'
+  },
+  servo_clock_sched: {
+    title: 'Target Jadwal Jam Matahari',
+    desc: 'Sudut acuan panel berdasarkan jam real-time dari Terbit sampai Terbenam, atau sudut Parkir Malam saat di luar jadwal siang.',
+    range: 'Pastikan jam WIB sesuai agar jadwal matahari tepat.'
+  },
+  servo_modes: {
+    title: 'Mode Operasi Penggerak & Tombol Hentikan',
+    desc: 'Otomatis ikut sensor cahaya, Ikut Jam ikut jadwal matahari, Gabungan menggabungkan keduanya, Manual diatur lewat slider, dan Hentikan langsung mengunci motor.',
+    range: 'Rekomendasi harian: Gabungan atau Otomatis.'
+  },
+  servo_astro: {
+    title: 'Posisi Matahari & Ketepatan Arah Panel',
+    desc: 'Menampilkan tinggi matahari di atas cakrawala, arah (azimut), serta ketepatan persentase cahaya matahari yang tertangkap lurus oleh panel.',
+    range: 'Sangat baik di siang hari: Ketepatan di atas 95%.'
+  },
+  servo_adv_state: {
+    title: 'Trim, Arah Motor & Status Motor',
+    desc: 'Trim adalah koreksi geser halus dudukan servo, Arah Motor mengatur arah putar Normal/Dibalik, dan Status Motor menunjukkan motor Aktif atau Siaga hemat daya.',
+    range: 'Normal saat panel diam: Status Motor = Siaga.'
+  },
+  servo_limits: {
+    title: 'Tombol Posisi & Batas Aman Rangka',
+    desc: 'Atur posisi cepat (Ke Tengah, Parkir Malam), simpan pagar sudut Timur/Barat & sudut parkir ke memori ESP32, atau balik arah putar jika terbalik.',
+    range: 'Uji pelan di mode Manual sebelum menyimpan batas.'
+  },
+  servo_trim_cal: {
+    title: 'Kalibrasi Halus Sudut (Trim & Reset)',
+    desc: 'Luruskan posisi datar 90° secara elektronik lewat Geser -2°/+2° atau Set Tengah tanpa membongkar horn servo, serta reset trim/batas ke bawaan.',
+    range: 'Ideal: Trim antara -15° sampai +15°.'
+  },
+  servo_schedule_geo: {
+    title: 'Jadwal Matahari, Koreksi, Langkah & Lokasi',
+    desc: 'Atur jam Terbit/Terbenam, batas Koreksi sensor di mode Gabungan, Langkah minimal hemat aki, dan koordinat Lintang/Bujur lalu klik Simpan Jadwal.',
+    range: 'Standar Jakarta (WIB): 06:00–18:00, Koreksi ±15°, Langkah 4°, (-6.20, 106.82).'
+  },
+  watt_meter: {
+    title: 'Watt Meter Aktual (Spek Alat Fisik 0–60V 100A)',
+    desc: 'Bagian atas menampilkan Arus (A) & Tegangan (V), kanan bawah Daya sesaat (W). Khusus kiri bawah (Data Queue) di alat fisik berputar otomatis tiap ~2 detik menampilkan 5 nilai selama durasi menyala (bukan per hari): Ah (total arus × durasi), Wh (total energi), Ap (arus puncak), Vm (tegangan terendah), dan Wp (daya puncak).',
+    range: 'Kenapa alat fisik sering reset ke 0? Karena tidak punya RTC/memori dan mengambil daya dari SOURCE (min ~4.8V). Klik kotak kiri bawah untuk mengunci Ah/Wh/Ap/Vm/Wp.'
+  },
   status: {
-    title: 'Status Kelistrikan & Sensor INA219',
-    desc: 'Menampilkan kondisi listrik utama alat secara langsung. Sensor INA219 (0x40) mengukur daya dari Aki 12V ke penggerak servo, sedangkan sensor PV (0x41) bersifat opsional untuk mengukur panel surya secara langsung (bila belum terpasang, daya surya diperkirakan dari intensitas cahaya matahari).',
-    range: 'Normal: Cas Surya / Penuh (Float) / Normal (Beban Aki).'
+    title: 'Status Listrik & Sensor Utama',
+    desc: 'Menampilkan kondisi listrik alat saat ini. Sensor beban mengukur listrik dari Aki 12V ke motor penggerak, sedangkan sensor panel mengukur langsung listrik masuk dari panel surya.',
+    range: 'Normal siang hari: Cas Surya atau Aki Penuh. Malam hari: Pakai Aki.'
   },
   aki: {
-    title: 'Kapasitas & Tegangan Aki 12V',
-    desc: 'Persentase sisa tenaga di aki utama 12V VRLA (22 Ah) yang menggerakkan motor servo panel surya, beserta perkiraan berapa lama lagi aki bisa bertahan pada pemakaian saat ini.',
-    range: 'Normal: 12.0 V – 13.8 V (Aman > 50%). Waspada di bawah 11.8 V (< 25%).'
+    title: 'Sisa Tenaga & Tegangan Aki 12V',
+    desc: 'Persentase sisa tenaga di aki utama 12V yang menggerakkan motor panel surya, beserta perkiraan berapa lama lagi aki bisa bertahan pada pemakaian saat ini.',
+    range: 'Normal: 12.0 V – 13.8 V (Aman di atas 50%). Waspada jika di bawah 11.8 V.'
   },
   pv: {
-    title: 'Daya Panel Surya (PV)',
-    desc: 'Jumlah listrik (Watt) yang sedang dihasilkan panel surya detik ini dan total panen energi sepanjang hari ini (Wh). Semakin cerah matahari dan tepat arah panel, angka ini semakin tinggi.',
-    range: 'Normal siang cerah: 5 W – 20 W · Mendung: 1 W – 5 W · Malam: 0 W.'
+    title: 'Listrik Masuk dari Panel Surya',
+    desc: 'Jumlah tenaga listrik (Watt) yang sedang dihasilkan panel surya detik ini dan total tenaga terkumpul hari ini (Wh). Semakin cerah matahari dan pas arah panel, angkanya semakin besar.',
+    range: 'Siang cerah: 5 W – 20 W · Mendung: 1 W – 5 W · Malam: 0 W.'
   },
   load: {
-    title: 'Beban Alat 12V (Servo & Regulator)',
-    desc: 'Listrik (Watt & mA) yang sedang dipakai oleh motor penggerak panel (servo ~6.5V via penurun tegangan XL4015 #1). Angka akan naik sesaat ketika panel bergerak mengikuti matahari, lalu turun saat diam.',
-    range: 'Normal diam (standby): 0.2 W – 1.2 W · Saat servo bergerak: 2 W – 8 W.'
+    title: 'Listrik Dipakai Alat 12V (Motor Penggerak)',
+    desc: 'Listrik (Watt & mA) yang sedang dipakai oleh motor penggerak panel. Angka akan naik sebentar saat panel bergerak mengikuti matahari, lalu turun kembali saat diam.',
+    range: 'Saat diam: 0.2 W – 1.2 W · Saat motor bergerak: 2 W – 8 W.'
   },
   net: {
-    title: 'Neraca Energi Hari Ini',
-    desc: 'Selisih antara total listrik yang dipanen panel surya hari ini dikurangi total listrik yang dipakai alat. Tanda plus (+) berarti surplus dan aki untung energi; tanda minus (−) berarti alat lebih banyak memakai simpanan aki.',
-    range: 'Sehat / Mandiri energi: positif (+ Wh) dan status SEDANG CAS saat siang.'
+    title: 'Selisih Listrik Hari Ini (Masuk − Pakai)',
+    desc: 'Selisih antara total listrik yang masuk dari panel surya hari ini dikurangi total listrik yang dipakai alat. Tanda plus (+) berarti untung (aki terisi); tanda minus (−) berarti alat lebih banyak mengambil tenaga aki.',
+    range: 'Sehat di siang hari: angka positif (+ Wh) dan aki sedang terisi.'
   },
   chart: {
-    title: 'Cara Membaca Grafik Daya (W)',
-    desc: 'Area kuning menunjukkan listrik masuk dari Panel Surya, sedangkan area biru menunjukkan pemakaian alat 12V. Jika garis kuning berada di atas biru, listrik sedang surplus dan mengisi aki. Arahkan kursor, sentuh grafik, atau tekan panah kiri/kanan untuk memeriksa angka tepat di setiap detik.',
-    range: 'Ideal siang hari: kurva kuning (PV) konsisten di atas kurva biru (Beban).'
+    title: 'Cara Membaca Grafik Listrik (W)',
+    desc: 'Area kuning menunjukkan listrik masuk dari Panel Surya, sedangkan area biru menunjukkan listrik yang dipakai alat. Jika kuning lebih tinggi dari biru, listrik sedang surplus dan mengisi aki. Arahkan kursor atau sentuh grafik untuk melihat angka tiap detik.',
+    range: 'Ideal siang hari: grafik kuning konsisten di atas grafik biru.'
   },
   car: {
-    title: 'Efisiensi Pengisian Aki (CAR) & Detail Aki',
-    desc: 'CAR mengukur seberapa efektif energi dari panel surya benar-benar tersimpan ke dalam aki berdasarkan kenaikan tegangan (Delta Voltase / ΔV). Di sini juga tampil arus puncak, tegangan shunt, dan sisa energi yang dibutuhkan sampai aki 100% penuh.',
-    range: 'CAR Optimal: > 80% · Sedang: 50% – 80% · Rendah: < 50%.'
+    title: 'Detail Pengisian & Kondisi Aki',
+    desc: 'Menunjukkan seberapa baik tenaga dari panel surya tersimpan ke dalam aki berdasarkan kenaikan tegangan aki, arus tertinggi yang tercatat, serta sisa tenaga yang dibutuhkan agar aki penuh.',
+    range: 'Pengisian baik: di atas 80% · Sedang: 50% – 80%.'
   },
   tracking: {
-    title: 'Sensor PV 0x41 & Efisiensi Tracking Optik',
-    desc: 'Efisiensi Tracking (% cos) menunjukkan seberapa tegak lurus panel menghadap matahari (AOI = sudut kemiringan cahaya). Semakin mendekati 100% (AOI mendekati 0°), semakin maksimal cahaya matahari yang tertangkap panel.',
-    range: 'Tracking sangat baik: 90% – 100% cos (AOI < 25°).'
+    title: 'Ketepatan Arah Panel ke Matahari',
+    desc: 'Menunjukkan seberapa pas permukaan panel menghadap arah cahaya matahari. Semakin mendekati 100%, semakin banyak cahaya matahari yang bisa diubah menjadi listrik.',
+    range: 'Arah sangat baik: 90% – 100%.'
   },
   ups: {
-    title: 'Baterai UPS 5V (Otak Alat ESP32)',
-    desc: 'Sisa baterai 2×18650 (4400 mAh) yang khusus menyalakan ESP32, WiFi, dan sensor agar alat tetap online walaupun aki 12V sedang dimatikan. Jika kabel pembagi tegangan 10kΩ/10kΩ terpasang di GPIO32 & GPIO33 (sesuai Rendering 3D Tahap c6), voltase baterai & cas USB-C terbaca otomatis; bila belum dipasang, sistem memakai estimasi arus (~145 mA).',
-    range: 'Aman: > 30% (> 3.55 V / > 5 jam). Penuh: ~4.15–4.20 V.'
+    title: 'Baterai Cadangan 5V (Otak ESP32)',
+    desc: 'Sisa baterai cadangan 2×18650 yang khusus menyalakan ESP32, WiFi, dan sensor supaya alat tetap online meskipun aki 12V sedang dimatikan.',
+    range: 'Aman: di atas 30% (lebih dari 5 jam). Penuh: sekitar 4.15–4.20 V.'
   },
   en_overview: {
-    title: 'Ringkasan Energi & Efisiensi Panel',
-    desc: 'Membandingkan total listrik yang dipanen panel surya terhadap seluruh listrik yang dipakai motor servo, otak ESP32, dan sensor pada rentang waktu yang dipilih.',
-    range: 'Mandiri energi: rasio Panen vs Beban ≥ 100% di siang hari.'
+    title: 'Ringkasan Listrik Masuk & Pemakaian Alat',
+    desc: 'Membandingkan listrik yang masuk dari panel surya dengan seluruh listrik yang dipakai motor penggerak, ESP32, dan sensor pada rentang waktu yang dipilih. Data riwayat tersimpan otomatis ke database.',
+    range: 'Mandiri listrik: Masuk vs Pakai minimal 100% di siang hari.'
   },
   en_ratio: {
-    title: 'Rasio Panen PV vs Beban Alat',
-    desc: 'Rumus: (Listrik Panen Panel ÷ Total Beban Alat) × 100%. Garis tengah bar menandakan 100% (pas). Di atas 100% berarti surplus dan sisa listrik bisa disimpan ke aki 12V.',
-    range: 'Sehat Surplus: ≥ 125% · Seimbang: 95% – 124% · Defisit: < 95%.'
+    title: 'Perbandingan Masuk vs Pakai',
+    desc: 'Rumus: (Listrik Masuk Panel dibagi Total Listrik Dipakai) × 100%. Garis tengah 100% artinya pas. Di atas 100% berarti listrik lebih banyak masuk daripada dipakai, sehingga sisanya mengisi aki.',
+    range: 'Surplus sehat: ≥ 125% · Pas: 95% – 124% · Kurang: < 95%.'
   },
   en_pv: {
-    title: 'Energi Terpanen (Panel PV)',
-    desc: 'Jumlah listrik yang masuk dari panel surya. Jika sensor INA219 (0x41) terpasang, angka diukur langsung dari kabel panel; jika belum, diperkirakan dari intensitas cahaya matahari (lux) & sudut panel.',
-    range: 'Siang cerah: 4 – 18 Wh/jam (tergantung cuaca & sudut matahari).'
+    title: 'Listrik dari Panel Surya',
+    desc: 'Pada pilihan "Saat Ini", angka tampil dalam Watt (W) seperti layar Watt Meter fisik. Pada pilihan 1 Menit hingga 1 Bulan, angka dijumlahkan tiap detik menjadi Watt-jam (Wh) dan disimpan otomatis.',
+    range: 'Siang cerah: sekitar 4 – 18 W (atau 4 – 18 Wh setiap 1 jam).'
   },
   en_load: {
-    title: 'Total Konsumsi Beban Alat',
-    desc: 'Gabungan pemakaian listrik dari motor penggerak panel (servo MG996R + standby regulator ~6.5V), otak mikrokontroler ESP32 + WiFi, serta sensor LDR timur/barat, RTC, dan dual INA219.',
-    range: 'Normal operasional: ~1.1 – 2.2 Wh/jam (stabil & hemat daya).'
+    title: 'Total Listrik Dipakai Alat',
+    desc: 'Gabungan pemakaian listrik dari motor penggerak panel, otak alat ESP32 + WiFi, serta sensor cahaya dan jam. Diambil dari sensor beban alat ditambah perkiraan pemakaian ESP32.',
+    range: 'Pemakaian normal: sekitar 1.1 – 2.2 W (hemat listrik).'
   },
   en_conv: {
-    title: 'Efisiensi Konversi Perangkat Keras',
-    desc: 'Persentase energi yang benar-benar berguna (dipakai alat + tersimpan bersih di aki) dibandingkan total susut akibat sudut matahari (AOI) dan panas wajar konverter listrik.',
-    range: 'Baik: 65% – 85%. Menurun jika panel sering miring jauh dari matahari.'
+    title: 'Efisiensi Pemakaian Listrik',
+    desc: 'Persentase listrik dari panel yang benar-benar bermanfaat (dipakai alat dan masuk ke aki) dibandingkan total listrik yang hilang karena arah panel miring atau panas wajar rangkaian.',
+    range: 'Baik: 65% – 85%. Menurun bila panel belum menghadap tepat ke matahari.'
   },
   en_chart: {
-    title: 'Cara Membaca Grafik Aliran Energi',
-    desc: 'Gunakan tombol mode di kanan untuk melihat Ringkasan, rincian Per Komponen, aliran Aki & Panel, Energi Hilang, atau Raw Data mentah. Arahkan kursor, sentuh batang grafik, atau tekan panah kiri/kanan untuk memeriksa nilai detail tiap waktu.',
-    range: 'Klik batang grafik untuk mengunci (pin) angka inspeksi.'
+    title: 'Cara Membaca Grafik Listrik',
+    desc: 'Gunakan tombol mode di kanan untuk melihat Ringkasan, rincian Per Bagian, aliran Aki & Panel, Listrik Hilang, atau Data Sensor. Arahkan kursor atau sentuh grafik untuk melihat angka detailnya.',
+    range: 'Klik batang grafik untuk mengunci angka yang sedang dilihat.'
   },
   en_sim: {
-    title: 'Simulasi Hitung Manual & Proyeksi Tarif',
-    desc: 'Pilih "Coba Hitung" untuk memasukkan angka uji coba (skenario mendung, tambah beban, atau ganti panel) tanpa mengubah data sensor asli. Di bawahnya tampil proyeksi rata-rata per jam, hari, minggu, dan bulan.',
-    range: 'Proyeksi harian memakai asumsi ~10 jam matahari efektif per hari.'
+    title: 'Coba Hitung Manual & Perkiraan Pemakaian',
+    desc: 'Pilih "Coba Hitung" untuk mencoba angka simulasi (misalnya cuaca mendung atau menambah beban) tanpa mengubah data sensor asli. Di bawahnya tampil perkiraan per jam, hari, minggu, dan bulan.',
+    range: 'Perkiraan harian memakai patokan sekitar 10 jam matahari efektif per hari.'
   },
   en_ledger: {
-    title: 'Rincian Aliran Komponen & Energi Hilang',
-    desc: 'Kolom kiri merinci ke mana listrik mengalir di tiap bagian alat. Kolom kanan menjelaskan energi yang hilang karena sudut kemiringan matahari maupun panas wajar penurun/penguat tegangan.',
-    range: 'Panas konverter 10–15% adalah hal normal pada elektronika daya.'
+    title: 'Rincian Pemakaian Bagian Alat & Listrik Hilang',
+    desc: 'Kolom kiri merinci ke mana listrik dipakai di tiap bagian alat. Kolom kanan menjelaskan listrik yang hilang karena arah panel sedikit miring atau berubah jadi panas wajar pada rangkaian.',
+    range: 'Panas wajar rangkaian sekitar 10–15% adalah hal normal.'
+  },
+  en_comp_ledger: {
+    title: 'Aliran Listrik & Pemakaian Alat',
+    desc: 'Merinci sumber listrik masuk dari panel surya, pemakaian tiap bagian alat (motor, siaga 12V, ESP32, sensor), serta aliran mengisi atau menarik dari Aki 12V dan Baterai 5V.',
+    range: 'Saat siang cerah, listrik masuk panel idealnya lebih besar dari total pemakaian alat.'
+  },
+  en_waste_ledger: {
+    title: 'Listrik yang Hilang / Hangat',
+    desc: 'Memecah energi yang tidak jadi kerja berguna: karena sudut panel masih miring terhadap matahari dan panas wajar di penurun tegangan 12V→6V, pengatur cas, pengisian aki, dan konverter baterai 5V.',
+    range: 'Panas wajar komponen elektronik biasanya sekitar 10–20% dari daya yang lewat.'
+  },
+  en_mode_flow: {
+    title: 'Tab Ringkasan (Aliran Listrik)',
+    desc: 'Menampilkan gambaran besar 4 garis utama sekaligus: listrik masuk Panel Surya, total pemakaian semua alat, aliran Aki 12V (positif mengisi / negatif dipakai), dan total listrik hilang.',
+    range: 'Bagus: garis kuning (Panel) berada di atas garis biru (Alat) sehingga aki terisi.'
+  },
+  en_mode_components: {
+    title: 'Tab Per Bagian (Rincian Pemakaian)',
+    desc: 'Memecah beban alat menjadi 4 bagian terpisah: gerak Motor Servo, siaga jalur 12V, otak ESP32 + WiFi, dan sensor kecil agar mudah melihat bagian mana yang paling boros.',
+    range: 'Normal: motor hanya melonjak sebentar saat menggeser panel, selebihnya datar.'
+  },
+  en_mode_battery: {
+    title: 'Tab Aki & Panel (Tabungan Listrik)',
+    desc: 'Fokus memantau kesehatan tabungan listrik: persentase isi Aki 12V dan Baterai Cadangan 5V dibandingkan dengan daya masuk panel surya sepanjang waktu.',
+    range: 'Aman: Aki 12V terjaga di atas 50% dan tren naik selama siang hari.'
+  },
+  en_mode_waste: {
+    title: 'Tab Listrik Hilang (Panas & Sudut)',
+    desc: 'Grafik tumpuk yang memisahkan 5 penyebab hilangnya listrik: sudut panel meleset, panas penurun tegangan 12V→6V, pengatur cas, efisiensi kimia aki, dan konverter baterai 5V.',
+    range: 'Jika lapisan kuning (Sudut Miring) paling tebal, cek arah servo atau kalibrasi sensor cahaya.'
+  },
+  en_mode_raw: {
+    title: 'Tab Data Mentah Sensor',
+    desc: 'Tabel angka asli langsung dari chip ESP32 dan sensor daya (ADC LDR1/LDR2, mV, tegangan Aki 12V, shunt arus, drop 3.3V, dan sudut panel) yang bisa diunduh sebagai CSV.',
+    range: 'Normal: tegangan 3.3V stabil dan sensor cahaya tidak mentok di 0 atau 4095.'
   },
   en_raw: {
-    title: 'Tabel Data Mentah (Raw ADC & Tegangan)',
-    desc: 'Menampilkan angka mentah langsung dari chip ESP32 (ADC 12-bit 0–4095), tegangan pin (mV), tegangan shunt INA219, dan drop rel 3.3V (sag) untuk verifikasi akurasi wiring & sensor.',
-    range: 'Normal: Rel 3.3V ~3300 mV (Sag < 40 mV), ADC LDR tidak mentok 0/4095.'
+    title: 'Tabel Data Sensor Mentah',
+    desc: 'Menampilkan angka asli langsung dari pembacaan chip ESP32 dan sensor listrik untuk mengecek apakah kabel dan sensor bekerja dengan normal.',
+    range: 'Normal: tegangan 3.3V stabil dan sensor cahaya tidak mentok di 0 atau 4095.'
   }
 };
+
+let latestInaCardStatus = null;
+let lastInaGuideHtml = '';
+
+function escInaHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getInaLaymanData(status, includeEnergyCtx = false) {
+  if (!window.SolarEnergyMath || typeof window.SolarEnergyMath.buildInaLaymanExplanations !== 'function') {
+    return null;
+  }
+  const st = status || latestInaCardStatus || lastRenderedStatus || {};
+  let energyCtx = null;
+  if (includeEnergyCtx && typeof getMergedEnergyView === 'function') {
+    try {
+      const view = getMergedEnergyView();
+      const hLabelMap = {
+        '1s': 'Saat Ini (Live)',
+        '1m': '1 Menit Terakhir',
+        '1h': '1 Jam Terakhir',
+        '24h': 'Hari Ini (24 Jam)',
+        '7d': '1 Minggu (7 Hari)',
+        '30d': '1 Bulan (30 Hari)'
+      };
+      const pvOk = (st && st.pv && typeof st.pv.ok === 'boolean')
+        ? st.pv.ok
+        : !!(serverEnergyReport?.pvOk || serverEnergyReport?.source === 'INA219_0x41');
+      energyCtx = {
+        inst: view.inst,
+        curH: (view.horizons && view.horizons[activeEnergyHorizon]) || view.horizons?.['1h'],
+        rates: view.rates,
+        horizonLabel: hLabelMap[activeEnergyHorizon] || '1 Jam Terakhir',
+        isInstant: activeEnergyHorizon === '1s',
+        pvOk
+      };
+    } catch {}
+  }
+  return window.SolarEnergyMath.buildInaLaymanExplanations(st, energyCtx);
+}
+
+function renderInaLaymanGuideGrid(status) {
+  const data = getInaLaymanData(status);
+  if (!data) return;
+  setTxt('inaGuidePreview', data.previewBadge);
+  const body = document.getElementById('inaGuideBody');
+  const grid = document.getElementById('inaGuideGrid');
+  if (!grid || (body && body.hidden)) return;
+  const html = data.items.map((item) => {
+    const srcCls = item.sourceKind === 'measured'
+      ? 'is-measured'
+      : (item.sourceKind === 'estimated' ? 'is-estimated' : 'is-offline');
+    return [
+      `<article class="ina-guide-item" role="listitem">`,
+      `  <div class="ina-guide-item-head">`,
+      `    <h3 class="ina-guide-item-title">${escInaHtml(item.title)}</h3>`,
+      `    <span class="ina-guide-src mono ${srcCls}">${escInaHtml(item.sourceTag)}</span>`,
+      `  </div>`,
+      `  <div class="ina-guide-row"><span class="ina-guide-k">Dari Mana Asalnya</span><span>${escInaHtml(item.origin)}</span></div>`,
+      `  <div class="ina-guide-row"><span class="ina-guide-k">Perumpamaan Gampang</span><span>${escInaHtml(item.analogy)}</span></div>`,
+      `  <div class="ina-guide-formula"><span class="ina-guide-k" style="display:block;margin-bottom:2px">Cara Hitungnya</span><span>${escInaHtml(item.formula)}</span></div>`,
+      `  <div class="ina-guide-live"><span class="ina-guide-live-lbl">Hitungan Detik Ini</span><span class="mono">${escInaHtml(item.liveCalc)}</span></div>`,
+      `  <div class="ina-guide-range"><strong>Patokan Normal:</strong> ${escInaHtml(item.normalRange)}</div>`,
+      `</article>`
+    ].join('');
+  }).join('');
+  if (html !== lastInaGuideHtml) {
+    lastInaGuideHtml = html;
+    grid.innerHTML = html;
+  }
+}
+
+let lastEnGuideHtml = '';
+
+function renderWattMeterDisplays(status) {
+  if (!window.SolarEnergyMath || typeof window.SolarEnergyMath.computeWattMeterReadout !== 'function') return;
+  const st = status || lastRenderedStatus || latestInaCardStatus || {};
+  const wm = window.SolarEnergyMath.computeWattMeterReadout(st, activeWattMeterChannel);
+  const qKey = activeWattMeterQueueMode === 'auto'
+    ? WM_QUEUE_ORDER[activeWattMeterQueueIdx % WM_QUEUE_ORDER.length]
+    : activeWattMeterQueueMode;
+  const qItem = (wm.queue && wm.queue[qKey]) || { text: wm.whText, label: 'Energi Sesi (Wh)' };
+  const qLbl = activeWattMeterQueueMode === 'auto'
+    ? `${qItem.label} ↻`
+    : `${qItem.label} · Kunci`;
+  for (const pfx of ['wm1', 'wm2']) {
+    setTxt(`${pfx}Amps`, wm.ampsText);
+    setTxt(`${pfx}Volts`, wm.voltsText);
+    setTxt(`${pfx}Wh`, qItem.text);
+    setTxt(`${pfx}QueueLbl`, qLbl);
+    setTxt(`${pfx}Watts`, wm.wattsText);
+    setTxt(`${pfx}Status`, `${wm.channelLabel} · ${wm.statusText}`);
+    setTxt(`${pfx}Peak`, wm.peakText);
+  }
+}
+
+function renderSimpleEnergyGuide(viewOpt, pvOkOpt, hLblOpt, isInstOpt) {
+  if (!window.SolarEnergyMath || typeof window.SolarEnergyMath.buildSimpleEnergyGuide !== 'function') return;
+  const st = lastRenderedStatus || latestInaCardStatus || {};
+  const view = viewOpt || (typeof getMergedEnergyView === 'function' ? getMergedEnergyView() : null);
+  const hLabelMap = {
+    '1s': 'Saat Ini (Live)',
+    '1m': '1 Menit Terakhir',
+    '1h': '1 Jam Terakhir',
+    '24h': 'Hari Ini (24 Jam)',
+    '7d': '1 Minggu (7 Hari)',
+    '30d': '1 Bulan (30 Hari)'
+  };
+  const pvOk = (typeof pvOkOpt === 'boolean')
+    ? pvOkOpt
+    : ((st && st.pv && typeof st.pv.ok === 'boolean')
+      ? st.pv.ok
+      : !!(serverEnergyReport?.pvOk || serverEnergyReport?.source === 'INA219_0x41'));
+  const energyCtx = view ? {
+    inst: view.inst,
+    curH: (view.horizons && view.horizons[activeEnergyHorizon]) || view.horizons?.['1h'],
+    rates: view.rates,
+    horizonLabel: hLblOpt || hLabelMap[activeEnergyHorizon] || 'Saat Ini (Live)',
+    isInstant: (typeof isInstOpt === 'boolean') ? isInstOpt : (activeEnergyHorizon === '1s'),
+    pvOk
+  } : null;
+
+  const guide = window.SolarEnergyMath.buildSimpleEnergyGuide(st, energyCtx);
+  setTxt('enGuidePreview', guide.previewBadge);
+
+  const body = document.getElementById('enGuideBody');
+  const container = document.getElementById('enGuideContent');
+  if (!container || (body && body.hidden)) return;
+
+  const html = `<div class="ina-guide-grid" role="list">` + guide.cards.map((item) => {
+    const srcCls = item.sourceKind === 'measured'
+      ? 'is-measured'
+      : (item.sourceKind === 'estimated' ? 'is-estimated' : 'is-offline');
+    return [
+      `<article class="ina-guide-item" role="listitem">`,
+      `  <div class="ina-guide-item-head">`,
+      `    <h3 class="ina-guide-item-title">${escInaHtml(item.title)}</h3>`,
+      `    <span class="ina-guide-src mono ${srcCls}">${escInaHtml(item.sourceTag)}</span>`,
+      `  </div>`,
+      `  <div class="ina-guide-row"><span class="ina-guide-k">Dari Mana Asalnya</span><span>${escInaHtml(item.origin)}</span></div>`,
+      `  <div class="ina-guide-row"><span class="ina-guide-k">Perumpamaan Gampang</span><span>${escInaHtml(item.analogy)}</span></div>`,
+      `  <div class="ina-guide-formula"><span class="ina-guide-k" style="display:block;margin-bottom:2px">Cara Hitungnya</span><span>${escInaHtml(item.formula)}</span></div>`,
+      `  <div class="ina-guide-live"><span class="ina-guide-live-lbl">Hitungan Sekarang (${escInaHtml(guide.horizonLabel)})</span><span class="mono">${escInaHtml(item.liveCalc)}</span></div>`,
+      `  <div class="ina-guide-range"><strong>Catatan:</strong> ${escInaHtml(item.normalRange)}</div>`,
+      `</article>`
+    ].join('');
+  }).join('') + `</div>`;
+
+  if (html !== lastEnGuideHtml) {
+    lastEnGuideHtml = html;
+    container.innerHTML = html;
+  }
+}
+
+function updateInaLaymanGuide(status) {
+  latestInaCardStatus = status || latestInaCardStatus;
+  renderInaLaymanGuideGrid(latestInaCardStatus);
+}
 
 function updateInaVerdictBanner(tone, msg) {
   const banner = document.getElementById('inaVerdictBanner');
@@ -4141,7 +4766,34 @@ function initInaPowerCardInteractions() {
     });
   }
 
-  // 4. Unified Accessible Plain-Indonesian Info Popover (Zero Viewport Clipping)
+  // 3b. Collapsible Layman Data Provenance & Live Formula Guide inside #inaPowerCard
+  const guideBtn = document.getElementById('btnInaGuideToggle');
+  const guideBody = document.getElementById('inaGuideBody');
+  if (guideBtn && guideBody) {
+    guideBtn.addEventListener('click', () => {
+      const nextOpen = guideBody.hidden;
+      guideBody.hidden = !nextOpen;
+      guideBtn.setAttribute('aria-expanded', String(nextOpen));
+      if (nextOpen) {
+        lastInaGuideHtml = '';
+        renderInaLaymanGuideGrid(latestInaCardStatus);
+      }
+    });
+  }
+  // 3c. Collapsible Servo Advanced Controls & Solar Schedule Accordion (macOS Progressive Disclosure)
+  const servoAdvBtn = document.getElementById('btnServoAdvToggle');
+  const servoAdvBody = document.getElementById('servoAdvBody');
+  if (servoAdvBtn && servoAdvBody) {
+    servoAdvBtn.addEventListener('click', () => {
+      const nextOpen = servoAdvBody.hidden;
+      servoAdvBody.hidden = !nextOpen;
+      servoAdvBtn.setAttribute('aria-expanded', String(nextOpen));
+    });
+  }
+
+  renderInaLaymanGuideGrid(latestInaCardStatus);
+
+  // 4. Aesthetic macOS Light Frosted-Glass Quick-Look Popover + Right-Edge Inspector Sheet
   let pop = document.getElementById('inaInfoPopover');
   if (!pop) {
     pop = document.createElement('div');
@@ -4153,105 +4805,248 @@ function initInaPowerCardInteractions() {
     document.body.appendChild(pop);
   }
 
+  let drawer = document.getElementById('macInfoDrawer');
+  if (!drawer) {
+    drawer = document.createElement('aside');
+    drawer.id = 'macInfoDrawer';
+    drawer.className = 'mac-info-drawer';
+    drawer.setAttribute('aria-label', 'Panel Panduan Singkat');
+    drawer.hidden = true;
+    document.body.appendChild(drawer);
+  }
+
+  const TAB_INFO_GROUPS = {
+    live: {
+      eyebrow: 'Tab 1 · Monitor & Servo',
+      keys: [
+        'watt_meter', 'aki', 'pv', 'load', 'net',
+        'ups', 'ups_state', 'ups_daily_used', 'ups_chg_time', 'ups_usage_rates', 'ups_chg_rates',
+        'ldr_sensor', 'ldr_voltage', 'ldr_stability', 'ldr_polarity',
+        'light_chart', 'servo_ctrl', 'servo_target_range', 'servo_motion', 'servo_light_vec', 'servo_clock_sched',
+        'servo_modes', 'servo_astro', 'servo_adv_state', 'servo_limits', 'servo_trim_cal', 'servo_schedule_geo',
+        'diag_status', 'cal_quick',
+        'dev_summary', 'dev_temp', 'dev_wifi', 'dev_uptime', 'dev_power', 'dev_moves', 'dev_track'
+      ]
+    },
+    energy: {
+      eyebrow: 'Tab 2 · Energi & Efisiensi',
+      keys: [
+        'en_overview', 'watt_meter', 'en_ratio', 'en_pv', 'en_load', 'en_conv',
+        'en_mode_flow', 'en_mode_components', 'en_mode_battery', 'en_mode_waste', 'en_mode_raw',
+        'en_comp_ledger', 'en_waste_ledger', 'en_horizon', 'en_sim'
+      ]
+    },
+    debug: {
+      eyebrow: 'Tab 3 · Serial & Diagnostik',
+      keys: ['dbg_tools', 'dbg_terminal']
+    },
+    check: {
+      eyebrow: 'Tab 4 · Checklist & Matriks',
+      keys: ['chk_readiness', 'chk_matrix', 'chk_hardware']
+    },
+    twin3d: {
+      eyebrow: 'Tab 5 · Rendering 3D',
+      keys: ['rig3d_hud']
+    }
+  };
+
   let activeBtn = null;
-  let pinnedByClick = false;
-  let closeTimer = 0;
+  let activeDrawerKey = null;
+
+  const resolveHelpItem = (key) => {
+    const isEnergyKey = String(key || '').startsWith('en_');
+    const layman = getInaLaymanData(latestInaCardStatus || lastRenderedStatus, isEnergyKey);
+    const liveItem = (layman && layman.byKey && layman.byKey[key]) ? layman.byKey[key] : null;
+    const baseItem = INA_HELP_CATALOG[key] || null;
+    if (!liveItem && !baseItem) return null;
+    return {
+      title: (liveItem && liveItem.title) || (baseItem && baseItem.title) || 'Info',
+      desc: (baseItem && baseItem.desc) || (liveItem && liveItem.desc) || '',
+      origin: (liveItem && liveItem.origin) || '',
+      formula: (liveItem && liveItem.formula) || '',
+      liveCalc: (liveItem && liveItem.liveCalc) || '',
+      analogy: (liveItem && liveItem.analogy) || '',
+      range: (liveItem && liveItem.range) || (baseItem && baseItem.range) || ''
+    };
+  };
 
   const hidePopover = () => {
-    clearTimeout(closeTimer);
     if (activeBtn) {
       activeBtn.setAttribute('aria-expanded', 'false');
       activeBtn = null;
     }
-    pinnedByClick = false;
     pop.classList.remove('is-open');
     pop.hidden = true;
   };
 
-  const scheduleHide = () => {
-    if (pinnedByClick) return;
-    clearTimeout(closeTimer);
-    closeTimer = setTimeout(hidePopover, 150);
+  const hideDrawer = () => {
+    activeDrawerKey = null;
+    drawer.classList.remove('is-open');
+    setTimeout(() => {
+      if (!activeDrawerKey) drawer.hidden = true;
+    }, 180);
   };
 
-  const showPopover = (btn, pin) => {
-    const key = btn.dataset.help;
-    const item = INA_HELP_CATALOG[key];
+  const renderDrawer = (key) => {
+    const item = resolveHelpItem(key);
     if (!item) return;
-    clearTimeout(closeTimer);
+    activeDrawerKey = key;
+    const grp = TAB_INFO_GROUPS[activeViewName] || TAB_INFO_GROUPS.live;
+    const listKeys = grp.keys.includes(key) ? grp.keys : [key, ...grp.keys];
+
+    const detailRows = [];
+    if (item.origin) detailRows.push(`<div class="ina-pop-more-row"><strong>Asal Data</strong>${escInaHtml(item.origin)}</div>`);
+    if (item.formula) detailRows.push(`<div class="ina-pop-more-row"><strong>Rumus Sederhana</strong>${escInaHtml(item.formula)}</div>`);
+    if (item.analogy) detailRows.push(`<div class="ina-pop-more-row"><strong>Perumpamaan</strong>${escInaHtml(item.analogy)}</div>`);
+
+    const listHtml = listKeys.map((k) => {
+      const it = resolveHelpItem(k);
+      if (!it) return '';
+      const activeCls = k === key ? ' is-active' : '';
+      return `<button type="button" class="mac-drawer-item${activeCls}" data-drawer-key="${escInaHtml(k)}"><span>${escInaHtml(it.title)}</span><span class="mac-drawer-chev">›</span></button>`;
+    }).join('');
+
+    drawer.innerHTML = [
+      `<div class="mac-drawer-head">`,
+      `  <div><span class="mac-drawer-eyebrow">${escInaHtml(grp.eyebrow)}</span><h3 class="mac-drawer-title">Panduan Singkat</h3></div>`,
+      `  <button type="button" class="ina-pop-close" id="btnCloseMacDrawer" aria-label="Tutup panel panduan">×</button>`,
+      `</div>`,
+      `<div class="mac-drawer-body">`,
+      `  <div class="mac-drawer-spotlight">`,
+      `    <div class="mac-drawer-spot-title">${escInaHtml(item.title)}</div>`,
+      `    <p class="mac-drawer-spot-desc">${escInaHtml(item.desc)}</p>`,
+      item.liveCalc ? `<div class="ina-pop-live-chip"><strong>Angka Saat Ini</strong><span class="mono">${escInaHtml(item.liveCalc)}</span></div>` : '',
+      item.range ? `<div class="ina-pop-range"><strong>Patokan:</strong> ${escInaHtml(item.range)}</div>` : '',
+      detailRows.length ? `<div class="ina-pop-more-body">${detailRows.join('')}</div>` : '',
+      `  </div>`,
+      `  <div>`,
+      `    <div class="mac-drawer-group-lbl">Topik Lain di Halaman Ini</div>`,
+      `    <div class="mac-drawer-list">${listHtml}</div>`,
+      `  </div>`,
+      `</div>`
+    ].join('');
+
+    drawer.querySelector('#btnCloseMacDrawer')?.addEventListener('click', hideDrawer);
+    drawer.querySelectorAll('[data-drawer-key]').forEach((b) => {
+      b.addEventListener('click', () => renderDrawer(b.dataset.drawerKey));
+    });
+
+    drawer.hidden = false;
+    requestAnimationFrame(() => drawer.classList.add('is-open'));
+  };
+
+  const positionPopover = (btn) => {
+    const rect = btn.getBoundingClientRect();
+    const popW = pop.offsetWidth || 312;
+    const popH = pop.offsetHeight || 160;
+    const margin = 12;
+    let left = rect.left + rect.width / 2 - popW / 2;
+    left = Math.max(margin, Math.min(window.innerWidth - popW - margin, left));
+    let top = rect.bottom + 8;
+    if (top + popH > window.innerHeight - margin) {
+      top = rect.top - popH - 8;
+    }
+    top = Math.max(margin, Math.min(window.innerHeight - popH - margin, top));
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  };
+
+  const showPopover = (btn) => {
+    const key = btn.dataset.help;
+    const item = resolveHelpItem(key);
+    if (!item) return;
+
+    if (activeDrawerKey) {
+      hidePopover();
+      renderDrawer(key);
+      return;
+    }
+
     if (activeBtn && activeBtn !== btn) {
       activeBtn.setAttribute('aria-expanded', 'false');
     }
     activeBtn = btn;
-    pinnedByClick = !!pin;
     btn.setAttribute('aria-expanded', 'true');
 
+    const moreRows = [];
+    if (item.origin) moreRows.push(`<div class="ina-pop-more-row"><strong>Asal Data</strong>${escInaHtml(item.origin)}</div>`);
+    if (item.formula) moreRows.push(`<div class="ina-pop-more-row"><strong>Rumus</strong>${escInaHtml(item.formula)}</div>`);
+    if (item.analogy) moreRows.push(`<div class="ina-pop-more-row"><strong>Analogi</strong>${escInaHtml(item.analogy)}</div>`);
+    const hasMore = moreRows.length > 0;
+
+    // Keep initial summary concise (1-2 plain sentences) so popover stays sleek like macOS Quick Look
+    const shortDesc = item.desc.length > 240 ? (item.desc.split('. ')[0] + '.') : item.desc;
+
     pop.innerHTML = [
-      `<div class="ina-pop-head"><span class="ina-pop-title">${item.title}</span><button type="button" class="ina-pop-close" aria-label="Tutup penjelasan">×</button></div>`,
-      `<p class="ina-pop-desc">${item.desc}</p>`,
-      `<div class="ina-pop-range"><strong>Rentang Normal:</strong> ${item.range}</div>`
+      `<div class="ina-pop-head"><span class="ina-pop-title">${escInaHtml(item.title)}</span><button type="button" class="ina-pop-close" aria-label="Tutup penjelasan">×</button></div>`,
+      `<p class="ina-pop-desc">${escInaHtml(shortDesc)}</p>`,
+      item.liveCalc ? `<div class="ina-pop-live-chip"><strong>Saat Ini</strong><span class="mono">${escInaHtml(item.liveCalc)}</span></div>` : '',
+      item.range ? `<div class="ina-pop-range"><strong>Patokan:</strong> ${escInaHtml(item.range)}</div>` : '',
+      hasMore ? `<div class="ina-pop-more-body" id="inaPopMoreBody" hidden>${moreRows.join('')}</div>` : '',
+      `<div class="ina-pop-foot">`,
+      hasMore ? `<button type="button" class="ina-pop-link" id="btnPopToggleMore" aria-expanded="false">Detail rumus ⌄</button>` : `<span class="muted-sm">Klik luar / Esc tutup</span>`,
+      `  <button type="button" class="ina-pop-link is-muted" id="btnPopOpenDrawer" title="Buka di panel samping agar tidak menutupi grafik">Panel samping ◫</button>`,
+      `</div>`
     ].join('');
 
-    const closeBtn = pop.querySelector('.ina-pop-close');
-    if (closeBtn) closeBtn.addEventListener('click', hidePopover);
+    pop.querySelector('.ina-pop-close')?.addEventListener('click', hidePopover);
+    const moreBtn = pop.querySelector('#btnPopToggleMore');
+    const moreBody = pop.querySelector('#inaPopMoreBody');
+    if (moreBtn && moreBody) {
+      moreBtn.addEventListener('click', () => {
+        const nextOpen = moreBody.hidden;
+        moreBody.hidden = !nextOpen;
+        moreBtn.setAttribute('aria-expanded', String(nextOpen));
+        moreBtn.textContent = nextOpen ? 'Sembunyikan ⌃' : 'Detail rumus ⌄';
+        positionPopover(btn);
+      });
+    }
+    pop.querySelector('#btnPopOpenDrawer')?.addEventListener('click', () => {
+      hidePopover();
+      renderDrawer(key);
+    });
 
     pop.hidden = false;
-    const rect = btn.getBoundingClientRect();
-    const popW = pop.offsetWidth || 290;
-    const popH = pop.offsetHeight || 130;
-    const margin = 12;
-    let left = rect.left + rect.width / 2 - popW / 2;
-    left = Math.max(margin, Math.min(window.innerWidth - popW - margin, left));
-    let top = rect.top - popH - 10;
-    if (top < margin) {
-      top = Math.min(window.innerHeight - popH - margin, rect.bottom + 10);
-    }
-    pop.style.left = `${Math.round(left)}px`;
-    pop.style.top = `${Math.round(top)}px`;
-    requestAnimationFrame(() => pop.classList.add('is-open'));
+    positionPopover(btn);
+    pop.classList.add('is-open');
   };
-
-  pop.addEventListener('mouseenter', () => clearTimeout(closeTimer));
-  pop.addEventListener('mouseleave', scheduleHide);
 
   document.querySelectorAll('.ina-info-btn[data-help]').forEach((btn) => {
     btn.setAttribute('aria-expanded', 'false');
-    btn.addEventListener('mouseenter', () => {
-      if (!pinnedByClick) showPopover(btn, false);
-    });
-    btn.addEventListener('mouseleave', scheduleHide);
-    btn.addEventListener('focus', () => {
-      if (!pinnedByClick) showPopover(btn, false);
-    });
-    btn.addEventListener('blur', () => {
-      if (!pinnedByClick) scheduleHide();
-    });
-    btn.addEventListener('click', (e) => {
+    if (!btn.getAttribute('title')) btn.setAttribute('title', 'Klik untuk info singkat');
+  });
+
+  // Clean click-only macOS Quick-Look trigger (zero jarring hover wall-of-text!)
+  document.addEventListener('click', (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest('.ina-info-btn[data-help]') : null;
+    if (btn) {
       e.stopPropagation();
-      if (activeBtn === btn && pinnedByClick) {
+      if (activeBtn === btn) {
         hidePopover();
       } else {
-        showPopover(btn, true);
+        showPopover(btn);
       }
-    });
-  });
-
-  document.addEventListener('click', (e) => {
-    if (!activeBtn) return;
-    if (pop.contains(e.target) || activeBtn.contains(e.target)) return;
-    hidePopover();
-  });
-
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && activeBtn) {
-      const btnToFocus = activeBtn;
+      return;
+    }
+    if (activeBtn && !pop.contains(e.target) && !activeBtn.contains(e.target)) {
       hidePopover();
-      btnToFocus.focus();
     }
   });
 
-  window.addEventListener('scroll', () => {
-    if (activeBtn) hidePopover();
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (activeBtn) {
+        const btnToFocus = activeBtn;
+        hidePopover();
+        btnToFocus.focus();
+      } else if (activeDrawerKey) {
+        hideDrawer();
+      }
+    }
+  });
+
+  window.addEventListener('scroll', (e) => {
+    if (activeBtn && e.target !== pop && !pop.contains(e.target)) hidePopover();
   }, true);
 
   drawInaPowerAreaChart();

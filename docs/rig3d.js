@@ -2626,9 +2626,15 @@ class SolarTrackerDigitalTwin {
 
     const hudMeta = document.getElementById('rig3dHudTelemetry');
     if (hudMeta) {
-      const modeStr = srv.locked ? 'SAFE-LOCK' : (srv.mode || 'AUTO');
-      const srcStr = d.sourceMode === 'sim' ? `Sim (${d.preset || 'normal'})` : (d.serialPort || 'Live');
-      const nextTxt = `Servo ${srv.deg ?? 90}° (${modeStr}) · LDR1 ${d.ldr1?.pct ?? 0}% / LDR2 ${d.ldr2?.pct ?? 0}% · ${srcStr}`;
+      const modeMap = { AUTO: 'Otomatis', CLOCK: 'Ikut Jam', HYBRID: 'Gabungan', MANUAL: 'Manual' };
+      const modeStr = srv.locked ? 'Dikunci Aman' : (modeMap[srv.mode] || srv.mode || 'Otomatis');
+      const rec = (typeof window !== 'undefined' && window.SolarEnergyMath && window.SolarEnergyMath.computeReconciledLoadSummary)
+        ? window.SolarEnergyMath.computeReconciledLoadSummary(d)
+        : null;
+      const pwrPart = rec
+        ? ` · Panel ${rec.pvW.toFixed(2)} W · Total Alat ${rec.totalTrackerW.toFixed(2)} W`
+        : '';
+      const nextTxt = `Panel ${srv.deg ?? 90}° (${modeStr}) · Timur ${d.ldr1?.pct ?? 0}% / Barat ${d.ldr2?.pct ?? 0}%${pwrPart}`;
       if (hudMeta.textContent !== nextTxt) hudMeta.textContent = nextTxt;
     }
 

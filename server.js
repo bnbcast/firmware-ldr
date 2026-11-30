@@ -90,7 +90,7 @@ const state = {
   light: { lux: 0, wm2: 0, deg: -1, offDeg: 0, reg: 'DARK', cm: 0 },
   ina: { ok: false, st: 'OFFLINE', busV: 0, loadV: 0, shuntMv: 0, ma: 0, avgMa: 0, idleMa: 45, peakMa: 0, w: 0, peakW: 0, soc: 0, mah: 0, wh: 0, minV: 0, maxV: 0, sagMv: 0, srv6Ma: 0, runH: 0, ovf: false, tMah: 0, tWh: 0, chgMin: 0, mwhMv: 0, sunW: 0, sunWh: 0, stall: false, bSave: false, isChg: false, needPct: 100, needWh: 0, lastChg: '--', xl1V: 6.5, car: { startV: 0, currentV: 0, deltaV: 0, storedWh: 0, pvInWh: 0, acceptancePct: 0, rawRatioPct: 0, overNominal: false, grade: 'OFFLINE', isCharging: false, usableWh: 138.6 } },
   pv: { ok: false, src: 'EST_OPTIC', st: 'DARK', busV: 0, shuntMv: 0, ma: 0, avgMa: 0, peakMa: 0, w: 0, peakW: 0, minV: 0, maxV: 0, mah: 0, wh: 0, tMah: 0, tWh: 0, netWh: 0, effPct: 0, dropV: 0, parPct: 0, xl2V: 17.0 },
-  ups: { est: true, hw: false, batV: 0, vinV: 0, chg: false, pct: 100, needPct: 0, ma: 145, usedMah: 0, capMah: 4400, remH: 19, lastFull: '--' },
+  ups: { est: true, hw: false, batV: 0, vinV: 0, chg: false, pct: 100, needPct: 0, ma: 145, usedMah: 0, capMah: 4400, remH: 19, lastFull: '--', lastChg: '--', chgMin: 0, todayUsedMah: 0, todayUsedWh: 0, todayChgWh: 0, chgW: 0, useW: 0.85 },
   faults: [],
   faultHistory: {},
   events: [],
@@ -250,76 +250,76 @@ function buildChecklist() {
   const onlineNow = computeEspOnline();
   items.push({
     id: 'usb',
-    title: '1. Koneksi USB Serial (NodeMCU-32S)',
+    title: '1. Koneksi Kabel USB ESP32',
     status: onlineNow ? 'ok' : 'err',
     badge: onlineNow ? `ONLINE (${state.serialPort || 'SIM'})` : (state.hardwareConnected ? 'ESP32 OFFLINE' : 'PUTUS'),
     detail: onlineNow
-      ? `${state.packetCount} paket diterima (${state.packetRateHz} Hz). Blackbox: ${path.basename(BLACKBOX_FILE)}`
-      : 'ESP32 offline / tidak ada paket data. Cek kabel USB & power 5V.'
+      ? `Terhubung lancar · ${state.packetCount} data diterima (${state.packetRateHz}x/detik).`
+      : 'ESP32 tidak mengirim data. Periksa kabel USB dan daya 5V.'
   });
 
   items.push({
     id: 'pwr',
-    title: '2. Stabilitas Power XL4015 #1 (~6.5V) & Brownout MG996R',
+    title: '2. Kestabilan Listrik Motor (~6.5V) & ESP32',
     status: (state.brownoutCount > 0 || state.pwr.sagMv >= 40) ? 'err' : 'ok',
-    badge: state.brownoutCount > 0 ? `BROWNOUT (${state.brownoutCount}x)` : `AMAN (${state.resetReason})`,
+    badge: state.brownoutCount > 0 ? `DROP LISTRIK (${state.brownoutCount}x)` : `AMAN (${state.resetReason})`,
     detail: state.brownoutCount > 0
-      ? `ESP32 reset karena tegangan drop (Sag ${state.pwr.sagMv} mV). Pastikan MG996R disuplai ~6.5V (±0.3V) dari XL4015 #1 (5A Buck) dan Common GND terhubung solid ke ESP32.`
-      : `Tidak ada brownout. Suplai MG996R via XL4015 #1 (~6.5V + Common GND) · 3V3 Sag ${state.pwr.sagMv} mV · EMI +${state.pwr.emiSd} SD.`
+      ? `ESP32 sempat mati mendadak karena tegangan turun (${state.pwr.sagMv} mV). Pastikan motor mendapat listrik ~6.5V dari penurun tegangan dan kabel minus (GND) tersambung kuat ke ESP32.`
+      : `Listrik stabil tanpa reset mendadak · Penurunan jalur 3.3V ringan (${state.pwr.sagMv} mV).`
   });
 
   const fwOk = /^(SIM-)?([1-9]\d*|0\.[3-9]|0\.\d{2,})\./.test(state.firmwareVersion || '');
   items.push({
     id: 'fw',
-    title: '3. Versi Firmware & Dukungan MG996R + Astro NOAA',
+    title: '3. Versi Program ESP32 (Firmware)',
     status: fwOk ? 'ok' : 'warn',
     badge: state.firmwareVersion || '--',
     detail: fwOk
-      ? `Firmware ${state.firmwareVersion} aktif (MG996R GPIO18 + NOAA Astro + Tiny RTC 0x68/AT24C32 0x50 + Soft-Start).`
-      : 'Firmware di board belum terbaru. Klik Flash ESP32 untuk update.'
+      ? `Program ${state.firmwareVersion} sudah versi terbaru (mendukung motor servo, sensor daya ganda, dan jam RTC).`
+      : 'Program di ESP32 masih versi lama. Klik Flash ESP32 untuk memperbarui.'
   });
 
   const makeLdrCheck = (idx, ldr) => {
-    const pin = idx === 1 ? 'GPIO34' : 'GPIO35';
     const side = idx === 1 ? 'Timur' : 'Barat';
+    const pin = idx === 1 ? 'Pin 34' : 'Pin 35';
     if (ldr.health === 'CHECK WIRING') {
-      return { id: `ldr${idx}`, title: `${idx + 3}. Sensor LDR ${idx} (${pin} · ${side})`, status: 'err', badge: `CEK KABEL (SD ${ldr.sd})`, detail: 'Terdeteksi noise ekstrem atau 0 mV mati total.' };
+      return { id: `ldr${idx}`, title: `${idx + 3}. Sensor Cahaya ${side} (${pin})`, status: 'err', badge: 'CEK KABEL', detail: 'Sinyal sensor tidak stabil atau putus (0 mV). Periksa kabel sensor.' };
     }
     if (ldr.health === 'SATURATED_HIGH') {
-      return { id: `ldr${idx}`, title: `${idx + 3}. Sensor LDR ${idx} (${pin} · ${side})`, status: 'warn', badge: `MENTOK ATAS (${ldr.raw})`, detail: 'Terhubung, sedang di batas atas ADC (gelap/terang penuh).' };
+      return { id: `ldr${idx}`, title: `${idx + 3}. Sensor Cahaya ${side} (${pin})`, status: 'warn', badge: `MENTOK ATAS (${ldr.raw})`, detail: 'Sensor terhubung, tetapi pembacaan mentok di batas atas.' };
     }
     if (ldr.health === 'SATURATED_LOW') {
-      return { id: `ldr${idx}`, title: `${idx + 3}. Sensor LDR ${idx} (${pin} · ${side})`, status: 'warn', badge: `MENTOK BAWAH (${ldr.raw})`, detail: 'Terhubung, sinyal < 150 mV.' };
+      return { id: `ldr${idx}`, title: `${idx + 3}. Sensor Cahaya ${side} (${pin})`, status: 'warn', badge: `MENTOK BAWAH (${ldr.raw})`, detail: 'Sensor terhubung, tetapi sinyal sangat rendah (< 150 mV).' };
     }
-    return { id: `ldr${idx}`, title: `${idx + 3}. Sensor LDR ${idx} (${pin} · ${side})`, status: 'ok', badge: `NORMAL (${ldr.raw} · ${ldr.mv}mV)`, detail: `Cahaya ${ldr.pct}% | SD=${ldr.sd} | Arah: ${ldr.bih ? 'Naik' : 'Turun'} saat terang.` };
+    return { id: `ldr${idx}`, title: `${idx + 3}. Sensor Cahaya ${side} (${pin})`, status: 'ok', badge: `NORMAL (${ldr.pct}%)`, detail: `Tingkat cahaya ${ldr.pct}% (${ldr.mv} mV) · Respon ${ldr.bih ? 'naik' : 'turun'} saat makin terang.` };
   };
   items.push(makeLdrCheck(1, state.ldr1));
   items.push(makeLdrCheck(2, state.ldr2));
 
   items.push({
     id: 'servo',
-    title: '6. Servo MG996R Metal Gear (P18 / GPIO18 · ~6.5V XL4015 #1)',
+    title: '6. Motor Penggerak Panel (Servo)',
     status: (state.faults.includes('WRONG_DIRECTION_SUSPECTED') || state.servo.locked) ? 'err' : (state.servo.mode === 'AUTO' ? 'ok' : 'warn'),
-    badge: state.servo.locked ? 'SAFE-LOCK (PWM OFF)' : `${state.servo.mode} · ${state.servo.deg}°`,
+    badge: state.servo.locked ? 'DIKUNCI AMAN' : `${state.servo.mode} · ${state.servo.deg}°`,
     detail: state.servo.locked
       ? (state.faults.includes('SERVO_STALL_PROTECT')
-        ? 'MG996R dikunci oleh STALL PROTECT (arus 12V tinggi > 1.5 dtk). Cek mekanik/tuas lalu kirim "servo unlock" atau klik AUTO.'
+        ? 'Motor dikunci otomatis karena tertahan (arus terlalu tinggi). Periksa engsel panel lalu klik mode Otomatis.'
         : (state.faults.includes('BROWNOUT_RESET')
-          ? 'MG996R terkunci (PWM OFF) pasca BROWNOUT untuk mencegah boot-loop. Cek output ~6.5V XL4015 #1 & Common GND lalu kirim "servo unlock".'
-          : 'MG996R dalam mode SAFE-LOCK (PWM OFF). Klik AUTO atau kirim "servo unlock" untuk membuka.'))
+          ? 'Motor dikunci sementara setelah listrik sempat drop agar ESP32 tidak restart berulang. Cek kabel ~6.5V lalu klik Otomatis.'
+          : 'Motor sedang dihentikan (dikunci aman). Klik mode Otomatis untuk mengaktifkan kembali.'))
       : (state.faults.includes('WRONG_DIRECTION_SUSPECTED')
-        ? 'PERINGATAN: Arah servo kemungkinan terbalik! Klik tombol "Balik Arah Servo".'
-        : `Target=${state.servo.target}° | Invert=${state.servo.invert ? 'Ya' : 'Tidak'} | Batas aman ${state.servo.min ?? 15}° Timur – ${state.servo.max ?? 165}° Barat (${state.servo.ctr ?? 90}° datar).`)
+        ? 'Arah gerak panel terbalik (menjauhi cahaya). Buka Pengaturan Lanjutan lalu klik "Balik Arah".'
+        : `Posisi target ${state.servo.target}° · Batas gerak aman ${state.servo.min ?? 15}° Timur – ${state.servo.max ?? 165}° Barat.`)
   });
 
   items.push({
     id: 'cal',
-    title: '7. Kalibrasi & Jam RTC I2C',
+    title: '7. Kalibrasi Cahaya & Jam Alat',
     status: (state.calibrated && state.rtcPresent && state.rtcPlausible) ? 'ok' : 'warn',
-    badge: state.calibrated ? `TERKALIBRASI · ${state.rtcTimeStr}` : `BELUM KALIBRASI · ${state.rtcTimeStr}`,
+    badge: state.calibrated ? `SUDAH KALIBRASI · ${state.rtcTimeStr}` : `BELUM KALIBRASI · ${state.rtcTimeStr}`,
     detail: state.calibrated
-      ? `LDR1(${state.dark1}..${state.bright1}) LDR2(${state.dark2}..${state.bright2}) | I2C: ${state.i2cAddresses.join(',') || '0x68'}`
-      : 'Klik "Gelap 0%" saat redup lalu "Terang 100%" saat disorot senter/matahari.'
+      ? `Kalibrasi aktif dan jam alat sinkron (${state.rtcTimeStr}).`
+      : 'Klik "Gelap 0%" saat sensor ditutup lalu "Terang 100%" saat terkena cahaya terang.'
   });
 
   return items;
@@ -328,32 +328,32 @@ function buildChecklist() {
 function buildExplain() {
   if (state.sourceMode === 'usb' && !computeEspOnline()) {
     return state.hardwareConnected
-      ? 'ESP32 OFFLINE: Port USB terbuka tetapi tidak ada data masuk > 5 detik (ESP32 mati / sedang reset / brownout).'
-      : (state.hardwareError || 'ESP32 OFFLINE: USB ESP32 belum terdeteksi.');
+      ? 'ESP32 offline: kabel USB terdeteksi tetapi belum ada data masuk lebih dari 5 detik (alat mati atau sedang restart).'
+      : (state.hardwareError || 'ESP32 offline: kabel USB ESP32 belum terdeteksi.');
   }
   if (state.servo.locked) {
-    return 'MG996R SAFE-LOCK AKTIF: PWM dimatikan otomatis setelah BROWNOUT RESET. Pastikan suplai ~6.5V dari XL4015 #1 (5A Buck) + Common GND dengan ESP32, lalu klik AUTO TRACK / kirim "servo unlock".';
+    return 'Motor dikunci aman secara otomatis. Periksa kabel daya ~6.5V dan engsel panel, lalu klik mode Otomatis untuk mengaktifkan lagi.';
   }
   if (state.brownoutCount > 0) {
-    return 'PERINGATAN POWER: Terdeteksi BROWNOUT RESET pada ESP32! MG996R butuh suplai ~6.5V stabil dari XL4015 #1 (5A Buck) dari terminal LOAD 12V SCC dengan Common GND solid ke ESP32.';
+    return 'Perhatian listrik: ESP32 sempat restart karena tegangan turun. Pastikan suplai ~6.5V motor stabil dan kabel minus (GND) tersambung kuat.';
   }
   if (state.faults.includes('WRONG_DIRECTION_SUSPECTED')) {
-    return 'ARAH SERVO TERBALIK: Saat servo bergerak, selisih cahaya justru makin besar. Klik tombol "Balik Arah Servo" sekarang.';
+    return 'Arah gerak motor tampak terbalik (panel menjauhi cahaya). Buka Pengaturan Lanjutan lalu klik "Balik Arah".';
   }
   if (state.sourceMode === 'usb' && !state.hardwareConnected) {
-    return state.hardwareError || 'USB ESP32 belum terdeteksi.';
+    return state.hardwareError || 'Kabel USB ESP32 belum terdeteksi.';
   }
   if (state.ldr1.health === 'CHECK WIRING' || state.ldr2.health === 'CHECK WIRING') {
-    return 'CEK KABEL: Terdeteksi noise ekstrem (SD > 450) atau 0 mV mati total pada salah satu pin LDR.';
+    return 'Periksa kabel sensor cahaya: salah satu sensor tidak stabil atau terbaca 0 mV.';
   }
   if (state.ldr1.health === 'SATURATED_HIGH' && state.ldr2.health === 'SATURATED_HIGH') {
-    return 'Kedua LDR mentok atas (4095). Jika di ruangan redup, arahkan senter HP atau klik "Gelap 0%" lalu sorot senter & klik "Terang 100%". Jika di matahari terik, beri peneduh/turunkan resistor.';
+    return 'Kedua sensor cahaya mentok di batas atas. Coba kalibrasi ulang dengan klik "Gelap 0%" lalu "Terang 100%".';
   }
   const d = state.delta;
-  const srvInfo = `Servo [${state.servo.mode}] di ${state.servo.deg}° (target ${state.servo.target}°).`;
-  if (state.decision === 'HOLD') return `Sensor normal. Selisih (${d >= 0 ? '+' : ''}${d}%) dalam deadband ±${DEADBAND_PCT}%. ${srvInfo}`;
-  const t = state.decision === 'LDR1 BRIGHTER' ? 'LDR1 (Timur)' : 'LDR2 (Barat)';
-  return `${t} lebih terang ${Math.abs(d)}% (melebihi deadband ±${DEADBAND_PCT}%). ${srvInfo}`;
+  const srvInfo = `Panel di ${state.servo.deg}° (target ${state.servo.target}°).`;
+  if (state.decision === 'HOLD') return `Semua sensor normal. Cahaya timur dan barat sudah seimbang (${d >= 0 ? '+' : ''}${d}%). ${srvInfo}`;
+  const t = state.decision === 'LDR1 BRIGHTER' ? 'Sisi Timur (LDR 1)' : 'Sisi Barat (LDR 2)';
+  return `${t} lebih terang ${Math.abs(d)}%, motor mengarahkan panel mengikuti cahaya. ${srvInfo}`;
 }
 
 function buildAiDebugBundle(horizon = '1h') {
@@ -447,6 +447,7 @@ function csvCell(v) {
 
 const {
   makeEmptyEnergyAcc,
+  sanitizeSensorReadings,
   computeInstantPowerFlows: computeInstantPowerFlowsPure,
   addFlowsToBucket,
   roundEnergyBucket,
@@ -485,7 +486,36 @@ function computeInstantPowerFlows() {
   return computeInstantPowerFlowsPure(state);
 }
 
+let ledgerSaveInFlight = false;
+
+function persistEnergyLedgerAtomic() {
+  if (ledgerSaveInFlight) return;
+  ledgerSaveInFlight = true;
+  const tmpFile = `${ENERGY_LEDGER_FILE}.tmp`;
+  const payload = JSON.stringify({
+    version: 2,
+    savedAt: Date.now(),
+    minBuckets: energyLedger.minBuckets,
+    hourBuckets: energyLedger.hourBuckets
+  });
+  fs.writeFile(tmpFile, payload, 'utf8', (writeErr) => {
+    if (writeErr) {
+      ledgerSaveInFlight = false;
+      return;
+    }
+    fs.rename(tmpFile, ENERGY_LEDGER_FILE, () => {
+      ledgerSaveInFlight = false;
+    });
+  });
+}
+
 function recordEnergyTick(nowMs = Date.now(), defaultDtSec = 0.25) {
+  // ERP Offline Guard: never integrate phantom Watt-hours when live USB hardware is offline
+  if (state.sourceMode === 'usb' && !computeEspOnline()) {
+    energyLedger.lastTickMs = nowMs;
+    return;
+  }
+
   const prevMs = energyLedger.lastTickMs;
   energyLedger.lastTickMs = nowMs;
   const dtSec = (prevMs > 0 && nowMs > prevMs)
@@ -528,12 +558,20 @@ function recordEnergyTick(nowMs = Date.now(), defaultDtSec = 0.25) {
   if (require.main === module && (nowMs - energyLedger.lastSaveMs) >= 10000) {
     energyLedger.lastSaveMs = nowMs;
     try {
-      fs.writeFile(ENERGY_LEDGER_FILE, JSON.stringify({
-        minBuckets: energyLedger.minBuckets,
-        hourBuckets: energyLedger.hourBuckets
-      }), () => {});
+      persistEnergyLedgerAtomic();
     } catch {}
   }
+}
+
+function isValidLedgerBucket(b, cutoffMs) {
+  return Boolean(
+    b &&
+    typeof b.ts === 'number' &&
+    Number.isFinite(b.ts) &&
+    b.ts >= cutoffMs &&
+    Number.isFinite(Number(b.pvWh ?? 0)) &&
+    Number.isFinite(Number(b.trackerWh ?? 0))
+  );
 }
 
 function loadEnergyLedger() {
@@ -543,10 +581,10 @@ function loadEnergyLedger() {
     const cutoff31d = Date.now() - 31 * 86400000;
     const cutoff3h = Date.now() - 3 * 3600000;
     if (Array.isArray(raw.minBuckets)) {
-      energyLedger.minBuckets = raw.minBuckets.filter((b) => b && b.ts >= cutoff3h).slice(-180);
+      energyLedger.minBuckets = raw.minBuckets.filter((b) => isValidLedgerBucket(b, cutoff3h)).slice(-180);
     }
     if (Array.isArray(raw.hourBuckets)) {
-      energyLedger.hourBuckets = raw.hourBuckets.filter((b) => b && b.ts >= cutoff31d).slice(-744);
+      energyLedger.hourBuckets = raw.hourBuckets.filter((b) => isValidLedgerBucket(b, cutoff31d)).slice(-744);
     }
   } catch {}
 }
@@ -656,6 +694,7 @@ function buildEnergyReport(horizon = '24h') {
 
   return {
     ok: true,
+    pvOk: !!state.pv.ok,
     source: state.pv.ok ? 'INA219_0x41' : 'EST_OPTIC',
     horizon,
     instant: {
@@ -916,46 +955,65 @@ function tickSimulator() {
 
   const simNetWh = Number((nextSunWh - nextLoadTWh).toFixed(3));
   const simParPct = nextSunWh >= 0.001 ? Number(Math.min(999, (nextLoadTWh / nextSunWh) * 100).toFixed(1)) : 0;
+  const simPvBusV = simSunOk ? Number((17.04 - Math.min(0.35, estSunW * 0.016)).toFixed(2)) : 0.15;
+  const simPvMa = simSunOk ? Math.round((estSunW / Math.max(12, simPvBusV)) * 1000) : 0;
+  const simPvShuntMv = Number((simPvMa * 0.1).toFixed(1));
+  const nextPvTMah = (state.pv?.tMah || 0) + (simPvMa * dtH);
   state.pv = {
-    ok: false,
-    src: 'EST_OPTIC',
-    st: simSunOk ? 'EST_SUN' : 'DARK',
-    busV: 0,
-    shuntMv: 0,
-    ma: 0,
-    avgMa: 0,
-    peakMa: 0,
-    w: estSunW,
-    peakW: 0,
-    minV: 0,
-    maxV: 0,
-    mah: 0,
-    wh: 0,
-    tMah: 0,
+    ok: true,
+    src: 'INA219_0x41',
+    bus: 'Wire1(25/26)',
+    addr: '0x40',
+    st: simSunOk ? 'PRODUCING' : 'NIGHT_CUTOFF',
+    busV: simPvBusV,
+    shuntMv: simPvShuntMv,
+    ma: simPvMa,
+    avgMa: Math.round(((state.pv?.avgMa || simPvMa) * 0.85) + (simPvMa * 0.15)),
+    peakMa: Math.max(state.pv?.peakMa || 0, simPvMa),
+    w: Number(estSunW.toFixed(2)),
+    peakW: Number(Math.max(state.pv?.peakW || 0, estSunW).toFixed(2)),
+    minV: simSunOk ? Number(Math.min(state.pv?.minV >= 5 ? state.pv.minV : simPvBusV, simPvBusV).toFixed(2)) : (state.pv?.minV || 0),
+    maxV: Number(Math.max(state.pv?.maxV || 0, simPvBusV).toFixed(2)),
+    mah: Number(nextPvTMah.toFixed(1)),
+    wh: Number(nextSunWh.toFixed(3)),
+    tMah: Number(nextPvTMah.toFixed(1)),
     tWh: Number(nextSunWh.toFixed(3)),
     netWh: simNetWh,
-    effPct: 0,
-    dropV: 0,
+    effPct: Number(cosEffPct.toFixed(1)),
+    dropV: simSunOk ? Number(Math.max(0, simPvBusV - loadBusV).toFixed(2)) : 0,
     parPct: simParPct,
     xl2V: 17.0
   };
 
   const prevUpsUsed = Number(state.ups?.usedMah || 0);
-  const nextUpsUsed = Math.min(4400, prevUpsUsed + (145 * (0.25 / 3600)));
+  const simUpsChg = false;
+  const simUpsMa = 145;
+  const simUpsUseW = Number((((simUpsMa * 5.0) / 1000) / 0.85).toFixed(2));
+  const simUpsDeltaMah = simUpsChg ? 0 : (simUpsMa * (0.25 / 3600));
+  const nextUpsUsed = Math.min(4400, prevUpsUsed + simUpsDeltaMah);
+  const nextUpsTodayMah = Number((Number(state.ups?.todayUsedMah || 0) + simUpsDeltaMah).toFixed(2));
+  const nextUpsTodayWh = Number((Number(state.ups?.todayUsedWh || 0) + (simUpsChg ? 0 : simUpsUseW * (0.25 / 3600))).toFixed(3));
   const simUpsPct = Math.max(0, Math.min(100, Math.round(((4400 - nextUpsUsed) / 4400) * 100)));
   state.ups = {
     est: true,
     hw: false,
     batV: 0,
     vinV: 0,
-    chg: false,
+    chg: simUpsChg,
     pct: simUpsPct,
     needPct: 100 - simUpsPct,
-    ma: 145,
+    ma: simUpsMa,
     usedMah: Math.round(nextUpsUsed),
     capMah: 4400,
-    remH: Number(((Math.max(0, 4400 - nextUpsUsed) / 145) * 0.63).toFixed(1)),
-    lastFull: state.ups?.lastFull || '--'
+    remH: Number(((Math.max(0, 4400 - nextUpsUsed) / simUpsMa) * 0.63).toFixed(1)),
+    lastFull: state.ups?.lastFull && state.ups.lastFull !== '--' ? state.ups.lastFull : formatRtc(),
+    lastChg: simUpsChg ? formatRtc() : (state.ups?.lastChg || '--'),
+    chgMin: Number((Number(state.ups?.chgMin || 0) + (simUpsChg ? (0.25 / 60) : 0)).toFixed(2)),
+    todayUsedMah: nextUpsTodayMah,
+    todayUsedWh: nextUpsTodayWh,
+    todayChgWh: Number((Number(state.ups?.todayChgWh || 0) + (simUpsChg ? (2.5 * (0.25 / 3600)) : 0)).toFixed(3)),
+    chgW: simUpsChg ? 2.5 : 0,
+    useW: simUpsUseW
   };
 
   state.pwr = {
@@ -1173,21 +1231,52 @@ function parseEsp32SerialLine(line) {
       if (t.ups) {
         const hwDetected = !!(t.ups.hw || t.ups.est === false);
         const pct = Math.max(0, Math.min(100, Math.round(safeNum(t.ups.pct, 100))));
+        const maVal = Math.max(0, Math.round(safeNum(t.ups.ma, 145)));
+        const isChg = !!t.ups.chg;
+        const useW = Number(safeNum(t.ups.useW, ((maVal * 5.0) / 1000) / 0.85).toFixed(2));
+        const chgW = isChg && pct < 100 ? Number(safeNum(t.ups.chgW, 2.5).toFixed(2)) : 0;
+        const nowMs = Date.now();
+        const prevUpsMs = Number(state.ups?._lastTickMs || 0);
+        const dtSec = prevUpsMs > 0 ? Math.min(10, Math.max(0, (nowMs - prevUpsMs) / 1000)) : 1.0;
+        const dtH = dtSec / 3600;
+        const prevChgMin = Number(state.ups?.chgMin || 0);
+        const prevTodayMah = Number(state.ups?.todayUsedMah || 0);
+        const prevTodayWh = Number(state.ups?.todayUsedWh || 0);
+        const prevTodayChgWh = Number(state.ups?.todayChgWh || 0);
         state.ups = {
           est: !hwDetected,
           hw: hwDetected,
           batV: Number(safeNum(t.ups.batV, 0).toFixed(2)),
           vinV: Number(safeNum(t.ups.vinV, 0).toFixed(2)),
-          chg: !!t.ups.chg,
+          chg: isChg,
           pct,
           needPct: Math.max(0, Math.min(100, Math.round(safeNum(t.ups.needPct, 100 - pct)))),
-          ma: Math.max(0, Math.round(safeNum(t.ups.ma, 145))),
+          ma: maVal,
           usedMah: Math.max(0, Math.round(safeNum(t.ups.usedMah, 0))),
           capMah: Math.max(100, Math.round(safeNum(t.ups.capMah, 4400))),
           remH: Number(Math.max(0, safeNum(t.ups.remH, 0)).toFixed(1)),
-          lastFull: t.ups.lastFull || '--'
+          lastFull: t.ups.lastFull || state.ups?.lastFull || '--',
+          lastChg: t.ups.lastChg || (isChg ? formatRtc() : (state.ups?.lastChg || '--')),
+          chgMin: Number(safeNum(t.ups.chgMin, prevChgMin + (isChg ? (dtSec / 60) : 0)).toFixed(2)),
+          todayUsedMah: Number(safeNum(t.ups.todayUsedMah, prevTodayMah + (isChg ? 0 : maVal * dtH)).toFixed(2)),
+          todayUsedWh: Number(safeNum(t.ups.todayUsedWh, prevTodayWh + (isChg ? 0 : useW * dtH)).toFixed(3)),
+          todayChgWh: Number(safeNum(t.ups.todayChgWh, prevTodayChgWh + (chgW * dtH)).toFixed(3)),
+          chgW,
+          useW,
+          _lastTickMs: nowMs
         };
       }
+      // ERP Sensor Sanity Guard: clamp impossible hardware spikes or NaN glitches at ingestion
+      const safeIngest = sanitizeSensorReadings(state);
+      state.tempC = safeIngest.tempC;
+      state.servo.deg = safeIngest.servoDeg;
+      state.ina.busV = safeIngest.inaBusV;
+      state.ina.ma = safeIngest.inaMa;
+      state.ina.w = safeIngest.inaW;
+      state.pv.busV = safeIngest.pvBusV;
+      state.pv.ma = safeIngest.pvMa;
+      state.pv.w = safeIngest.pvW;
+
       if (state.ina.ok && Number(state.ina.busV || 0) >= 5.0) {
         const now = Date.now();
         const dtSec = chgTrack.lastTickMs > 0 ? Math.min(10, (now - chgTrack.lastTickMs) / 1000) : 1.0;

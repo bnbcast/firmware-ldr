@@ -110,7 +110,9 @@ test('HTTP server serves dashboard HTML, favicon, Three.js vendor files, and sim
     assert.equal(afterLight.ina.ok, true);
     assert.ok(afterLight.ina.car && typeof afterLight.ina.car.acceptancePct === 'number');
     assert.ok(afterLight.ina.car.pvInWh > 0 && afterLight.ina.car.storedWh > 0 && afterLight.ina.car.deltaV > 0);
-    assert.equal(afterLight.pv.src, 'EST_OPTIC');
+    assert.equal(afterLight.pv.ok, true);
+    assert.equal(afterLight.pv.src, 'INA219_0x41');
+    assert.ok(afterLight.pv.busV >= 15.0 && afterLight.pv.ma > 0);
     assert.ok(afterLight.light.lux >= 0);
     assert.ok(afterLight.astro.eff >= 0 && afterLight.astro.eff <= 100);
 
@@ -268,4 +270,68 @@ test('server checklist accepts 0.7.x firmware, cal reset restores bih flags, and
     state.firmwareVersion = 'SIM-0.7.0';
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('parseEsp32SerialLine clamps impossible hardware spikes and rejects NaN telemetry glitches', () => {
+  const glitchPayload = {
+    fw: '0.7.0-dual-ina-xl4015',
+    tempC: 450,
+    srv: { mode: 'AUTO', deg: 260, target: 90 },
+    ina: { ok: true, st: 'CHARGING', busV: 999, ma: -80, w: 99999 },
+    pv: { ok: true, src: 'INA219_0x41', st: 'PRODUCING', busV: -15, ma: 250000, w: null }
+  };
+  parseEsp32SerialLine(`[TELEM] ${JSON.stringify(glitchPayload)}`);
+  assert.equal(state.tempC, 110);
+  assert.equal(state.servo.deg, 180);
+  assert.equal(state.ina.busV, 60);
+  assert.equal(state.ina.ma, 0);
+  assert.equal(state.ina.w, 6000);
+  assert.equal(state.pv.busV, 0);
+  assert.equal(state.pv.ma, 100000);
+  assert.equal(state.pv.w, 0);
+
+  state.sourceMode = 'sim';
+  tickSimulator();
+});
+
+test('parseEsp32SerialLine ingests v0.7.1-dual-ina-ups-3d daily UPS charge/discharge telemetry fields', () => {
+  const v071Payload = {
+    fw: '0.7.1-dual-ina-ups-3d',
+    rst: 'POWERON',
+    boot: 7,
+    bo: 0,
+    heap: 192000,
+    tempC: 40.2,
+    l1: { raw: 2180, mv: 1758, pct: 58, min: 2160, max: 2200, sd: 5, h: 'OK', bih: true },
+    l2: { raw: 2170, mv: 1750, pct: 57, min: 2150, max: 2190, sd: 5, h: 'OK', bih: true },
+    ina: { ok: true, st: 'CHARGING', busV: 12.76, loadV: 12.77, shuntMv: 4.6, ma: 46, w: 0.59, soc: 89, isChg: true, xl1V: 6.5 },
+    pv: { ok: true, src: 'INA219_0x41', st: 'PRODUCING', busV: 17.0, shuntMv: 35.0, ma: 350, w: 5.95, xl2V: 17.0 },
+    ups: {
+      hw: true, est: false, batV: 3.88, vinV: 5.05, chg: true,
+      pct: 71, needPct: 29, ma: 145, usedMah: 1276, capMah: 4400, remH: 21.5,
+      lastFull: '2026-11-30 07:15:00',
+      lastChg: '2026-11-30 14:22:00',
+      chgMin: 42.5,
+      todayUsedMah: 312.4,
+      todayUsedWh: 1.842,
+      todayChgWh: 1.771,
+      chgW: 2.5,
+      useW: 0.85
+    },
+    faults: []
+  };
+
+  parseEsp32SerialLine(`[TELEM] ${JSON.stringify(v071Payload)}`);
+
+  assert.equal(state.firmwareVersion, '0.7.1-dual-ina-ups-3d');
+  assert.equal(state.ups.lastChg, '2026-11-30 14:22:00');
+  assert.equal(state.ups.chgMin, 42.5);
+  assert.equal(state.ups.todayUsedMah, 312.4);
+  assert.equal(state.ups.todayUsedWh, 1.842);
+  assert.equal(state.ups.todayChgWh, 1.771);
+  assert.equal(state.ups.chgW, 2.5);
+  assert.equal(state.ups.useW, 0.85);
+
+  state.sourceMode = 'sim';
+  tickSimulator();
 });

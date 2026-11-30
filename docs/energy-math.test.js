@@ -4,7 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   makeEmptyEnergyAcc,
+  sanitizeSensorReadings,
   computeInstantPowerFlows,
+  computeReconciledLoadSummary,
   addFlowsToBucket,
   roundEnergyBucket,
   sumBucketsSince,
@@ -16,6 +18,10 @@ const {
   computeChargeAcceptance,
   computePvLoadEfficiency,
   buildEnergyDebugDiagnostics,
+  buildInaLaymanExplanations,
+  computeWattMeterReadout,
+  buildSimpleEnergyGuide,
+  evaluateMqttConnMessage,
   summarizeRawTelemetry,
   buildRawTelemetryCsv
 } = require('./energy-math');
@@ -329,3 +335,334 @@ test('buildEnergyDebugDiagnostics triggers LDR_UNCALIBRATED_DEFAULTS when status
   const codes = new Set(diag.accuracyAudit.warnings.map((w) => w.code));
   assert.ok(codes.has('LDR_UNCALIBRATED_DEFAULTS'));
 });
+
+test('buildInaLaymanExplanations builds plain-Indonesian provenance & formulas without alien math symbols', () => {
+  const measured = buildInaLaymanExplanations({
+    ina: { ok: true, busV: 12.60, ma: 50, avgMa: 50, shuntMv: 5.0, w: 0.63, xl1V: 6.5, srv6Ma: 85, soc: 87, runH: 191.4, tWh: 1.25, isChg: true, minV: 12.40 },
+    pv: { ok: true, busV: 17.0, ma: 400, w: 6.80, tWh: 9.50, netWh: 8.25 },
+    ups: { hw: true, batV: 3.95, vinV: 5.02, chg: true, pct: 80, ma: 145, capMah: 4400, usedMah: 880, remH: 24.3 },
+    astro: { eff: 96.5, aoi: 15.2 },
+    light: { lux: 65000, wm2: 591 }
+  });
+  assert.equal(measured.items.length, 6);
+  assert.match(measured.previewBadge, /6 Penjelasan Singkat/);
+  const pvMeasuredItem = measured.items.find((x) => x.key === 'pv');
+  assert.equal(pvMeasuredItem.sourceKind, 'measured');
+  assert.match(pvMeasuredItem.liveCalc, /17\.00 V × 0\.40 A = 6\.80 W/);
+  const loadItem = measured.items.find((x) => x.key === 'load');
+  assert.match(loadItem.liveCalc, /12\.60 V × 0\.05 A = 0\.63 W/);
+  for (const k of ['watt_meter', 'status', 'aki', 'pv', 'load', 'net', 'chart', 'car', 'tracking', 'ups']) {
+    assert.ok(measured.byKey[k], `Missing byKey.${k}`);
+    assert.ok(measured.byKey[k].origin && measured.byKey[k].formula && measured.byKey[k].liveCalc && measured.byKey[k].analogy);
+  }
+  const serializedMeasured = JSON.stringify(measured);
+  for (const sym of ['∑', 'Δ', 'η', 'Ω']) {
+    assert.ok(!serializedMeasured.includes(sym), `Unexpected alien math symbol ${sym} in layman explanations`);
+  }
+
+  const estimated = buildInaLaymanExplanations({
+    ina: { ok: true, busV: 12.35, ma: 45, w: 0.56, tWh: 0.80, sunW: 4.5, sunWh: 3.20, soc: 62, isChg: false },
+    pv: { ok: false, w: 4.5, tWh: 3.20 },
+    ups: { hw: false, est: true, pct: 95, ma: 145, capMah: 4400, usedMah: 220, remH: 28.8 },
+    astro: { eff: 92, aoi: 23 },
+    light: { lux: 26400, wm2: 240 }
+  });
+  const pvEstItem = estimated.items.find((x) => x.key === 'pv');
+  assert.equal(pvEstItem.sourceKind, 'estimated');
+  assert.match(pvEstItem.origin, /cahaya/i);
+  assert.match(pvEstItem.liveCalc, /26400 lux/);
+  const upsEstItem = estimated.items.find((x) => x.key === 'ups');
+  assert.equal(upsEstItem.sourceKind, 'estimated');
+
+  const offline = buildInaLaymanExplanations({ ina: { ok: false, busV: NaN }, pv: null, ups: { ma: NaN } });
+  assert.equal(offline.items.length, 6);
+  const serialized = JSON.stringify(offline);
+  assert.ok(!serialized.includes('NaN'), `Unexpected NaN in offline explanation: ${serialized}`);
+  assert.ok(!serialized.includes('undefined'), `Unexpected undefined in offline explanation: ${serialized}`);
+});
+
+test('evaluateMqttConnMessage prevents false-green flashes from retained MQTT status/telem packets', () => {
+  // Retained "online" before any live packet arrives -> must NOT turn green
+  const retainedOnline = evaluateMqttConnMessage({
+    topic: 'solartracker/rig1/status',
+    payload: 'online',
+    retain: true,
+    hasFreshTelem: false
+  });
+  assert.equal(retainedOnline.action, 'verify');
+  assert.equal(retainedOnline.isOnline, false);
+
+  // Retained "offline" -> immediately mark offline without delay
+  const retainedOffline = evaluateMqttConnMessage({
+    topic: 'solartracker/rig1/status',
+    payload: 'offline',
+    retain: true,
+    hasFreshTelem: false
+  });
+  assert.equal(retainedOffline.action, 'offline');
+  assert.equal(retainedOffline.isOnline, false);
+
+  // Retained telemetry snapshot -> ignore so stale broker payload does not fake online
+  const retainedTelem = evaluateMqttConnMessage({
+    topic: 'solartracker/rig1/telem',
+    payload: '{"fw":"v0.7.0"}',
+    retain: true,
+    hasFreshTelem: false
+  });
+  assert.equal(retainedTelem.action, 'ignore_retained_telem');
+  assert.equal(retainedTelem.isOnline, false);
+
+  // Fresh live telemetry -> accept and mark online
+  const liveTelem = evaluateMqttConnMessage({
+    topic: 'solartracker/rig1/telem',
+    payload: '{"fw":"v0.7.0"}',
+    retain: false,
+    hasFreshTelem: false
+  });
+  assert.equal(liveTelem.action, 'live_telem');
+  assert.equal(liveTelem.isOnline, true);
+
+  // Live non-retained "online" birth message -> mark online
+  const liveOnline = evaluateMqttConnMessage({
+    topic: 'solartracker/rig1/status',
+    payload: 'online',
+    retain: false,
+    hasFreshTelem: false
+  });
+  assert.equal(liveOnline.action, 'online');
+  assert.equal(liveOnline.isOnline, true);
+});
+
+test('buildInaLaymanExplanations includes calculation row tooltips and Tab 2 en_* layman explanations', () => {
+  const status = {
+    ina: { ok: true, busV: 12.70, ma: 48, avgMa: 52, peakMa: 410, shuntMv: 4.8, w: 0.61, soc: 92, tWh: 0.55, mah: 140, wh: 1.75, sagMv: 25, isChg: true },
+    pv: { ok: true, busV: 17.02, ma: 360, shuntMv: 36.0, w: 6.13, tWh: 5.40, netWh: 4.85 },
+    servo: { moves: 22 },
+    astro: { eff: 98.2, aoi: 10.8 },
+    pwr: { baseMv: 3308, sagMv: 14 }
+  };
+  const energyCtx = {
+    inst: computeInstantPowerFlows(status),
+    curH: { pvWh: 4.8, servoWh: 0.25, idle12vWh: 0.52, esp32Wh: 0.69, sensorsWh: 0.04, battInWh: 3.1, battOutWh: 0, lossAoiWh: 0.09, lossBuckWh: 0.1, lossSccWh: 0.33, lossBattWh: 0.42, lossUpsWh: 0.13, wasteWh: 1.07, upsOutWh: 0.86 },
+    rates: { perHourWh: 4.8, loadPerHourWh: 1.5, perDayWh: 48, loadPerDayWh: 36, netPerDayWh: 12, perWeekWh: 336, loadPerWeekWh: 252, perMonthWh: 1440, loadPerMonthWh: 1080 },
+    horizonLabel: '1 Jam Terakhir',
+    isInstant: false,
+    pvOk: true
+  };
+  const res = buildInaLaymanExplanations(status, energyCtx);
+
+  for (const key of [
+    'watt_meter', 'shunt_calc', 'need_full', 'mwh_step', 'sun_yield', 'cum_total',
+    'en_overview', 'en_horizon', 'en_verdict', 'en_manual_calc',
+    'en_ratio', 'en_pv', 'en_load', 'en_conv', 'en_chart', 'en_sim', 'en_ledger', 'en_raw',
+    'en_rate_hour', 'en_rate_day', 'en_rate_week', 'en_rate_month',
+    'en_item_pv', 'en_item_load', 'en_item_servo', 'en_waste_aoi', 'en_waste_buck'
+  ]) {
+    assert.ok(res.byKey[key], `Expected byKey.${key}`);
+    assert.ok(res.byKey[key].origin && res.byKey[key].formula && res.byKey[key].liveCalc && res.byKey[key].analogy, `Incomplete layman fields for ${key}`);
+  }
+  assert.match(res.byKey.en_pv.origin, /INA219 #2/);
+  assert.match(res.byKey.en_ratio.liveCalc, /4\.80 Wh/);
+  assert.match(res.byKey.shunt_calc.liveCalc, /48 mA/);
+});
+
+test('computeWattMeterReadout formats PV and 12V Load channels like the physical blue DC Watt Meter', () => {
+  const status = {
+    pv: { ok: true, busV: 13.15, minV: 12.85, ma: 280, w: 3.6, tMah: 152, tWh: 2.0, peakMa: 450, peakW: 6.2 },
+    ina: { ok: true, busV: 12.64, minV: 12.40, ma: 55, w: 0.70, tMah: 110, tWh: 1.4, peakMa: 420, peakW: 5.3 }
+  };
+  const pvMeter = computeWattMeterReadout(status, 'pv');
+  assert.equal(pvMeter.measured, true);
+  assert.equal(pvMeter.ampsText, '0.28A');
+  assert.equal(pvMeter.voltsText, '13.15V');
+  assert.equal(pvMeter.whText, '2.0Wh');
+  assert.equal(pvMeter.ahText, '0.152Ah');
+  assert.equal(pvMeter.apText, '0.45Ap');
+  assert.equal(pvMeter.vmText, '12.85Vm');
+  assert.equal(pvMeter.wpText, '6.2Wp');
+  assert.equal(pvMeter.wattsText, '3.6W');
+  assert.equal(pvMeter.queue.ah.text, '0.152Ah');
+  assert.equal(pvMeter.queue.vm.text, '12.85Vm');
+
+  const loadMeter = computeWattMeterReadout(status, 'load');
+  assert.equal(loadMeter.measured, true);
+  assert.equal(loadMeter.ampsText, '0.06A');
+  assert.equal(loadMeter.voltsText, '12.64V');
+  assert.equal(loadMeter.whText, '1.4Wh');
+  assert.equal(loadMeter.ahText, '0.110Ah');
+  assert.equal(loadMeter.apText, '0.42Ap');
+  assert.equal(loadMeter.vmText, '12.40Vm');
+  assert.equal(loadMeter.wpText, '5.3Wp');
+  assert.equal(loadMeter.wattsText, '0.7W');
+
+  const offline = computeWattMeterReadout({ pv: null, ina: { ok: false, busV: NaN } }, 'pv');
+  assert.equal(offline.measured, false);
+  const serialized = JSON.stringify(offline);
+  assert.ok(!serialized.includes('NaN') && !serialized.includes('undefined'));
+});
+
+test('computeUpsMetrics and extended layman explanations cover LDR, Kesehatan Perangkat, UPS charge/discharge, and Tab 2 mode tabs', () => {
+  const { computeUpsMetrics } = require('./energy-math');
+  const disch = computeUpsMetrics({ pct: 72, ma: 145, chg: false, usedMah: 1232, capMah: 4400, todayUsedMah: 480, todayUsedWh: 1.78, chgMin: 25, lastChg: '2026-11-30 09:00:00', lastFull: '2026-11-30 08:30:00' });
+  assert.equal(disch.mode, 'DISCHARGING');
+  assert.equal(disch.pillLabel, 'Dipakai');
+  assert.ok(disch.usePerHourWh > 0.7 && disch.usePerDayWh > 18 && disch.usePerWeekWh > 120);
+  assert.ok(disch.chgNeedPerDayWh > disch.usePerDayWh);
+
+  const chgState = computeUpsMetrics({ pct: 64, ma: 145, chg: true, chgW: 2.5, todayChgWh: 3.4, chgMin: 40 });
+  assert.equal(chgState.mode, 'CHARGING');
+  assert.equal(chgState.pillLabel, 'Sedang Cas');
+  assert.ok(chgState.estChgRemH > 0);
+
+  const exp = buildInaLaymanExplanations({
+    ldr1: { raw: 2150, mv: 1733, pct: 55, min: 2138, max: 2162, sd: 8, bih: true },
+    ldr2: { raw: 2096, mv: 1689, pct: 53, min: 2084, max: 2108, sd: 7, bih: true },
+    tempC: 39.2,
+    wifi: { ok: true, rssi: -58 },
+    uptimeMs: 3720000,
+    bootCount: 4,
+    brownoutCount: 0,
+    pwr: { baseMv: 3308, sagMv: 12 },
+    servo: { moves: 14, pwmS: 22, pwm: false, locked: false },
+    stats: { trackS: 120, holdS: 340, satS: 5 },
+    ups: { pct: 72, ma: 145, chg: false, usedMah: 1232, capMah: 4400, todayUsedMah: 480, todayUsedWh: 1.78, chgMin: 25 },
+    ina: { ok: true, busV: 12.6, ma: 50, w: 0.63, soc: 80, tWh: 1.1 },
+    pv: { ok: true, busV: 17.0, ma: 300, w: 5.1, tWh: 4.5 }
+  });
+  for (const k of [
+    'ldr_voltage', 'ldr_stability', 'ldr_polarity',
+    'dev_temp', 'dev_wifi', 'dev_uptime', 'dev_power', 'dev_moves', 'dev_track',
+    'ups_state', 'ups_last_chg', 'ups_daily_used', 'ups_chg_time', 'ups_usage_rates', 'ups_chg_rates',
+    'en_comp_ledger', 'en_waste_ledger',
+    'en_mode_flow', 'en_mode_components', 'en_mode_battery', 'en_mode_waste', 'en_mode_raw'
+  ]) {
+    assert.ok(exp.byKey[k], `Missing byKey.${k}`);
+    assert.ok(exp.byKey[k].title && exp.byKey[k].desc && exp.byKey[k].liveCalc && exp.byKey[k].range, `Incomplete byKey.${k}`);
+  }
+  assert.match(exp.byKey.ldr_voltage.liveCalc, /1733 mV/);
+  assert.match(exp.byKey.dev_temp.liveCalc, /39\.2°C/);
+  assert.match(exp.byKey.ups_usage_rates.liveCalc, /Wh\/hari/);
+});
+
+test('buildSimpleEnergyGuide returns 4 plain-language cards without Hal Penting, Tanya-Jawab Dosen, or alien symbols', () => {
+  const status = {
+    ina: { ok: true, busV: 12.74, ma: 52, w: 0.66, soc: 93 },
+    pv: { ok: true, busV: 13.15, ma: 280, w: 3.68, tWh: 2.0 },
+    light: { lux: 42000 }
+  };
+  const energyCtx = {
+    inst: computeInstantPowerFlows(status),
+    curH: { pvWh: 3.68, servoWh: 0.22, idle12vWh: 0.50, esp32Wh: 0.69, sensorsWh: 0.04, battInWh: 1.9, battOutWh: 0, wasteWh: 0.85 },
+    horizonLabel: 'Saat Ini (Live)',
+    isInstant: true,
+    pvOk: true
+  };
+  const guide = buildSimpleEnergyGuide(status, energyCtx);
+  assert.equal(guide.cards.length, 4);
+  assert.equal(guide.keyFacts, undefined);
+  assert.equal(guide.lecturerQa, undefined);
+  assert.match(guide.previewBadge, /4 Penjelasan Singkat/);
+  const serialized = JSON.stringify(guide);
+  for (const sym of ['∑', 'Δ', 'η', 'Ω', 'Tanya-Jawab', 'Hal Penting']) {
+    assert.ok(!serialized.includes(sym), `Unexpected forbidden text/symbol ${sym} in simple energy guide`);
+  }
+
+  // Offline / malformed inputs must never produce NaN or undefined
+  const offlineGuide = buildSimpleEnergyGuide({ ina: { busV: NaN }, pv: null }, null);
+  const offlineStr = JSON.stringify(offlineGuide);
+  assert.ok(!offlineStr.includes('NaN'), `Unexpected NaN in offline simple guide: ${offlineStr}`);
+  assert.ok(!offlineStr.includes('undefined'), `Unexpected undefined in offline simple guide: ${offlineStr}`);
+});
+
+test('sanitizeSensorReadings clamps impossible spikes and rejects NaN/Infinity glitches', () => {
+  const safe = sanitizeSensorReadings({
+    pv: { ok: true, busV: 999, ma: -50, w: NaN },
+    ina: { busV: -12, ma: 250000, w: Infinity },
+    ups: { ma: 99999 },
+    tempC: 500,
+    servo: { deg: 250 },
+    astro: { eff: -10 }
+  });
+  assert.equal(safe.pvBusV, 60);
+  assert.equal(safe.pvMa, 0);
+  assert.equal(safe.pvW, 0);
+  assert.equal(safe.inaBusV, 0);
+  assert.equal(safe.inaMa, 100000);
+  assert.equal(safe.inaW, 0);
+  assert.equal(safe.upsMa, 5000);
+  assert.equal(safe.tempC, 110);
+  assert.equal(safe.servoDeg, 180);
+  assert.equal(safe.cosEff, 5);
+  for (const [k, v] of Object.entries(safe)) {
+    assert.ok(v === null || Number.isFinite(v), `Expected finite or null for ${k}, got ${v}`);
+  }
+
+  const missingTemp = sanitizeSensorReadings({ tempC: NaN });
+  assert.equal(missingTemp.tempC, null);
+});
+
+test('computeReconciledLoadSummary reconciles Tab 1 12V load with Tab 2 total system load (+ESP32)', () => {
+  const sample = {
+    pv: { ok: true, w: 6.20, ma: 360, dropV: 0.3 },
+    ina: { ok: true, busV: 12.70, w: 0.61, idleMa: 45 },
+    ups: { ma: 145 },
+    astro: { eff: 98 }
+  };
+  const flows = computeInstantPowerFlows(sample);
+  const rec = computeReconciledLoadSummary(sample);
+
+  assert.equal(rec.pvW, 6.2);
+  assert.equal(rec.load12vW, 0.61);
+  assert.equal(rec.totalTrackerW, Math.round(flows.trackerTotalW * 100) / 100);
+  assert.ok(rec.totalTrackerW > rec.load12vW, 'Total system load (+ESP32) should exceed 12V rail alone');
+  assert.equal(rec.tab1Subtext, `Total semua alat (+ESP32): ${rec.totalTrackerW.toFixed(2)} W`);
+  assert.equal(rec.diff12vW, Math.round((rec.pvW - rec.load12vW) * 100) / 100);
+  assert.equal(rec.diffTotalW, Math.round((rec.pvW - rec.totalTrackerW) * 100) / 100);
+});
+
+test('buildInaLaymanExplanations covers all 10 Penggerak Panel (Servo) card info keys without alien symbols', () => {
+  const res = buildInaLaymanExplanations({
+    servo: {
+      mode: 'HYBRID',
+      deg: 92,
+      target: 90,
+      min: 15,
+      max: 165,
+      trim: 2,
+      ctr: 90,
+      invert: false,
+      moving: false,
+      pwm: false,
+      atLimit: false,
+      locked: false,
+      moves: 18
+    },
+    delta: 2,
+    decision: 'HOLD',
+    light: { deg: 90, offDeg: 0, lux: 23100, wm2: 210, reg: 'CLOUDY', cm: 0 },
+    clk: { deg: 90, day: true, sMin: 360, eMin: 1080, bias: 1, maxB: 15 },
+    park: { on: false, deg: 90, darkS: 0, thrS: 300 },
+    astro: { el: 58.0, az: 90, eff: 100.0, aoi: 0.4, lat: -6.2, lon: 106.82, step: 4 }
+  });
+
+  const servoKeys = [
+    'servo_target_range', 'servo_motion', 'servo_light_vec', 'servo_clock_sched',
+    'servo_modes', 'servo_astro', 'servo_adv_state',
+    'servo_limits', 'servo_trim_cal', 'servo_schedule_geo'
+  ];
+  for (const k of servoKeys) {
+    assert.ok(res.byKey[k], `Missing byKey.${k}`);
+    assert.ok(res.byKey[k].title && res.byKey[k].desc && res.byKey[k].liveCalc && res.byKey[k].range, `Incomplete byKey.${k}`);
+  }
+  assert.match(res.byKey.servo_target_range.liveCalc, /92°/);
+  assert.match(res.byKey.servo_astro.liveCalc, /58\.0°/);
+  assert.match(res.byKey.servo_adv_state.liveCalc, /\+2°/);
+  const serialized = JSON.stringify(servoKeys.map((k) => res.byKey[k]));
+  for (const sym of ['∑', 'Δ', 'η', 'Ω']) {
+    assert.ok(!serialized.includes(sym), `Unexpected alien math symbol ${sym} in servo explanations`);
+  }
+  assert.ok(!serialized.includes('NaN') && !serialized.includes('undefined'));
+});
+
+
+
