@@ -1534,6 +1534,7 @@ static size_t gSavedWifiCount = 0;
 static MqttConfig gMqttCfg = {"", 8883, "", "", "rig1"};
 
 static bool gSetupMode = false;
+static bool gBootSetupMode = true; // true = langsung buka SolarTracker-Setup tiap awal hidup (bisa diubah via portal / 'wifi boot auto')
 static bool gPortalRoutesInit = false;
 static DNSServer gDns;
 static WebServer gPortalServer(80);
@@ -1956,6 +1957,7 @@ static void saveNetConfig() {
         gPrefs.putString("m_user", gMqttCfg.user);
         gPrefs.putString("m_pass", gMqttCfg.pass);
         gPrefs.putString("m_dev", gMqttCfg.dev);
+        gPrefs.putBool("w_bset", gBootSetupMode);
         gPrefs.end();
     }
 }
@@ -2030,6 +2032,7 @@ static void loadNetConfig() {
         String mp = gPrefs.getString("m_pass", MQTT_PASS);
         String md = gPrefs.getString("m_dev",  MQTT_DEVICE_ID);
         gMqttCfg.port = gPrefs.getUShort("m_port", MQTT_PORT);
+        gBootSetupMode = gPrefs.getBool("w_bset", true);
         strncpy(gMqttCfg.host, mh.c_str(), sizeof(gMqttCfg.host) - 1); gMqttCfg.host[sizeof(gMqttCfg.host) - 1] = '\0';
         strncpy(gMqttCfg.user, mu.c_str(), sizeof(gMqttCfg.user) - 1); gMqttCfg.user[sizeof(gMqttCfg.user) - 1] = '\0';
         strncpy(gMqttCfg.pass, mp.c_str(), sizeof(gMqttCfg.pass) - 1); gMqttCfg.pass[sizeof(gMqttCfg.pass) - 1] = '\0';
@@ -2222,8 +2225,12 @@ static const char SETUP_HTML[] PROGMEM = R"rawliteral(
   </div>
 
   <div class="card">
-    <div class="lbl"><span>3. WiFi Tersimpan (Auto-Connect)</span></div>
+    <div class="lbl"><span>3. WiFi Tersimpan &amp; Mode Awal Hidup</span></div>
     <div id="savedList" class="list"><div class="meta">Memuat...</div></div>
+    <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;cursor:pointer">
+      <input id="chkBootSetup" type="checkbox" style="width:auto;margin:0" onchange="setBootMode(this.checked)">
+      <span>Buka Setup WiFi manual setiap awal hidup</span>
+    </label>
     <div class="row" style="margin-top:10px">
       <button class="btn s" onclick="exitSetup()">Selesai &amp; Mulai Normal</button>
     </div>
@@ -2257,6 +2264,8 @@ async function loadSaved(){
   try{
     const d=await (await fetch('/api/wifi/list')).json();
     document.getElementById('stBadge').textContent=d.connected?('STA: '+d.connected):'MODE SETUP';
+    const chk=document.getElementById('chkBootSetup');
+    if(chk&&typeof d.bootSetup==='boolean') chk.checked=d.bootSetup;
     el.innerHTML='';
     if(!d.saved||!d.saved.length){el.innerHTML='<div class="meta">Belum ada WiFi tersimpan.</div>';return;}
     for(const s of d.saved){
@@ -2286,6 +2295,10 @@ async function delWifi(ssid){
   await fetch('/api/wifi/del',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid})});
   showMsg('WiFi '+ssid+' dihapus.',true);
   loadSaved();
+}
+async function setBootMode(en){
+  await fetch('/api/wifi/bootmode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bootSetup:!!en})});
+  showMsg(en?'Mode Setup WiFi aktif setiap awal hidup.':'Mode Auto-Connect aktif saat awal hidup.',true);
 }
 async function exitSetup(){
   showMsg('Menutup hotspot setup & beralih ke mode normal...',true);
@@ -2579,11 +2592,22 @@ static void startSetupPortal() {
         gPortalServer.on("/api/wifi/list", HTTP_GET, []() {
             JsonDocument doc;
             doc["connected"] = (WiFi.status() == WL_CONNECTED) ? WiFi.SSID() : "";
+            doc["bootSetup"] = gBootSetupMode;
             JsonArray arr = doc["saved"].to<JsonArray>();
             for (size_t i = 0; i < gSavedWifiCount; ++i) arr.add(gSavedWifis[i].ssid);
             String out;
             serializeJson(doc, out);
             gPortalServer.send(200, "application/json", out);
+        });
+
+        gPortalServer.on("/api/wifi/bootmode", HTTP_POST, []() {
+            JsonDocument doc;
+            deserializeJson(doc, gPortalServer.arg("plain"));
+            gBootSetupMode = doc["bootSetup"] | false;
+            saveNetConfig();
+            logf(LogLevel::INFO, "WIFI", "Mode awal hidup disimpan: %s",
+                 gBootSetupMode ? "SETUP MANUAL (SolarTracker-Setup)" : "AUTO-CONNECT");
+            gPortalServer.send(200, "application/json", "{\"ok\":true}");
         });
 
         gPortalServer.on("/api/wifi/add", HTTP_POST, []() {
@@ -3860,9 +3884,17 @@ static void handleSerialCommand(char* line) {
         }
     } else if (strcmp(line, "wifi setup") == 0) {
         startSetupPortal();
+    } else if (strcmp(line, "wifi boot setup") == 0) {
+        gBootSetupMode = true;
+        saveNetConfig();
+        logf(LogLevel::INFO, "WIFI", "Mode awal hidup: SETUP MANUAL (tiap boot buka hotspot '%s').", Config::SETUP_AP_SSID);
+    } else if (strcmp(line, "wifi boot auto") == 0) {
+        gBootSetupMode = false;
+        saveNetConfig();
+        logf(LogLevel::INFO, "WIFI", "Mode awal hidup: AUTO-CONNECT (tahan tombol BOOT saat nyala jika ingin setup manual).");
     } else if (strcmp(line, "wifi status") == 0) {
         bool ok = (WiFi.status() == WL_CONNECTED);
-        logf(LogLevel::INFO, "WIFI", "connected=%s ssid='%s' ip=%s gw=%s rssi=%d dBm ch=%ld saved=%u disc=%lu lastRsn=%u(%s) setup=%s",
+        logf(LogLevel::INFO, "WIFI", "connected=%s ssid='%s' ip=%s gw=%s rssi=%d dBm ch=%ld saved=%u disc=%lu lastRsn=%u(%s) setup=%s bootSetup=%s",
              ok ? "yes" : "no",
              ok ? WiFi.SSID().c_str() : gActiveWifiSsid,
              ok ? WiFi.localIP().toString().c_str() : "-",
@@ -3873,7 +3905,8 @@ static void handleSerialCommand(char* line) {
              static_cast<unsigned long>(gWifiDiscCount),
              static_cast<unsigned>(gLastWifiDiscReason),
              wifiReasonToString(gLastWifiDiscReason),
-             gSetupMode ? "yes" : "no");
+             gSetupMode ? "yes" : "no",
+             gBootSetupMode ? "manual" : "auto");
     } else if (strcmp(line, "wifi scan") == 0) {
         wifiScanAndLog();
     } else if (strcmp(line, "wifi list") == 0) {
@@ -4199,8 +4232,12 @@ void setup() {
          resetReasonToString(gResetReason), static_cast<unsigned long>(ESP.getFreeHeap()),
          static_cast<unsigned long>(ESP.getMaxAllocHeap()));
 
-    // Coba konek WiFi dulu (PVS5V -> Power123 -> tersimpan); jika tidak ada yang konek, buka hotspot SolarTracker-Setup (stabil, tidak kedip)
-    if (!tryConnectSavedWifis()) {
+    // Jika mode Setup Manual saat awal hidup aktif (atau tombol BOOT ditekan saat nyala), langsung buka hotspot SolarTracker-Setup
+    if (gBootSetupMode || digitalRead(Config::PIN_BOOT_BTN) == LOW) {
+        logf(LogLevel::INFO, "WIFI", "Awal hidup -> langsung buka WiFi Setup '%s' (atur manual di http://192.168.4.1/ atau klik 'Selesai & Mulai Normal').",
+             Config::SETUP_AP_SSID);
+        startSetupPortal();
+    } else if (!tryConnectSavedWifis()) {
         startSetupPortal();
     } else {
         gLastNetCheckMs = 0;
@@ -4233,8 +4270,17 @@ void loop() {
         gPortalServer.handleClient();
         if (gPendingExitSetup && static_cast<int32_t>(now - gPendingExitMs) >= 0) {
             stopSetupPortal();
-            gLastNetCheckMs = 0;
-            ensureNetworkAndMqtt();
+            if (WiFi.status() != WL_CONNECTED) {
+                if (!tryConnectSavedWifis()) {
+                    startSetupPortal();
+                } else {
+                    gLastNetCheckMs = 0;
+                    ensureNetworkAndMqtt();
+                }
+            } else {
+                gLastNetCheckMs = 0;
+                ensureNetworkAndMqtt();
+            }
         } else if (!gPendingExitSetup && WiFi.softAPgetStationNum() == 0 && (now - gLastSetupRetryMs) >= 120000UL) {
             // Auto-cek balik setiap 2 menit (120 dtk) jika tidak ada HP konek — cepat pulih bila router menyala lagi!
             gLastSetupRetryMs = now;
