@@ -701,6 +701,16 @@
           </div>
         </div>
       </div>
+      <div class="card" style="margin-top:12px;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <span class="label" style="margin:0">Unduh Data CSV (Monitor · Servo · Energi · UPS)</span>
+        <div class="btn-group" style="flex-wrap:wrap">
+          <button type="button" class="btn btn-secondary" data-csv-section="all" data-csv-range="live" style="padding:4px 10px;font-size:0.74rem">Live (15m)</button>
+          <button type="button" class="btn btn-secondary" data-csv-section="all" data-csv-range="1h" style="padding:4px 10px;font-size:0.74rem">1 Jam</button>
+          <button type="button" class="btn btn-secondary" data-csv-section="all" data-csv-range="24h" style="padding:4px 10px;font-size:0.74rem">24 Jam</button>
+          <button type="button" class="btn btn-secondary" data-csv-section="all" data-csv-range="7d" style="padding:4px 10px;font-size:0.74rem">7 Hari</button>
+          <button type="button" class="btn btn-primary" data-csv-section="all" data-csv-range="30d" style="padding:4px 10px;font-size:0.74rem">Semua Data · 1 Bulan</button>
+        </div>
+      </div>
     </section>
 
     <!-- ==================== VIEW 2: ENERGI & EFISIENSI PANEL ==================== -->
@@ -727,6 +737,18 @@
             <button type="button" class="ina-info-btn" data-help="en_horizon" aria-label="Penjelasan perbedaan rentang waktu Watt sesaat dan Wh akumulasi">i</button>
             <button type="button" id="btnEnCsv" class="btn btn-secondary" data-csv-section="energy" style="padding:5px 10px;font-size:0.74rem" title="Unduh CSV Energi & Efisiensi sesuai rentang waktu terpilih (Saat Ini – 1 Bulan)">CSV Energi</button>
             <button type="button" id="btnEnCsvAll" class="btn btn-primary" data-csv-section="all" style="padding:5px 10px;font-size:0.74rem" title="Unduh semua data lengkap (Monitor, Energi, Servo, UPS) sesuai rentang waktu">CSV Semua</button>
+          </div>
+        </div>
+
+        <!-- Quick CSV Export Bar (1 Jam - 1 Bulan) -->
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:rgba(128,128,128,0.06);border:1px solid var(--line);margin-bottom:10px">
+          <span class="muted-sm" style="font-weight:600">Unduh CSV Energi &amp; Efisiensi:</span>
+          <div class="btn-group" style="flex-wrap:wrap">
+            <button type="button" class="btn btn-secondary" data-csv-section="energy" data-csv-range="1h" style="padding:4px 9px;font-size:0.72rem">1 Jam</button>
+            <button type="button" class="btn btn-secondary" data-csv-section="energy" data-csv-range="24h" style="padding:4px 9px;font-size:0.72rem">24 Jam</button>
+            <button type="button" class="btn btn-secondary" data-csv-section="energy" data-csv-range="7d" style="padding:4px 9px;font-size:0.72rem">7 Hari</button>
+            <button type="button" class="btn btn-secondary" data-csv-section="energy" data-csv-range="30d" style="padding:4px 9px;font-size:0.72rem">1 Bulan</button>
+            <button type="button" class="btn btn-primary" data-csv-section="all" data-csv-range="30d" style="padding:4px 9px;font-size:0.72rem">Semua Fitur · 1 Bulan</button>
           </div>
         </div>
 
@@ -812,16 +834,16 @@
               <span class="ina-v2-sub">Listrik masuk dari panel surya</span>
             </div>
 
-            <!-- KPI 3: Listrik Dipakai Alat -->
+            <!-- KPI 3: Beban 12V (Panel/Aki) & UPS 5V Terpisah -->
             <div class="en-v2-kpi">
               <div class="ina-v2-kpi-head">
-                <span class="ina-v2-lbl"><span class="ina-swatch sw-load"></span>Listrik Dipakai Alat</span>
-                <button type="button" class="ina-info-btn" data-help="en_load" aria-label="Penjelasan listrik yang dipakai semua bagian alat">i</button>
+                <span class="ina-v2-lbl"><span class="ina-swatch sw-load"></span>Beban 12V (Panel/Aki)</span>
+                <button type="button" class="ina-info-btn" data-help="en_load" aria-label="Penjelasan beban 12V dari panel atau aki dan daya ESP32 dari UPS 5V">i</button>
               </div>
               <strong class="ina-v2-val mono" id="effLoadVal">0.00 W</strong>
               <div class="en-v2-mini-track"><div id="effLoadBar" class="en-v2-mini-fill is-load" style="width:0%"></div></div>
               <span class="ina-v2-sub mono en-v2-load-split">
-                Motor <b id="effServoVal">0.00 W</b> · ESP <b id="effEspVal">0.00 W</b> · Sensor <b id="effSensorVal">0.00 W</b>
+                Motor 12V <b id="effServoVal">0.00 W</b> · UPS 5V Terpisah: ESP <b id="effEspVal">0.00 W</b> + Sensor <b id="effSensorVal">0.00 W</b>
               </span>
             </div>
 
@@ -1190,6 +1212,16 @@
               <div class="kv"><span>Kestabilan Listrik 3.3V</span><strong class="mono" id="metaPower">--</strong></div>
               <div class="kv"><span>Riwayat Restart &amp; Drop</span><strong class="mono" id="brownoutTxt">Drop 0x</strong></div>
             </div>
+            <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <span class="muted-sm" style="font-weight:600">Unduh CSV Sensor &amp; Alat:</span>
+              <div class="btn-group" style="flex-wrap:wrap">
+                <button type="button" class="btn btn-secondary" data-csv-section="monitor" data-csv-range="1h" style="padding:3px 9px;font-size:0.72rem">1 Jam</button>
+                <button type="button" class="btn btn-secondary" data-csv-section="monitor" data-csv-range="24h" style="padding:3px 9px;font-size:0.72rem">24 Jam</button>
+                <button type="button" class="btn btn-secondary" data-csv-section="monitor" data-csv-range="7d" style="padding:3px 9px;font-size:0.72rem">7 Hari</button>
+                <button type="button" class="btn btn-secondary" data-csv-section="monitor" data-csv-range="30d" style="padding:3px 9px;font-size:0.72rem">1 Bulan</button>
+                <button type="button" class="btn btn-primary" data-csv-section="all" data-csv-range="30d" style="padding:3px 9px;font-size:0.72rem">Semua Data · 1 Bulan</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -1427,7 +1459,7 @@
 
   <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"></script>
   <script src="./energy-math.js?v=9"></script>
-  <script src="./app.js?v=49"></script>
+  <script src="./app.js?v=50"></script>
   <script type="module" src="./rig3d.js?v=14"></script>
 </body>
 </html>

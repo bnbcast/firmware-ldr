@@ -1962,19 +1962,28 @@ function buildCsvDownloadUrl(section = 'all', range = '7d') {
   }
   return `${API_BASE}/api/export.csv?range=${encodeURIComponent(r)}&section=${encodeURIComponent(sec)}`;
 }
-function triggerCsvFileDownload(url, filenameHint) {
-  const a = document.createElement('a');
-  a.href = url;
-  if (filenameHint) a.download = filenameHint;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+async function triggerCsvFileDownload(url, filenameHint) {
+  try {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objUrl;
+    a.download = filenameHint || 'solartracker.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+  } catch (err) {
+    showMacToast(`Gagal mengunduh CSV (${err.message || 'jaringan'}).`, 'err');
+  }
 }
-function downloadFeatureCsv(section = 'all', explicitRange = null) {
+async function downloadFeatureCsv(section = 'all', explicitRange = null) {
   const r = resolveCsvRangeForContext(explicitRange);
   const sec = section || 'all';
   showMacToast(`Mengunduh CSV ${sec.toUpperCase()} (${r === '30d' ? '1 Bulan' : r})...`, 'ok');
-  triggerCsvFileDownload(buildCsvDownloadUrl(sec, r), `solartracker-${mqttDevId}-${sec}-${r}.csv`);
+  await triggerCsvFileDownload(buildCsvDownloadUrl(sec, r), `solartracker-${mqttDevId}-${sec}-${r}.csv`);
 }
 document.querySelectorAll('[data-csv-section]').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -1991,15 +2000,14 @@ if (btnCsvEl) {
 }
 const btnCsvBundle = document.getElementById('btnCsvBundle');
 if (btnCsvBundle) {
-  btnCsvBundle.addEventListener('click', () => {
+  btnCsvBundle.addEventListener('click', async () => {
     const r = document.getElementById('csvRangeSelect')?.value || '30d';
     const sections = ['all', 'monitor', 'energy', 'servo', 'ups'];
     showMacToast(`Mengunduh 5 file CSV (${r === '30d' ? '1 Bulan' : r})...`, 'ok');
-    sections.forEach((sec, idx) => {
-      setTimeout(() => {
-        triggerCsvFileDownload(buildCsvDownloadUrl(sec, r), `solartracker-${mqttDevId}-${sec}-${r}.csv`);
-      }, idx * 380);
-    });
+    for (const sec of sections) {
+      await triggerCsvFileDownload(buildCsvDownloadUrl(sec, r), `solartracker-${mqttDevId}-${sec}-${r}.csv`);
+      await new Promise((res) => setTimeout(res, 320));
+    }
   });
 }
 const btnInaThesisCsv = document.getElementById('btnInaThesisCsv');
@@ -3123,13 +3131,14 @@ function updateEnergyInspectorBar(p, unit) {
   const scale = p.scale;
   const fmtV = (v) => `${(v >= 10 ? v.toFixed(1) : v.toFixed(2))} ${unit}`;
   const pvV = (b.pvWh || 0) * scale;
-  const trkV = ((b.servoWh || 0) + (b.idle12vWh || 0) + (b.esp32Wh || 0) + (b.sensorsWh || 0)) * scale;
+  const load12V = ((b.servoWh || 0) + (b.idle12vWh || 0)) * scale;
+  const ups5V = ((b.esp32Wh || 0) + (b.sensorsWh || 0)) * scale;
   const bIn = (b.battInWh || 0) * scale;
   const bOut = (b.battOutWh || 0) * scale;
   const wst = (b.wasteWh || 0) * scale;
   setTxt('enInspTime', fmtBucketLabel(b));
   setTxt('enInspPv', `PV: ${fmtV(pvV)}`);
-  setTxt('enInspLoad', `Tracker: ${fmtV(trkV)} (Srv ${fmtV((b.servoWh || 0) * scale)} · ESP ${fmtV((b.esp32Wh || 0) * scale)})`);
+  setTxt('enInspLoad', `Beban 12V: ${fmtV(load12V)} · UPS 5V (ESP): ${fmtV(ups5V)}`);
   setTxt('enInspBatt', bIn >= bOut ? `Aki +${fmtV(bIn)}` : `Aki -${fmtV(bOut)}`);
   setTxt('enInspWaste', `Terbuang: ${fmtV(wst)}`);
 }
@@ -3483,15 +3492,16 @@ function renderEfficiencyCalculator(view, isInst, pvOk, hShortLbl) {
   }
 
   setTxt('effPvVal', fmtMeasure(eff.pvWh));
-  setTxt('effLoadVal', fmtMeasure(eff.loadTotalWh));
+  setTxt('effLoadVal', fmtMeasure(eff.servoTotalWh));
   setTxt('effServoVal', fmtMeasure(eff.servoTotalWh));
   setTxt('effEspVal', fmtMeasure(eff.esp32Wh));
   setTxt('effSensorVal', fmtMeasure(eff.sensorsWh));
 
   const pvBar = document.getElementById('effPvBar');
   const loadBar = document.getElementById('effLoadBar');
+  const load12BarPct = Math.max(0, Math.min(100, eff.pvWh > 0 ? (eff.servoTotalWh / Math.max(eff.pvWh, eff.servoTotalWh)) * 100 : (eff.servoTotalWh > 0 ? 100 : 0)));
   if (pvBar) pvBar.style.width = `${eff.pvBarPct.toFixed(1)}%`;
-  if (loadBar) loadBar.style.width = `${eff.loadBarPct.toFixed(1)}%`;
+  if (loadBar) loadBar.style.width = `${load12BarPct.toFixed(1)}%`;
 
   const drawer = document.getElementById('effManualDrawer');
   if (drawer) drawer.style.display = activeEffCalcMode === 'manual' ? 'flex' : 'none';
@@ -3580,14 +3590,19 @@ function renderEnergyAnalytics() {
   const modeInfoBtn = document.getElementById('enModeInfoBtn');
   if (modeInfoBtn) modeInfoBtn.dataset.help = modeHelpKey;
 
-  const compLoadWh = curH.servoWh + curH.idle12vWh + curH.esp32Wh + curH.sensorsWh;
+  const load12vWh = curH.servoWh + curH.idle12vWh;
+  const load12vW = inst.servoW + inst.idle12vW;
+  const ups5vWh = curH.esp32Wh + curH.sensorsWh;
+  const ups5vW = inst.esp32W + inst.sensorsW;
+  const compLoadWh = load12vWh + ups5vWh;
   const compLoadW = inst.trackerTotalW;
-  const compTxt = isInst ? `${compLoadW.toFixed(2)} W` : fmtEnergyVal(compLoadWh);
+  const comp12vTxt = isInst ? `${load12vW.toFixed(2)} W` : fmtEnergyVal(load12vWh);
+  const compUpsTxt = isInst ? `${ups5vW.toFixed(2)} W` : fmtEnergyVal(ups5vWh);
   const wasteTxt = isInst ? `${inst.wasteW.toFixed(2)} W` : fmtEnergyVal(curH.wasteWh);
-  setTxt('enCompTotalBadge', `Dipakai Alat: ${compTxt}`);
+  setTxt('enCompTotalBadge', `Beban 12V: ${comp12vTxt} · UPS 5V: ${compUpsTxt}`);
   setTxt('enWasteTotalBadge', `Total Hilang: ${wasteTxt}`);
   setTxt('enSimPreview', `Perkiraan: ${Number(rates.perDayWh || 0).toFixed(1)} Wh/hari · ${activeEffCalcMode === 'manual' ? 'Coba Hitung' : 'Data Live'}`);
-  setTxt('enLedgerPreview', `Dipakai: ${compTxt} · Hilang: ${wasteTxt}`);
+  setTxt('enLedgerPreview', `Beban 12V: ${comp12vTxt} · UPS 5V: ${compUpsTxt} · Hilang: ${wasteTxt}`);
 
   const battGrossInW = inst.battChargeGrossW || (inst.battInW + inst.lossBattW);
   const battGrossInWh = curH.battInWh + curH.lossBattWh;
@@ -3597,11 +3612,11 @@ function renderEnergyAnalytics() {
 
   renderLedgerRows('enComponentRows', [
     { helpKey: 'en_item_pv', label: 'Listrik Masuk Panel Surya', w: inst.pvW, wh: curH.pvWh, color: '#f59e0b', desc: pvOk ? 'Dibaca langsung dari sensor Panel Surya' : 'Diperkirakan dari terang cahaya matahari', tip: pvOk ? 'Dibaca langsung dari sensor di jalur Panel Surya.' : 'Diperkirakan dari terang cahaya matahari di sensor cahaya.' },
-    { helpKey: 'en_item_load', label: 'Total Pemakaian Semua Alat', w: compLoadW, wh: compLoadWh, color: '#0284c7', desc: 'Gabungan motor penggerak + otak ESP32 + sensor', tip: 'Total listrik untuk menggerakkan panel dan menjalankan alat.' },
-    { helpKey: 'en_item_servo', label: 'Motor Penggerak Panel', w: inst.servoW, wh: curH.servoWh, color: '#007aff', desc: 'Tenaga gerak saat panel memutar arah', tip: 'Listrik tambahan saat motor menggeser panel mengikuti matahari.' },
-    { helpKey: 'en_item_idle', label: 'Siaga Penurun Tegangan & Motor', w: inst.idle12vW, wh: curH.idle12vWh, color: '#60a5fa', desc: 'Listrik kecil saat motor diam menunggu', tip: 'Listrik siaga kecil saat motor dalam posisi diam.' },
-    { helpKey: 'en_item_esp', label: 'Otak Alat (ESP32 & WiFi)', w: inst.esp32W, wh: curH.esp32Wh, color: '#7c3aed', desc: 'Proses data, hitung posisi matahari & kirim WiFi', tip: 'Listrik untuk otak alat ESP32 dan koneksi WiFi.' },
-    { helpKey: 'en_item_sensor', label: 'Sensor Cahaya, Jam & Daya', w: inst.sensorsW, wh: curH.sensorsWh, color: '#14b8a6', desc: 'Semua sensor kecil pada alat', tip: 'Pemakaian listrik sangat kecil untuk sensor cahaya, jam, dan daya.' },
+    { helpKey: 'en_item_load', label: 'Beban Jalur 12V (Dari Panel/Aki)', w: load12vW, wh: load12vWh, color: '#0284c7', desc: 'Hanya motor penggerak & penurun tegangan 12V (ESP32 terpisah di UPS 5V)', tip: 'Listrik yang benar-benar ditarik dari jalur Panel/Aki 12V.' },
+    { helpKey: 'en_item_servo', label: 'Motor Penggerak Panel (12V → 6.5V)', w: inst.servoW, wh: curH.servoWh, color: '#007aff', desc: 'Tenaga gerak saat panel memutar arah', tip: 'Listrik tambahan saat motor menggeser panel mengikuti matahari.' },
+    { helpKey: 'en_item_idle', label: 'Siaga Penurun Tegangan & Motor (12V)', w: inst.idle12vW, wh: curH.idle12vWh, color: '#60a5fa', desc: 'Listrik kecil saat motor diam menunggu', tip: 'Listrik siaga kecil saat motor dalam posisi diam.' },
+    { helpKey: 'en_item_esp', label: 'Otak Alat (ESP32 & WiFi · UPS 5V)', w: inst.esp32W, wh: curH.esp32Wh, color: '#7c3aed', desc: 'Diambil dari Baterai Cadangan UPS 5V (tidak ambil dari Panel/Aki)', tip: 'Listrik untuk otak alat ESP32 dan koneksi WiFi dari UPS 5V.' },
+    { helpKey: 'en_item_sensor', label: 'Sensor Cahaya, Jam & Daya (UPS 5V)', w: inst.sensorsW, wh: curH.sensorsWh, color: '#14b8a6', desc: 'Disuplai 3.3V dari ESP32 / UPS 5V', tip: 'Pemakaian listrik sangat kecil untuk sensor cahaya, jam, dan daya.' },
     { helpKey: 'en_item_batt_in', label: 'Mengalir Mengisi Aki 12V (+)', w: battGrossInW, wh: battGrossInWh, color: '#16a34a', desc: `Tersimpan bersih ${isInst ? inst.battInW.toFixed(2) + 'W' : fmtEnergyVal(curH.battInWh)} ke aki`, tip: 'Kelebihan listrik panel yang masuk menabung ke aki 12V.' },
     { helpKey: 'en_item_batt_out', label: 'Keluar dari Aki 12V (-)', w: inst.battOutW, wh: curH.battOutWh, color: '#ef4444', desc: 'Cadangan aki dipakai saat mendung/malam', tip: 'Listrik yang diambil dari aki 12V saat matahari tidak mencukupi.' },
     { helpKey: 'en_item_scc', label: 'Dipakai Pengatur Cas & Kabel', w: inst.lossSccW, wh: curH.lossSccWh, color: '#f97316', desc: 'Pemakaian pengatur cas aki & susut kabel', tip: 'Listrik kecil untuk pengatur cas aki dan susut alami kabel.' },
