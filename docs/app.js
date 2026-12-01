@@ -598,7 +598,7 @@ function drawChart() {
   const fmtTs = (ts) => {
     if (!ts) return '';
     const dt = new Date(ts);
-    return (activeChartRange === '24h' || activeChartRange === '7d')
+    return (activeChartRange === '24h' || activeChartRange === '7d' || activeChartRange === '30d')
       ? `${pad2(dt.getDate())}/${pad2(dt.getMonth() + 1)} ${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`
       : `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}:${pad2(dt.getSeconds())}`;
   };
@@ -1946,19 +1946,65 @@ document.getElementById('btnReconnect').addEventListener('click', () => {
   fetch(API_BASE + '/api/pio/reconnect', { method: 'POST' });
   showMacToast('Mencoba menyambung ulang kabel USB ESP32...', 'info');
 });
-function triggerThesisCsvDownload() {
-  showMacToast('Mengunduh file data CSV...', 'ok');
-  if (!IS_LOCAL) {
-    const r = activeChartRange === 'live' ? '7d' : activeChartRange;
-    window.location = `${CF_API_BASE}/api/history.csv?dev=${encodeURIComponent(mqttDevId)}&range=${encodeURIComponent(r)}`;
-    return;
+function resolveCsvRangeForContext(explicitRange) {
+  if (explicitRange) return explicitRange;
+  const energyView = document.getElementById('view-energy');
+  if (energyView && energyView.classList.contains('active')) {
+    return (activeEnergyHorizon === '1s' || activeEnergyHorizon === '1m') ? 'live' : activeEnergyHorizon;
   }
-  window.location = API_BASE + '/api/export.csv';
+  return activeChartRange || '7d';
 }
-document.getElementById('btnCsv').addEventListener('click', triggerThesisCsvDownload);
+function buildCsvDownloadUrl(section = 'all', range = '7d') {
+  const sec = section || 'all';
+  const r = range || '7d';
+  if (!IS_LOCAL) {
+    return `${CF_API_BASE}/api/history.csv?dev=${encodeURIComponent(mqttDevId)}&range=${encodeURIComponent(r)}&section=${encodeURIComponent(sec)}`;
+  }
+  return `${API_BASE}/api/export.csv?range=${encodeURIComponent(r)}&section=${encodeURIComponent(sec)}`;
+}
+function triggerCsvFileDownload(url, filenameHint) {
+  const a = document.createElement('a');
+  a.href = url;
+  if (filenameHint) a.download = filenameHint;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+function downloadFeatureCsv(section = 'all', explicitRange = null) {
+  const r = resolveCsvRangeForContext(explicitRange);
+  const sec = section || 'all';
+  showMacToast(`Mengunduh CSV ${sec.toUpperCase()} (${r === '30d' ? '1 Bulan' : r})...`, 'ok');
+  triggerCsvFileDownload(buildCsvDownloadUrl(sec, r), `solartracker-${mqttDevId}-${sec}-${r}.csv`);
+}
+document.querySelectorAll('[data-csv-section]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    downloadFeatureCsv(btn.dataset.csvSection || 'all', btn.dataset.csvRange || null);
+  });
+});
+const btnCsvEl = document.getElementById('btnCsv');
+if (btnCsvEl) {
+  btnCsvEl.addEventListener('click', () => {
+    const sec = document.getElementById('csvSectionSelect')?.value || 'all';
+    const r = document.getElementById('csvRangeSelect')?.value || '7d';
+    downloadFeatureCsv(sec, r);
+  });
+}
+const btnCsvBundle = document.getElementById('btnCsvBundle');
+if (btnCsvBundle) {
+  btnCsvBundle.addEventListener('click', () => {
+    const r = document.getElementById('csvRangeSelect')?.value || '30d';
+    const sections = ['all', 'monitor', 'energy', 'servo', 'ups'];
+    showMacToast(`Mengunduh 5 file CSV (${r === '30d' ? '1 Bulan' : r})...`, 'ok');
+    sections.forEach((sec, idx) => {
+      setTimeout(() => {
+        triggerCsvFileDownload(buildCsvDownloadUrl(sec, r), `solartracker-${mqttDevId}-${sec}-${r}.csv`);
+      }, idx * 380);
+    });
+  });
+}
 const btnInaThesisCsv = document.getElementById('btnInaThesisCsv');
 if (btnInaThesisCsv) {
-  btnInaThesisCsv.addEventListener('click', triggerThesisCsvDownload);
+  btnInaThesisCsv.addEventListener('click', () => downloadFeatureCsv('energy'));
 }
 document.getElementById('btnJsonl').addEventListener('click', () => {
   if (!IS_LOCAL) { showMacToast('Unduh catatan lengkap (.jsonl) hanya tersedia saat server lokal aktif.', 'warn'); return; }
@@ -2431,7 +2477,7 @@ async function verifySavedAdminToken() {
 async function loadCloudflareHistory(range) {
   const titleEl = document.getElementById('chartTitleLbl');
   const pktEl = document.getElementById('pktChip');
-  const rangeNames = { '1h': '1 JAM', '24h': '24 JAM', '7d': '7 HARI' };
+  const rangeNames = { '1h': '1 JAM', '24h': '24 JAM', '7d': '7 HARI', '30d': '1 BULAN' };
   if (titleEl) titleEl.textContent = `GRAFIK CAHAYA · ${rangeNames[range] || range}`;
   if (pktEl) pktEl.textContent = 'Memuat...';
   const q = `dev=${encodeURIComponent(mqttDevId)}&range=${encodeURIComponent(range)}`;

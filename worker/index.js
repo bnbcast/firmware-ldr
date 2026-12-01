@@ -500,7 +500,7 @@ export default {
       await ensureSchema(env.DB);
       const dev = (url.searchParams.get('dev') || 'rig1').slice(0, 24);
       const range = url.searchParams.get('range') || '24h';
-      const rangeMap = { '1h': 3600e3, '24h': 86400e3, '7d': 7 * 86400e3, '30d': 30 * 86400e3 };
+      const rangeMap = { live: 15 * 60e3, '1h': 3600e3, '24h': 86400e3, '7d': 7 * 86400e3, '30d': 30 * 86400e3 };
       const windowMs = rangeMap[range] || 86400e3;
       const since = Date.now() - windowMs;
 
@@ -561,12 +561,13 @@ export default {
       });
     }
 
-    // 5. Flat Thesis CSV History Export (1h | 24h | 7d | 30d)
+    // 5. Flat Thesis CSV History Export (live | 1h | 24h | 7d | 30d; section: all | monitor | servo | energy | ups)
     if (path === '/api/history.csv' && request.method === 'GET') {
       await ensureSchema(env.DB);
       const dev = (url.searchParams.get('dev') || 'rig1').slice(0, 24);
       const range = url.searchParams.get('range') || '7d';
-      const rangeMap = { '1h': 3600e3, '24h': 86400e3, '7d': 7 * 86400e3, '30d': 30 * 86400e3 };
+      const rawSection = (url.searchParams.get('section') || 'all').toLowerCase();
+      const rangeMap = { live: 15 * 60e3, '1h': 3600e3, '24h': 86400e3, '7d': 7 * 86400e3, '30d': 30 * 86400e3 };
       const windowMs = rangeMap[range] || 7 * 86400e3;
       const since = Date.now() - windowMs;
 
@@ -581,40 +582,49 @@ export default {
          FROM telemetry_history WHERE dev = ? AND ts >= ? ORDER BY ts ASC LIMIT 10000`
       ).bind(dev, since).all();
 
-      const header = [
-        'ts_iso', 'dev', 'ldr1_raw', 'ldr1_mv', 'ldr1_pct', 'ldr2_raw', 'ldr2_mv', 'ldr2_pct',
-        'lux', 'ldr_irr_wm2', 'clear_sky_wm2', 'astro_el_deg', 'astro_az_deg', 'aoi_deg', 'cos_eff_pct',
-        'servo_deg', 'servo_mode', 'servo_moves', 'decision', 'delta_pct',
-        'pv_ok', 'pv_src', 'pv_st', 'pv_v', 'pv_ma', 'pv_w', 'pv_today_wh',
-        'load_v', 'load_ma', 'load_w', 'load_today_wh', 'net_wh', 'batt_soc', 'batt_state', 'mwh_per_move',
-        'ups_hw', 'ups_bat_v', 'ups_vin_v', 'ups_chg', 'ups_pct', 'ups_ma', 'ups_use_w', 'ups_chg_w', 'ups_today_wh', 'ups_chg_min',
-        'rail3v3_sag_mv', 'emi_sd', 'rssi', 'temp_c', 'heap', 'bo', 'faults'
-      ].join(',');
+      const ALL_COLS = [
+        ['ts_iso', r => new Date(r.ts).toISOString()], ['dev', r => r.dev],
+        ['ldr1_raw', r => r.l1_raw ?? 0], ['ldr1_mv', r => r.l1_mv ?? 0], ['ldr1_pct', r => r.l1_pct ?? 0],
+        ['ldr2_raw', r => r.l2_raw ?? 0], ['ldr2_mv', r => r.l2_mv ?? 0], ['ldr2_pct', r => r.l2_pct ?? 0],
+        ['lux', r => r.lux ?? 0], ['ldr_irr_wm2', r => r.wm2 ?? 0], ['clear_sky_wm2', r => r.clr_wm2 ?? 0],
+        ['astro_el_deg', r => r.astro_el ?? 0], ['astro_az_deg', r => r.astro_az ?? 90],
+        ['aoi_deg', r => r.aoi_deg ?? 0], ['cos_eff_pct', r => r.cos_eff ?? 100],
+        ['servo_deg', r => r.srv_deg ?? 90], ['servo_mode', r => r.srv_mode || 'AUTO'],
+        ['servo_moves', r => r.srv_moves ?? 0], ['decision', r => r.dec || 'HOLD'], ['delta_pct', r => r.delta ?? 0],
+        ['pv_ok', r => r.pv_ok ?? 0], ['pv_src', r => r.pv_src || 'EST_OPTIC'], ['pv_st', r => r.pv_st || 'DARK'],
+        ['pv_v', r => r.pv_v ?? 0], ['pv_ma', r => r.pv_ma ?? 0], ['pv_w', r => r.pv_w ?? 0], ['pv_today_wh', r => r.pv_twh ?? 0],
+        ['load_v', r => r.load_v ?? 0], ['load_ma', r => r.load_ma ?? 0], ['load_w', r => r.load_w ?? 0], ['load_today_wh', r => r.load_twh ?? 0],
+        ['net_wh', r => r.net_wh ?? 0], ['batt_soc', r => r.batt_soc ?? 0], ['batt_state', r => r.batt_st || 'OFFLINE'],
+        ['mwh_per_move', r => r.mwh_mv ?? 0],
+        ['ups_hw', r => r.ups_hw ?? 0], ['ups_bat_v', r => r.ups_bat_v ?? 0], ['ups_vin_v', r => r.ups_vin_v ?? 0],
+        ['ups_chg', r => r.ups_chg ?? 0], ['ups_pct', r => r.ups_pct ?? 100], ['ups_ma', r => r.ups_ma ?? 145],
+        ['ups_use_w', r => r.ups_use_w ?? 0.85], ['ups_chg_w', r => r.ups_chg_w ?? 0],
+        ['ups_today_wh', r => r.ups_today_wh ?? 0], ['ups_chg_min', r => r.ups_chg_min ?? 0],
+        ['rail3v3_sag_mv', r => r.sag_3v3 ?? 0], ['emi_sd', r => r.emi_sd ?? 0],
+        ['rssi', r => r.rssi ?? 0], ['temp_c', r => r.temp_c ?? 0], ['heap', r => r.heap ?? 0],
+        ['bo', r => r.bo ?? 0], ['faults', r => r.faults || '']
+      ];
+      const SECTION_ALLOW = {
+        monitor: new Set(['ts_iso', 'dev', 'ldr1_raw', 'ldr1_mv', 'ldr1_pct', 'ldr2_raw', 'ldr2_mv', 'ldr2_pct', 'lux', 'ldr_irr_wm2', 'clear_sky_wm2', 'astro_el_deg', 'astro_az_deg', 'aoi_deg', 'cos_eff_pct', 'rail3v3_sag_mv', 'emi_sd', 'rssi', 'temp_c', 'heap', 'bo', 'faults']),
+        servo: new Set(['ts_iso', 'dev', 'servo_deg', 'servo_mode', 'servo_moves', 'decision', 'delta_pct', 'ldr1_pct', 'ldr2_pct', 'cos_eff_pct', 'mwh_per_move', 'load_ma', 'load_w', 'faults']),
+        energy: new Set(['ts_iso', 'dev', 'pv_ok', 'pv_src', 'pv_st', 'pv_v', 'pv_ma', 'pv_w', 'pv_today_wh', 'load_v', 'load_ma', 'load_w', 'load_today_wh', 'net_wh', 'batt_soc', 'batt_state', 'mwh_per_move', 'lux', 'clear_sky_wm2', 'cos_eff_pct']),
+        ups: new Set(['ts_iso', 'dev', 'ups_hw', 'ups_bat_v', 'ups_vin_v', 'ups_chg', 'ups_pct', 'ups_ma', 'ups_use_w', 'ups_chg_w', 'ups_today_wh', 'ups_chg_min', 'rail3v3_sag_mv', 'bo'])
+      };
+      const section = SECTION_ALLOW[rawSection] ? rawSection : 'all';
+      const cols = section === 'all' ? ALL_COLS : ALL_COLS.filter(([name]) => SECTION_ALLOW[section].has(name));
 
+      const header = cols.map(([name]) => name).join(',');
       const lines = [header];
       for (const r of (results || [])) {
-        lines.push([
-          new Date(r.ts).toISOString(), r.dev,
-          r.l1_raw ?? 0, r.l1_mv ?? 0, r.l1_pct ?? 0,
-          r.l2_raw ?? 0, r.l2_mv ?? 0, r.l2_pct ?? 0,
-          r.lux ?? 0, r.wm2 ?? 0, r.clr_wm2 ?? 0,
-          r.astro_el ?? 0, r.astro_az ?? 90, r.aoi_deg ?? 0, r.cos_eff ?? 100,
-          r.srv_deg ?? 90, r.srv_mode || 'AUTO', r.srv_moves ?? 0, r.dec || 'HOLD', r.delta ?? 0,
-          r.pv_ok ?? 0, r.pv_src || 'EST_OPTIC', r.pv_st || 'DARK',
-          r.pv_v ?? 0, r.pv_ma ?? 0, r.pv_w ?? 0, r.pv_twh ?? 0,
-          r.load_v ?? 0, r.load_ma ?? 0, r.load_w ?? 0, r.load_twh ?? 0,
-          r.net_wh ?? 0, r.batt_soc ?? 0, r.batt_st || 'OFFLINE', r.mwh_mv ?? 0,
-          r.ups_hw ?? 0, r.ups_bat_v ?? 0, r.ups_vin_v ?? 0, r.ups_chg ?? 0,
-          r.ups_pct ?? 100, r.ups_ma ?? 145, r.ups_use_w ?? 0.85, r.ups_chg_w ?? 0, r.ups_today_wh ?? 0, r.ups_chg_min ?? 0,
-          r.sag_3v3 ?? 0, r.emi_sd ?? 0, r.rssi ?? 0, r.temp_c ?? 0, r.heap ?? 0, r.bo ?? 0, r.faults || ''
-        ].map(csvCell).join(','));
+        lines.push(cols.map(([, fn]) => csvCell(fn(r))).join(','));
       }
 
+      const fileSuffix = section === 'all' ? `${dev}-${range}` : `${dev}-${section}-${range}`;
       return new Response(lines.join('\n') + '\n', {
         status: 200,
         headers: {
           'Content-Type': 'text/csv; charset=utf-8',
-          'Content-Disposition': `attachment; filename="solartracker-${dev}-${range}.csv"`,
+          'Content-Disposition': `attachment; filename="solartracker-${fileSuffix}.csv"`,
           ...CORS
         }
       });

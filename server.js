@@ -1665,7 +1665,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && p === '/api/history') {
     const dev = String(url.searchParams.get('dev') || state.mqtt?.dev || 'rig1').slice(0, 24);
     const range = url.searchParams.get('range') || '24h';
-    const rangeMap = { '1h': 3600e3, '24h': 86400e3, '7d': 7 * 86400e3, '30d': 30 * 86400e3 };
+    const rangeMap = { live: 15 * 60e3, '1h': 3600e3, '24h': 86400e3, '7d': 7 * 86400e3, '30d': 30 * 86400e3 };
     const windowMs = rangeMap[range] || 86400e3;
     const since = Date.now() - windowMs;
     const rows = state.history.filter((h) => (h.tsMs || 0) >= since);
@@ -1891,28 +1891,49 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && p === '/api/export.csv') {
-    res.writeHead(200, { ...CORS, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="solar-tracker-export.csv"' });
-    res.write([
-      'iso_time', 'uptime_ms', 'ldr1_raw', 'ldr1_mv', 'ldr1_pct', 'ldr2_raw', 'ldr2_mv', 'ldr2_pct',
-      'lux', 'ldr_irr_wm2', 'clear_sky_wm2', 'astro_el_deg', 'astro_az_deg', 'aoi_deg', 'cos_eff_pct',
-      'servo_deg', 'servo_mode', 'servo_moves', 'decision', 'delta_pct',
-      'pv_ok', 'pv_src', 'pv_st', 'pv_v', 'pv_ma', 'pv_w', 'pv_today_wh',
-      'load_v', 'load_ma', 'load_w', 'load_today_wh', 'net_wh', 'batt_soc', 'batt_state', 'mwh_per_move',
-      'rail3v3_sag_mv', 'emi_sd', 'temp_c', 'faults'
-    ].join(',') + '\n');
-    for (const pt of state.history) {
-      res.write([
-        pt.tsIso || new Date().toISOString(), pt.uptimeMs ?? 0,
-        pt.raw1 ?? 0, pt.mv1 ?? 0, pt.pct1 ?? 0, pt.raw2 ?? 0, pt.mv2 ?? 0, pt.pct2 ?? 0,
-        pt.lux ?? 0, pt.wm2 ?? 0, pt.clrWm2 ?? 0,
-        pt.el ?? 0, pt.az ?? 90, pt.aoi ?? 0, pt.cosEff ?? 100,
-        pt.deg ?? 90, pt.mode || 'AUTO', pt.moves ?? 0, pt.decision || 'HOLD', pt.delta ?? 0,
-        pt.pvOk ?? 0, pt.pvSrc || 'EST_OPTIC', pt.pvSt || 'DARK',
-        pt.pvV ?? 0, pt.pvMa ?? 0, pt.pvW ?? 0, pt.pvTWh ?? 0,
-        pt.loadV ?? 0, pt.loadMa ?? 0, pt.loadW ?? 0, pt.loadTWh ?? 0,
-        pt.netWh ?? 0, pt.soc ?? 0, pt.battSt || 'OFFLINE', pt.mwhMv ?? 0,
-        pt.sag3v3 ?? 0, pt.emiSd ?? 0, pt.tempC ?? 0, pt.faults || ''
-      ].map(csvCell).join(',') + '\n');
+    const range = url.searchParams.get('range') || 'all';
+    const rawSection = String(url.searchParams.get('section') || 'all').toLowerCase();
+    const rangeMap = { live: 15 * 60e3, '1h': 3600e3, '24h': 86400e3, '7d': 7 * 86400e3, '30d': 30 * 86400e3 };
+    const since = rangeMap[range] ? (Date.now() - rangeMap[range]) : 0;
+    const dev = String(state.mqtt?.dev || 'rig1').slice(0, 24);
+    const rows = since > 0 ? state.history.filter((pt) => (pt.tsMs || 0) >= since) : state.history;
+
+    const ALL_COLS = [
+      ['ts_iso', pt => pt.tsIso || new Date().toISOString()], ['dev', () => dev],
+      ['uptime_ms', pt => pt.uptimeMs ?? 0],
+      ['ldr1_raw', pt => pt.raw1 ?? 0], ['ldr1_mv', pt => pt.mv1 ?? 0], ['ldr1_pct', pt => pt.pct1 ?? 0],
+      ['ldr2_raw', pt => pt.raw2 ?? 0], ['ldr2_mv', pt => pt.mv2 ?? 0], ['ldr2_pct', pt => pt.pct2 ?? 0],
+      ['lux', pt => pt.lux ?? 0], ['ldr_irr_wm2', pt => pt.wm2 ?? 0], ['clear_sky_wm2', pt => pt.clrWm2 ?? 0],
+      ['astro_el_deg', pt => pt.el ?? 0], ['astro_az_deg', pt => pt.az ?? 90],
+      ['aoi_deg', pt => pt.aoi ?? 0], ['cos_eff_pct', pt => pt.cosEff ?? 100],
+      ['servo_deg', pt => pt.deg ?? 90], ['servo_mode', pt => pt.mode || 'AUTO'],
+      ['servo_moves', pt => pt.moves ?? 0], ['decision', pt => pt.decision || 'HOLD'], ['delta_pct', pt => pt.delta ?? 0],
+      ['pv_ok', pt => pt.pvOk ?? 0], ['pv_src', pt => pt.pvSrc || 'EST_OPTIC'], ['pv_st', pt => pt.pvSt || 'DARK'],
+      ['pv_v', pt => pt.pvV ?? 0], ['pv_ma', pt => pt.pvMa ?? 0], ['pv_w', pt => pt.pvW ?? 0], ['pv_today_wh', pt => pt.pvTWh ?? 0],
+      ['load_v', pt => pt.loadV ?? 0], ['load_ma', pt => pt.loadMa ?? 0], ['load_w', pt => pt.loadW ?? 0], ['load_today_wh', pt => pt.loadTWh ?? 0],
+      ['net_wh', pt => pt.netWh ?? 0], ['batt_soc', pt => pt.soc ?? 0], ['batt_state', pt => pt.battSt || 'OFFLINE'],
+      ['mwh_per_move', pt => pt.mwhMv ?? 0],
+      ['ups_hw', pt => pt.upsHw ? 1 : 0], ['ups_bat_v', pt => pt.upsBatV ?? 0], ['ups_vin_v', pt => pt.upsVinV ?? 0],
+      ['ups_chg', pt => pt.upsChg ? 1 : 0], ['ups_pct', pt => pt.upsPct ?? 100], ['ups_ma', pt => pt.upsMa ?? 145],
+      ['ups_use_w', pt => pt.upsUseW ?? 0.85], ['ups_chg_w', pt => pt.upsChgW ?? 0],
+      ['ups_today_wh', pt => pt.upsTodayWh ?? 0], ['ups_chg_min', pt => pt.upsChgMin ?? 0],
+      ['rail3v3_sag_mv', pt => pt.sag3v3 ?? 0], ['emi_sd', pt => pt.emiSd ?? 0],
+      ['rssi', pt => pt.rssi ?? 0], ['temp_c', pt => pt.tempC ?? 0], ['bo', pt => pt.bo ?? 0], ['faults', pt => pt.faults || '']
+    ];
+    const SECTION_ALLOW = {
+      monitor: new Set(['ts_iso', 'dev', 'uptime_ms', 'ldr1_raw', 'ldr1_mv', 'ldr1_pct', 'ldr2_raw', 'ldr2_mv', 'ldr2_pct', 'lux', 'ldr_irr_wm2', 'clear_sky_wm2', 'astro_el_deg', 'astro_az_deg', 'aoi_deg', 'cos_eff_pct', 'rail3v3_sag_mv', 'emi_sd', 'rssi', 'temp_c', 'bo', 'faults']),
+      servo: new Set(['ts_iso', 'dev', 'servo_deg', 'servo_mode', 'servo_moves', 'decision', 'delta_pct', 'ldr1_pct', 'ldr2_pct', 'cos_eff_pct', 'mwh_per_move', 'load_ma', 'load_w', 'faults']),
+      energy: new Set(['ts_iso', 'dev', 'pv_ok', 'pv_src', 'pv_st', 'pv_v', 'pv_ma', 'pv_w', 'pv_today_wh', 'load_v', 'load_ma', 'load_w', 'load_today_wh', 'net_wh', 'batt_soc', 'batt_state', 'mwh_per_move', 'lux', 'clear_sky_wm2', 'cos_eff_pct']),
+      ups: new Set(['ts_iso', 'dev', 'ups_hw', 'ups_bat_v', 'ups_vin_v', 'ups_chg', 'ups_pct', 'ups_ma', 'ups_use_w', 'ups_chg_w', 'ups_today_wh', 'ups_chg_min', 'rail3v3_sag_mv', 'bo'])
+    };
+    const section = SECTION_ALLOW[rawSection] ? rawSection : 'all';
+    const cols = section === 'all' ? ALL_COLS : ALL_COLS.filter(([name]) => SECTION_ALLOW[section].has(name));
+    const fname = (section === 'all' && range === 'all') ? 'solar-tracker-export.csv' : `solartracker-${dev}-${section}-${range}.csv`;
+
+    res.writeHead(200, { ...CORS, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${fname}"` });
+    res.write(cols.map(([name]) => name).join(',') + '\n');
+    for (const pt of rows) {
+      res.write(cols.map(([, fn]) => csvCell(fn(pt))).join(',') + '\n');
     }
     return res.end();
   }

@@ -110,12 +110,14 @@
                   <button class="range-btn" data-range="1h">1J</button>
                   <button class="range-btn" data-range="24h">24J</button>
                   <button class="range-btn" data-range="7d">7H</button>
+                  <button class="range-btn" data-range="30d">1B</button>
                 </div>
                 <div class="chart-range-group" role="group" aria-label="Zoom Timeline">
                   <button class="range-btn" id="btnZoomOut" title="Perkecil Tampilan">−</button>
                   <button class="range-btn" id="btnZoomReset" title="Reset Zoom">1× </button>
                   <button class="range-btn" id="btnZoomIn" title="Perbesar Tampilan">+</button>
                 </div>
+                <button type="button" class="btn btn-secondary" data-csv-section="monitor" style="padding:4px 9px;font-size:0.72rem" title="Unduh CSV data Monitor & Sensor Cahaya sesuai rentang grafik (Live–1B)">CSV Monitor</button>
                 <span class="mono muted-sm" id="pktChip">0 pkt</span>
               </div>
             </div>
@@ -146,7 +148,10 @@
                 <span class="label">Kesehatan Perangkat</span>
                 <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="dev_summary" aria-label="Penjelasan ringkasan kesehatan perangkat">i</button>
               </div>
-              <span class="status-pill st-neutral public-only"><span class="status-dot" style="background:#007aff"></span><span>Mode Lihat Saja</span></span>
+              <div class="btn-group">
+                <button type="button" class="btn btn-secondary" data-csv-section="monitor" style="padding:3px 9px;font-size:0.72rem" title="Unduh CSV Kesehatan ESP32 & Sensor Cahaya">CSV</button>
+                <span class="status-pill st-neutral public-only"><span class="status-dot" style="background:#007aff"></span><span>Mode Lihat Saja</span></span>
+              </div>
             </div>
             <div class="stat-tiles">
               <div class="stat-tile">
@@ -216,7 +221,10 @@
                 <span class="label">Penggerak Panel (Servo)</span>
                 <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="servo_ctrl" aria-label="Penjelasan kontrol penggerak panel surya">i</button>
               </div>
-              <span id="servoModePill" class="status-pill st-ok"><span class="status-dot"></span><span id="servoModeText">AUTO</span></span>
+              <div class="btn-group">
+                <button type="button" class="btn btn-secondary" data-csv-section="servo" style="padding:3px 9px;font-size:0.72rem" title="Unduh CSV data sudut, mode, dan langkah Servo">CSV Servo</button>
+                <span id="servoModePill" class="status-pill st-ok"><span class="status-dot"></span><span id="servoModeText">AUTO</span></span>
+              </div>
             </div>
 
             <div class="servo-body">
@@ -621,6 +629,7 @@
                     <div class="ina-v2-tech-head-right">
                       <span id="upsModePill" class="status-pill st-neutral ups-mode-pill"><span class="status-dot"></span><span id="upsModeText">Dipakai</span></span>
                       <button type="button" class="ina-info-btn" data-help="ups" aria-label="Penjelasan baterai cadangan 5V untuk ESP32">i</button>
+                      <button type="button" class="btn btn-secondary" data-csv-section="ups" style="padding:2px 8px;font-size:0.72rem" title="Unduh CSV Baterai Cadangan UPS 5V">CSV UPS</button>
                       <button id="btnUpsFull" class="btn btn-secondary admin-only" style="padding:2px 8px;font-size:0.72rem" title="Tandai baterai cadangan 5V penuh 100%">Baterai 100%</button>
                     </div>
                   </div>
@@ -716,6 +725,8 @@
               <button type="button" class="range-btn" data-ehorizon="30d">1 Bulan</button>
             </div>
             <button type="button" class="ina-info-btn" data-help="en_horizon" aria-label="Penjelasan perbedaan rentang waktu Watt sesaat dan Wh akumulasi">i</button>
+            <button type="button" id="btnEnCsv" class="btn btn-secondary" data-csv-section="energy" style="padding:5px 10px;font-size:0.74rem" title="Unduh CSV Energi & Efisiensi sesuai rentang waktu terpilih (Saat Ini – 1 Bulan)">CSV Energi</button>
+            <button type="button" id="btnEnCsvAll" class="btn btn-primary" data-csv-section="all" style="padding:5px 10px;font-size:0.74rem" title="Unduh semua data lengkap (Monitor, Energi, Servo, UPS) sesuai rentang waktu">CSV Semua</button>
           </div>
         </div>
 
@@ -1052,13 +1063,28 @@
     <section id="view-debug" class="view">
       <div class="debug-layout">
         <div class="card debug-toolbar">
-          <div class="btn-group admin-only">
-            <button id="btnCopyAi2" class="btn btn-primary">Salin Laporan (JSON)</button>
-            <button id="btnAuditLog" class="btn btn-secondary">Riwayat Login &amp; Aksi</button>
-            <button id="btnCsv" class="btn btn-secondary">Unduh Excel (CSV)</button>
-            <button id="btnJsonl" class="btn btn-secondary">Unduh Catatan Lengkap</button>
-            <button id="btnSelfTest" class="btn btn-secondary">Tes Mandiri 8 Titik</button>
-            <button id="btnWebSerial" class="btn btn-secondary">Hubungkan USB (Browser)</button>
+          <div class="btn-group">
+            <button id="btnCopyAi2" class="btn btn-primary admin-only">Salin Laporan (JSON)</button>
+            <button id="btnAuditLog" class="btn btn-secondary admin-only">Riwayat Login &amp; Aksi</button>
+            <select id="csvSectionSelect" class="select-pill" aria-label="Pilih Fitur CSV" title="Pilih fitur data CSV">
+              <option value="all">Semua Data (Lengkap)</option>
+              <option value="monitor">Monitor &amp; Cahaya</option>
+              <option value="energy">Energi &amp; Efisiensi</option>
+              <option value="servo">Kontrol Servo</option>
+              <option value="ups">Baterai UPS 5V</option>
+            </select>
+            <select id="csvRangeSelect" class="select-pill" aria-label="Pilih Rentang Waktu CSV" title="Rentang waktu data CSV">
+              <option value="live">Live (15 Menit)</option>
+              <option value="1h">1 Jam</option>
+              <option value="24h">24 Jam</option>
+              <option value="7d" selected>7 Hari</option>
+              <option value="30d">1 Bulan (30 Hari)</option>
+            </select>
+            <button id="btnCsv" class="btn btn-secondary">Unduh CSV</button>
+            <button id="btnCsvBundle" class="btn btn-secondary" title="Unduh terpisah 5 file CSV sekaligus (Lengkap, Monitor, Energi, Servo, UPS)">Unduh Semua (5 File)</button>
+            <button id="btnJsonl" class="btn btn-secondary admin-only">Unduh Catatan Lengkap</button>
+            <button id="btnSelfTest" class="btn btn-secondary admin-only">Tes Mandiri 8 Titik</button>
+            <button id="btnWebSerial" class="btn btn-secondary admin-only">Hubungkan USB (Browser)</button>
             <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="dbg_tools" aria-label="Penjelasan tombol diagnostik dan ekspor data">i</button>
           </div>
           <div class="muted-sm mono" id="blackboxLabel">Status Jaringan: --</div>
@@ -1122,7 +1148,10 @@
                 <span class="label">Tabel Pembacaan Sensor Cahaya</span>
                 <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="chk_matrix" aria-label="Penjelasan tabel pembacaan sensor cahaya">i</button>
               </span>
-              <span class="mono muted-sm" id="lastRxLabel">Data terakhir: --</span>
+              <div class="btn-group">
+                <button type="button" class="btn btn-secondary" data-csv-section="monitor" style="padding:3px 9px;font-size:0.72rem" title="Unduh CSV data Sensor Cahaya">CSV Sensor</button>
+                <span class="mono muted-sm" id="lastRxLabel">Data terakhir: --</span>
+              </div>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -1398,7 +1427,7 @@
 
   <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"></script>
   <script src="./energy-math.js?v=9"></script>
-  <script src="./app.js?v=48"></script>
+  <script src="./app.js?v=49"></script>
   <script type="module" src="./rig3d.js?v=14"></script>
 </body>
 </html>
