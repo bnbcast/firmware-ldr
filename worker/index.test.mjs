@@ -44,6 +44,45 @@ function createMockD1() {
             }
             return { success: true };
           }
+          if (/^CREATE TABLE IF NOT EXISTS energy_hourly/i.test(normalized)) {
+            if (!tables.has('energy_hourly')) {
+              tables.set('energy_hourly', { cols: parseCreateTableColumns(sql), rows: [] });
+            }
+            return { success: true };
+          }
+          if (/^INSERT OR IGNORE INTO energy_hourly/i.test(normalized)) {
+            return { success: true };
+          }
+          if (/^INSERT INTO energy_hourly/i.test(normalized)) {
+            const tbl = tables.get('energy_hourly');
+            if (!tbl) throw new Error('no such table: energy_hourly');
+            const [dev, hr, pvW, , loadW, cosEff, pvOk, pvV, pvMa, loadV, upsMa, upsUseW, tsMin, tsMax] = boundArgs;
+            let row = tbl.rows.find(r => r.dev === dev && r.hr === hr);
+            if (!row) {
+              row = {
+                dev, hr, cnt: 1, sum_pv_w: pvW, max_pv_w: pvW, sum_load_w: loadW,
+                sum_cos: cosEff, max_pv_ok: pvOk, sum_pv_v: pvV, sum_pv_ma: pvMa,
+                sum_load_v: loadV, sum_ups_ma: upsMa, sum_ups_use_w: upsUseW,
+                min_ts: tsMin, max_ts: tsMax
+              };
+              tbl.rows.push(row);
+            } else {
+              row.cnt += 1;
+              row.sum_pv_w += pvW;
+              row.max_pv_w = Math.max(row.max_pv_w, pvW);
+              row.sum_load_w += loadW;
+              row.sum_cos += cosEff;
+              row.max_pv_ok = Math.max(row.max_pv_ok, pvOk);
+              row.sum_pv_v += pvV;
+              row.sum_pv_ma += pvMa;
+              row.sum_load_v += loadV;
+              row.sum_ups_ma += upsMa;
+              row.sum_ups_use_w += upsUseW;
+              row.min_ts = Math.min(row.min_ts, tsMin);
+              row.max_ts = Math.max(row.max_ts, tsMax);
+            }
+            return { success: true };
+          }
           if (/^CREATE INDEX IF NOT EXISTS/i.test(normalized)) {
             const m = normalized.match(/CREATE INDEX IF NOT EXISTS\s+(\S+)/i);
             if (m) indexes.add(m[1]);
@@ -86,6 +125,34 @@ function createMockD1() {
             const tbl = tables.get('telemetry_history');
             if (!tbl) throw new Error('no such table: telemetry_history');
             return { results: tbl.cols.map(name => ({ name })) };
+          }
+          if (/FROM energy_hourly/i.test(normalized)) {
+            const tbl = tables.get('energy_hourly');
+            if (!tbl) throw new Error('no such table: energy_hourly');
+            if (/LIMIT 1$/i.test(normalized)) {
+              return { results: tbl.rows.slice(0, 1) };
+            }
+            const [dev, sinceHr] = boundArgs;
+            const results = tbl.rows
+              .filter(r => r.dev === dev && r.hr >= sinceHr)
+              .sort((a, b) => a.hr - b.hr)
+              .map(r => ({
+                hr: r.hr,
+                cnt: r.cnt,
+                avg_pv_w: r.sum_pv_w / Math.max(1, r.cnt),
+                max_pv_w: r.max_pv_w,
+                avg_load_w: r.sum_load_w / Math.max(1, r.cnt),
+                avg_cos: r.sum_cos / Math.max(1, r.cnt),
+                max_pv_ok: r.max_pv_ok,
+                avg_pv_v: r.sum_pv_v / Math.max(1, r.cnt),
+                avg_pv_ma: r.sum_pv_ma / Math.max(1, r.cnt),
+                avg_load_v: r.sum_load_v / Math.max(1, r.cnt),
+                avg_ups_ma: r.sum_ups_ma / Math.max(1, r.cnt),
+                avg_ups_use_w: r.sum_ups_use_w / Math.max(1, r.cnt),
+                min_ts: r.min_ts,
+                max_ts: r.max_ts
+              }));
+            return { results };
           }
           if (/FROM admin_events/i.test(normalized)) {
             const tbl = tables.get('admin_events');

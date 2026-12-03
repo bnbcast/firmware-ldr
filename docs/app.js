@@ -3746,7 +3746,7 @@ async function fetchServerEnergy() {
     ? `${API_BASE}/api/energy?horizon=${encodeURIComponent(activeEnergyHorizon)}`
     : `${CF_API_BASE}/api/energy?dev=${encodeURIComponent(mqttDevId)}&horizon=${encodeURIComponent(activeEnergyHorizon)}`;
   try {
-    const r = await fetchWithTimeout(url, { cache: 'no-store' }, 4500);
+    const r = await fetchWithTimeout(url, IS_LOCAL ? { cache: 'no-store' } : {}, 4500);
     if (!r.ok) return;
     const data = await r.json();
     if (data && data.ok) {
@@ -3981,7 +3981,11 @@ if (btnExportRawCsv) {
 }
 
 fetchServerEnergy();
-setInterval(fetchServerEnergy, IS_LOCAL ? 2000 : 15000);
+setInterval(() => {
+  if (IS_LOCAL || (!document.hidden && activeViewName === 'energy')) {
+    fetchServerEnergy();
+  }
+}, IS_LOCAL ? 2000 : 60000);
 
 // ==================== SIMPLIFIED #inaPowerCard MODULE ====================
 // Interactive PV vs 12V Load Area Chart (Crosshair + Tooltip + A11y),

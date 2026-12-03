@@ -8,6 +8,9 @@ const CORS = {
   'Cache-Control': 'no-store'
 };
 
+const ENERGY_CACHE_TTL_MS = 60000;
+const energyMemCache = new Map();
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -171,6 +174,43 @@ async function ensureSchema(db) {
     await db.prepare(
       'CREATE INDEX IF NOT EXISTS idx_events_ts ON admin_events(ts)'
     ).run();
+
+    await db.prepare(
+      `CREATE TABLE IF NOT EXISTS energy_hourly (
+        dev TEXT NOT NULL,
+        hr INTEGER NOT NULL,
+        cnt INTEGER DEFAULT 0,
+        sum_pv_w REAL DEFAULT 0,
+        max_pv_w REAL DEFAULT 0,
+        sum_load_w REAL DEFAULT 0,
+        sum_cos REAL DEFAULT 0,
+        max_pv_ok INTEGER DEFAULT 0,
+        sum_pv_v REAL DEFAULT 0,
+        sum_pv_ma REAL DEFAULT 0,
+        sum_load_v REAL DEFAULT 0,
+        sum_ups_ma REAL DEFAULT 0,
+        sum_ups_use_w REAL DEFAULT 0,
+        min_ts INTEGER DEFAULT 0,
+        max_ts INTEGER DEFAULT 0,
+        PRIMARY KEY (dev, hr)
+      )`
+    ).run();
+
+    // One-time backfill of existing telemetry_history into energy_hourly if rollup table is empty
+    const ehCheck = await db.prepare('SELECT hr FROM energy_hourly LIMIT 1').all();
+    if (!ehCheck.results || ehCheck.results.length === 0) {
+      await db.prepare(
+        `INSERT OR IGNORE INTO energy_hourly
+         (dev, hr, cnt, sum_pv_w, max_pv_w, sum_load_w, sum_cos, max_pv_ok, sum_pv_v, sum_pv_ma, sum_load_v, sum_ups_ma, sum_ups_use_w, min_ts, max_ts)
+         SELECT dev, CAST(ts / 3600000 AS INTEGER) AS hr,
+                COUNT(*), SUM(pv_w), MAX(pv_w), SUM(load_w), SUM(cos_eff), MAX(pv_ok),
+                SUM(pv_v), SUM(pv_ma), SUM(load_v), SUM(ups_ma), SUM(ups_use_w),
+                MIN(ts), MAX(ts)
+         FROM telemetry_history
+         WHERE ts >= ?
+         GROUP BY dev, hr`
+      ).bind(Date.now() - 30 * 86400e3).run();
+    }
 
     const info = await db.prepare('PRAGMA table_info(telemetry_history)').all();
     const existing = new Set((info.results || []).map(c => c.name));
@@ -483,10 +523,40 @@ export default {
           upsHw, upsBatV, upsVinV, upsChg, upsPct, upsMa, upsUseW, upsChgW, upsTodayWh, upsChgMin
         ).run();
 
+        // Maintain 1-hour rollup table so /api/energy never scans 30d of raw rows
+        const hr = Math.floor(ts / 3600000);
+        const cosEffVal = clamp(safeNum(j.astro?.eff, 100), 0, 100);
+        await env.DB.prepare(
+          `INSERT INTO energy_hourly
+           (dev, hr, cnt, sum_pv_w, max_pv_w, sum_load_w, sum_cos, max_pv_ok, sum_pv_v, sum_pv_ma, sum_load_v, sum_ups_ma, sum_ups_use_w, min_ts, max_ts)
+           VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(dev, hr) DO UPDATE SET
+             cnt = cnt + 1,
+             sum_pv_w = sum_pv_w + excluded.sum_pv_w,
+             max_pv_w = MAX(max_pv_w, excluded.max_pv_w),
+             sum_load_w = sum_load_w + excluded.sum_load_w,
+             sum_cos = sum_cos + excluded.sum_cos,
+             max_pv_ok = MAX(max_pv_ok, excluded.max_pv_ok),
+             sum_pv_v = sum_pv_v + excluded.sum_pv_v,
+             sum_pv_ma = sum_pv_ma + excluded.sum_pv_ma,
+             sum_load_v = sum_load_v + excluded.sum_load_v,
+             sum_ups_ma = sum_ups_ma + excluded.sum_ups_ma,
+             sum_ups_use_w = sum_ups_use_w + excluded.sum_ups_use_w,
+             min_ts = MIN(min_ts, excluded.min_ts),
+             max_ts = MAX(max_ts, excluded.max_ts)`
+        ).bind(
+          dev, hr, pvW, pvW, loadW, cosEffVal, pvOk, pvV, pvMa, loadV, upsMa, upsUseW, ts, ts
+        ).run();
+        for (const k of energyMemCache.keys()) {
+          if (k.startsWith(`${dev}:`)) energyMemCache.delete(k);
+        }
+
         // Opportunistic retention prune (> 30 days)
         if (Math.random() < 0.02) {
           const cutoff = ts - 30 * 24 * 60 * 60 * 1000;
+          const cutoffHr = Math.floor(cutoff / 3600000);
           await env.DB.prepare('DELETE FROM telemetry_history WHERE ts < ?').bind(cutoff).run();
+          await env.DB.prepare('DELETE FROM energy_hourly WHERE hr < ?').bind(cutoffHr).run();
           await env.DB.prepare('DELETE FROM admin_events WHERE ts < ?').bind(cutoff).run();
         }
         return json({ ok: true, ts });
@@ -636,31 +706,48 @@ export default {
       const dev = (url.searchParams.get('dev') || 'rig1').slice(0, 24);
       const horizon = url.searchParams.get('horizon') || '24h';
       const now = Date.now();
-      const since30d = now - 30 * 86400e3;
-      const since2h = now - 2 * 3600e3;
+      const cacheKey = `${dev}:${horizon}`;
+      const memHit = energyMemCache.get(cacheKey);
+      if (memHit && (now - memHit.ts) < ENERGY_CACHE_TTL_MS) {
+        return new Response(memHit.body, {
+          status: 200,
+          headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS, 'Cache-Control': 'public, max-age=60' }
+        });
+      }
+      const edgeCache = (typeof caches !== 'undefined' && caches.default) ? caches.default : null;
+      if (edgeCache) {
+        const edgeHit = await edgeCache.match(request);
+        if (edgeHit) return edgeHit;
+      }
+
+      const since30dHr = Math.floor((now - 30 * 86400e3) / 3600000);
+      const since1h = now - 3600e3;
 
       const [hourlyRes, recentRes] = await Promise.all([
         env.DB.prepare(
-          `SELECT CAST(ts / 3600000 AS INTEGER) AS hr,
-                  COUNT(*) AS cnt,
-                  AVG(pv_w) AS avg_pv_w, MAX(pv_w) AS max_pv_w,
-                  AVG(load_w) AS avg_load_w, AVG(cos_eff) AS avg_cos,
-                  MAX(pv_ok) AS max_pv_ok, AVG(pv_v) AS avg_pv_v, AVG(pv_ma) AS avg_pv_ma, AVG(load_v) AS avg_load_v,
-                  AVG(ups_ma) AS avg_ups_ma, AVG(ups_use_w) AS avg_ups_use_w,
-                  MIN(ts) AS min_ts, MAX(ts) AS max_ts
-           FROM telemetry_history
-           WHERE dev = ? AND ts >= ?
-           GROUP BY hr
+          `SELECT hr, cnt,
+                  (sum_pv_w / MAX(1, cnt)) AS avg_pv_w, max_pv_w,
+                  (sum_load_w / MAX(1, cnt)) AS avg_load_w,
+                  (sum_cos / MAX(1, cnt)) AS avg_cos,
+                  max_pv_ok,
+                  (sum_pv_v / MAX(1, cnt)) AS avg_pv_v,
+                  (sum_pv_ma / MAX(1, cnt)) AS avg_pv_ma,
+                  (sum_load_v / MAX(1, cnt)) AS avg_load_v,
+                  (sum_ups_ma / MAX(1, cnt)) AS avg_ups_ma,
+                  (sum_ups_use_w / MAX(1, cnt)) AS avg_ups_use_w,
+                  min_ts, max_ts
+           FROM energy_hourly
+           WHERE dev = ? AND hr >= ?
            ORDER BY hr ASC
            LIMIT 800`
-        ).bind(dev, since30d).all(),
+        ).bind(dev, since30dHr).all(),
         env.DB.prepare(
           `SELECT ts, pv_w, load_w, cos_eff, pv_ok, pv_v, pv_ma, load_v, ups_ma, ups_use_w
            FROM telemetry_history
            WHERE dev = ? AND ts >= ?
            ORDER BY ts DESC
-           LIMIT 240`
-        ).bind(dev, since2h).all()
+           LIMIT 65`
+        ).bind(dev, since1h).all()
       ]);
 
       const hrRows = hourlyRes.results || [];
@@ -673,7 +760,6 @@ export default {
       const h30d = EMPTY_ENERGY();
 
       const since1m = now - 60e3;
-      const since1h = now - 3600e3;
       const since24h = now - 86400e3;
       const since7d = now - 7 * 86400e3;
 
@@ -753,7 +839,7 @@ export default {
       const perDayWh = r2(h7d.activeHours >= 12 ? (h7d.pvWh / Math.max(1, h7d.activeHours / 24)) : avgPvPerH * 10);
       const loadPerDayWh = r2(avgTrackerPerH * 24);
 
-      return json({
+      const bodyStr = JSON.stringify({
         ok: true,
         dev,
         horizon,
@@ -804,6 +890,18 @@ export default {
         },
         series
       });
+      energyMemCache.set(cacheKey, { ts: now, body: bodyStr });
+      if (energyMemCache.size > 32) {
+        energyMemCache.delete(energyMemCache.keys().next().value);
+      }
+      const resp = new Response(bodyStr, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS, 'Cache-Control': 'public, max-age=60' }
+      });
+      if (edgeCache) {
+        try { await edgeCache.put(request, resp.clone()); } catch {}
+      }
+      return resp;
     }
 
     return json({ ok: false, error: 'Not found' }, 404);
