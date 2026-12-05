@@ -6406,11 +6406,17 @@ button.route-node:focus-visible,
 .rig3d-stage.mode-2d .rig2d-panel {
   display: flex;
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  right: 306px;
   padding-top: 165px;
 }
+.rig3d-stage.mode-split .rig3d-side-panel {
+  display: none !important;
+}
 .rig3d-stage.mode-split .rig3d-viewport-wrap {
-  width: 52% !important;
+  width: 50% !important;
 }
 .rig3d-stage.mode-split .rig2d-panel {
   display: flex;
@@ -6418,7 +6424,21 @@ button.route-node:focus-visible,
   top: 0;
   right: 0;
   bottom: 0;
-  width: 48%;
+  width: 50%;
+}
+@media (max-width: 1024px) {
+  .rig3d-stage.mode-2d .rig2d-panel {
+    right: 0;
+    padding-top: 8px;
+    position: relative;
+    min-height: 420px;
+  }
+  .rig3d-stage.mode-split .rig3d-viewport-wrap,
+  .rig3d-stage.mode-split .rig2d-panel {
+    position: relative;
+    width: 100% !important;
+    min-height: 360px;
+  }
 }
 
 .st-tour-overlay {
