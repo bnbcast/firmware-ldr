@@ -6364,8 +6364,8 @@ button.route-node:focus-visible,
   display: none;
   flex-direction: column;
   pointer-events: auto;
-  background: #0b1220;
-  border-left: 1px solid rgba(148, 163, 184, 0.22);
+  background: #f1f5f9;
+  border-left: 1px solid rgba(15, 23, 42, 0.14);
   overflow: hidden;
   z-index: 12;
 }
