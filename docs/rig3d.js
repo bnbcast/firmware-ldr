@@ -317,7 +317,7 @@ class SolarTrackerDigitalTwin {
     this.initHotspotDom();
     this.bindUiControls();
     this.syncBuildStageUi();
-    if (this.rig2d) this.rig2d.setStage(s);
+    if (this.rig2d) this.rig2d.setStage(this.currentStage);
 
     const activeTab = document.querySelector('.nav-tab.active')?.dataset?.view || 'live';
     if (activeTab === 'twin3d') {
@@ -1651,7 +1651,7 @@ class SolarTrackerDigitalTwin {
   applyBuildStageToScene({ focusCamera = false } = {}) {
     if (!this.rig) {
       this.syncBuildStageUi();
-    if (this.rig2d) this.rig2d.setStage(s);
+    if (this.rig2d) this.rig2d.setStage(this.currentStage);
       return;
     }
     const s = this.currentStage;
@@ -1704,7 +1704,7 @@ class SolarTrackerDigitalTwin {
     }
 
     this.syncBuildStageUi();
-    if (this.rig2d) this.rig2d.setStage(s);
+    if (this.rig2d) this.rig2d.setStage(this.currentStage);
 
     if (focusCamera) {
       const meta = getBuildStageMeta(s);
