@@ -6330,6 +6330,9 @@ button.route-node:focus-visible,
 
 /* ==================== 2D SCHEMATIC MODE & INTERACTIVE TOUR ==================== */
 .rig2d-view-bar {
+  position: relative;
+  z-index: 2;
+  pointer-events: auto;
   display: inline-flex;
   gap: 4px;
   padding: 4px;
@@ -6360,10 +6363,11 @@ button.route-node:focus-visible,
 .rig2d-panel {
   display: none;
   flex-direction: column;
+  pointer-events: auto;
   background: #0b1220;
   border-left: 1px solid rgba(148, 163, 184, 0.22);
   overflow: hidden;
-  z-index: 6;
+  z-index: 12;
 }
 .rig2d-toolbar {
   display: flex;
@@ -6403,7 +6407,7 @@ button.route-node:focus-visible,
   display: flex;
   position: absolute;
   inset: 0;
-  padding-top: 120px;
+  padding-top: 165px;
 }
 .rig3d-stage.mode-split .rig3d-viewport-wrap {
   width: 52% !important;
