@@ -9,7 +9,7 @@
   <meta property="og:description" content="Single-file ESP32 LDR/RTC firmware + Bahasa Indonesia Web UI (GitHub Pages &amp; localhost:3000)">
   <link rel="icon" type="image/jpeg" href="./favicon.jpg?v=1">
   <link rel="apple-touch-icon" href="./favicon.jpg?v=1">
-  <link rel="stylesheet" href="./styles.css?v=41">
+  <link rel="stylesheet" href="./styles.css?v=48">
   <script type="importmap">
     {
       "imports": {
@@ -42,7 +42,7 @@
       <button class="nav-tab" data-view="energy">2. Energi &amp; Efisiensi</button>
       <button class="nav-tab" data-view="debug"><span id="debugTabLabel">3. Serial &amp; Log</span> <span id="faultCountBadge" class="mini-badge" style="display:none">0</span></button>
       <button class="nav-tab" data-view="check">4. Checklist &amp; Matriks</button>
-      <button class="nav-tab" data-view="twin3d">5. Rendering 3D</button>
+      <button class="nav-tab" data-view="twin3d">5. 3D &amp; Manual</button>
     </nav>
 
     <div class="topbar-right">
@@ -1227,9 +1227,9 @@
       </div>
     </section>
 
-    <!-- ==================== VIEW 5: RENDERING 3D INTERAKTIF ==================== -->
+    <!-- ==================== VIEW 5: RENDERING 3D & MANUAL BOOK ==================== -->
     <section id="view-twin3d" class="view">
-      <div class="rig3d-stage">
+      <div id="rig3dStageRoot" class="rig3d-stage mode-3d">
         <div class="rig3d-viewport-wrap">
           <div id="rig3dFullMount" class="rig3d-full-mount" aria-label="Tampilan Rendering 3D Interaktif SolarTracker">
             <div id="rig3dLoading" class="rig3d-loading" role="status" aria-live="polite" hidden>
@@ -1243,7 +1243,29 @@
           <div id="rig3dHoverTip" class="rig3d-hover-tip" style="display:none" aria-hidden="true"></div>
         </div>
 
-        <!-- Top-left stack: compact telemetry HUD + Git-style Build Stage & Undo/Redo bar -->
+        <!-- Right-Side Split Manual Book Drawer (shown when Split 3D is active) -->
+        <aside id="rig2dPanel" class="rig2d-panel" aria-label="Manual Book Perakitan & Operasi">
+          <div class="rig2d-toolbar">
+            <div class="rig2d-submodes" role="group" aria-label="Halaman Manual Book">
+              <button type="button" class="rig2d-btn active" data-rig2d-mode="ikea">Tahap (1–8)</button>
+              <button type="button" class="rig2d-btn" data-rig2d-mode="parts">Alat &amp; Parts</button>
+              <button type="button" class="rig2d-btn" data-rig2d-mode="ops">Operasi</button>
+            </div>
+            <div class="rig2d-toolbar-right">
+              <div class="rig2d-actions" role="group" aria-label="Zoom Manual">
+                <button id="btnRig2dZoomOut" type="button" class="rig2d-zoom-btn" title="Perkecil">−</button>
+                <button id="btnRig2dZoomIn" type="button" class="rig2d-zoom-btn" title="Perbesar">+</button>
+              </div>
+              <div class="rig2d-view-bar" role="group" aria-label="Pilih Tampilan">
+                <button type="button" class="rig2d-view-btn" data-view-dim="3d">3D</button>
+                <button type="button" class="rig2d-view-btn active" data-view-dim="split">Split 3D</button>
+              </div>
+            </div>
+          </div>
+          <div id="rig2dMount" class="rig2d-mount"></div>
+        </aside>
+
+        <!-- Pure 3D Top-left stack: compact HUD + Build Stage bar -->
         <div class="rig3d-top-left-stack">
           <div class="rig3d-hud-top">
             <div class="rig3d-hud-head">
@@ -1327,7 +1349,10 @@
         <!-- Clean Collapsible Right-Side Control Panel -->
         <aside id="rig3dSidePanel" class="rig3d-side-panel" aria-label="Panel Kontrol Rendering 3D">
           <div class="side-panel-head">
-            <span class="side-panel-title">Kontrol 3D</span>
+            <div id="rig2dViewModeBar" class="rig2d-view-bar" role="group" aria-label="Pilih Tampilan">
+              <button type="button" class="rig2d-view-btn active" data-view-dim="3d">3D</button>
+              <button type="button" class="rig2d-view-btn" data-view-dim="split">Split 3D</button>
+            </div>
             <button id="btnSidePanelToggle" class="side-collapse-btn" type="button" aria-expanded="true" title="Sembunyikan Panel (H)">Sembunyikan ›</button>
           </div>
 
@@ -1460,6 +1485,6 @@
   <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"></script>
   <script src="./energy-math.js?v=9"></script>
   <script src="./app.js?v=50"></script>
-  <script type="module" src="./rig3d.js?v=14"></script>
+  <script type="module" src="./rig3d.js?v=22"></script>
 </body>
 </html>

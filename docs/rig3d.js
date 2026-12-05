@@ -43,6 +43,7 @@ import {
   undoStageInHistory,
   redoStageInHistory
 } from './rig3d-stages.js';
+import { SolarManualBookController } from './rig2d.js';
 
 const STAGE_STORAGE_KEY = 'solartracker_rig3d_stage_v2';
 
@@ -216,9 +217,15 @@ class SolarTrackerDigitalTwin {
 
     if (!this.fullMount) return;
 
+    this.stageHistory = this.loadStageHistory();
+    this.currentStage = this.stageHistory.currentStage;
+    this.viewDimMode = '3d'; // '3d' | '2d' | 'split'
+    this.manualBook = null;
+    this.initManualBookController();
+
     const probe = detectSoftwareWebGL();
     if (probe.unavailable) {
-      this.renderFallbackMessage('WebGL tidak tersedia di browser ini.');
+      this.renderFallbackMessage('WebGL tidak tersedia di browser ini — gunakan mode Manual Book di kiri atas.');
       return;
     }
     this.isSoftwareGl = probe.isSoftwareGl;
@@ -239,9 +246,6 @@ class SolarTrackerDigitalTwin {
     this.sidePanelTab = 'focus';
     this.helpOpen = false;
     this.upsSwitchOn = true;
-
-    this.stageHistory = this.loadStageHistory();
-    this.currentStage = this.stageHistory.currentStage;
 
     this.inspHistory = [];
     this.currentInspState = null;
@@ -1644,11 +1648,12 @@ class SolarTrackerDigitalTwin {
   }
 
   applyBuildStageToScene({ focusCamera = false } = {}) {
+    const s = this.currentStage;
+    if (this.manualBook) this.manualBook.setStage(s);
     if (!this.rig) {
       this.syncBuildStageUi();
       return;
     }
-    const s = this.currentStage;
     if (this.rig?.setBuildStage) {
       this.rig.setBuildStage(s);
     }
@@ -1698,6 +1703,7 @@ class SolarTrackerDigitalTwin {
     }
 
     this.syncBuildStageUi();
+    if (this.manualBook) this.manualBook.setStage(s);
 
     if (focusCamera) {
       const meta = getBuildStageMeta(s);
@@ -3032,6 +3038,57 @@ class SolarTrackerDigitalTwin {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.frameId = 0;
+  }
+
+  initManualBookController() {
+    const mount = document.getElementById('rig2dMount');
+    const stageRoot = document.getElementById('rig3dStageRoot');
+    if (!mount || !stageRoot) return;
+
+    this.manualBook = new SolarManualBookController(mount, {
+      onSelectNode: (node) => {
+        if (node?.hotspotId && typeof this.selectHotspot === 'function') {
+          this.selectHotspot(node.hotspotId, false);
+        }
+      },
+      onStepStage: (delta) => {
+        if (typeof this.checkoutStage === 'function') {
+          this.checkoutStage(this.currentStage + delta, { focusCamera: false });
+        }
+      }
+    });
+    this.manualBook.setStage(this.currentStage);
+
+    document.querySelectorAll('[data-view-dim]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const dim = btn.dataset.viewDim === 'split' ? 'split' : '3d';
+        this.viewDimMode = dim;
+        stageRoot.classList.remove('mode-3d', 'mode-2d', 'mode-split');
+        stageRoot.classList.add(`mode-${dim}`);
+        document.querySelectorAll('[data-view-dim]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.viewDim === dim);
+        });
+        if (dim === 'split' && this.manualBook) this.manualBook.render();
+        setTimeout(() => { if (typeof this.handleResize === 'function') this.handleResize(true); }, 60);
+      });
+    });
+
+    document.querySelectorAll('[data-rig2d-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const m = btn.dataset.rig2dMode || 'ikea';
+        document.querySelectorAll('[data-rig2d-mode]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.rig2dMode === m);
+        });
+        this.manualBook?.setMode(m);
+      });
+    });
+
+    document.getElementById('btnRig2dZoomIn')?.addEventListener('click', () => {
+      if (this.manualBook) this.manualBook.setZoom(this.manualBook.zoom + 0.14);
+    });
+    document.getElementById('btnRig2dZoomOut')?.addEventListener('click', () => {
+      if (this.manualBook) this.manualBook.setZoom(this.manualBook.zoom - 0.14);
+    });
   }
 }
 
