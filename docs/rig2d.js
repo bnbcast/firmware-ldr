@@ -1,8 +1,10 @@
 'use strict';
 
 /**
- * IKEA-Style Isometric Step-by-Step Assembly Manual, Technical Blueprint & DJKI Patent Renderer.
- * Pure SVG builders have zero DOM/WebGL dependencies so all 8 stages and 3 modes are unit-tested.
+ * Interactive 2D IKEA-Style Assembly Manual, Parts Inventory, Operation Manual,
+ * and Technical Blueprint Renderer for SolarTracker ESP32.
+ * Shares exact data from rig3d-wiring.js and rig3d-stages.js.
+ * Pure builders have zero DOM/WebGL dependencies so all modes and stages are unit-tested.
  */
 
 import {
@@ -12,13 +14,54 @@ import {
   getWireNetMetaForStage
 } from './rig3d-wiring.js';
 import {
+  MIN_BUILD_STAGE,
   FULL_BUILD_STAGE,
   clampBuildStage,
   getBuildStageMeta,
   isHotspotVisibleAtStage
 } from './rig3d-stages.js';
 
-export const RIG2D_MODES = ['ikea', 'layout', 'patent'];
+export const RIG2D_MODES = ['ikea', 'parts', 'ops', 'layout'];
+
+const ZOOM_CALLOUTS = {
+  1: { badge: 'USB + I2C', sub: 'LDR1=34 · LDR2=35 · RTC=21/22' },
+  2: { badge: '6.5 V ±0.3V', sub: 'Ukur Multimeter sebelum Servo' },
+  3: { badge: '0x40 · 12V', sub: 'SCC LOAD+ → VIN+ → VIN−' },
+  4: { badge: '5.0 V UPS', sub: 'Cek +/− 2×18650 · Lepas USB' },
+  5: { badge: 'O (OFF) FLASH', sub: 'Matikan KCD11 saat Upload' },
+  6: { badge: '4× 10kΩ 1:1', sub: 'Wajib < 3.3V ke GPIO32/33' },
+  7: { badge: 'PCB SOLDER', sub: 'Common GND Bus · Cek Short' },
+  8: { badge: '17.0V · 0x41', sub: 'Pad A0 Disolder · Isolasi PV−' }
+};
+
+export const PARTS_INVENTORY = [
+  { file: 'part_watt_scc.webp', hotspotId: 'wattmeter', code: 'ST-101', qty: '1x + 1x', name: 'Watt Meter & SCC PWM' },
+  { file: 'part_esp32.webp',    hotspotId: 'esp32',     code: 'ST-102', qty: '1x',      name: 'ESP32 GOOUUU V4' },
+  { file: 'part_xl4015.webp',   hotspotId: 'xl4015',    code: 'ST-103', qty: '2x',      name: 'XL4015 Buck (6.5V / 17V)' },
+  { file: 'part_ina219.webp',   hotspotId: 'ina219',    code: 'ST-104', qty: '2x',      name: 'INA219 (0x40 & 0x41)' },
+  { file: 'part_ups.webp',      hotspotId: 'ups',       code: 'ST-105', qty: '1x',      name: 'UPS QF-M6001-2 + 4×10kΩ' },
+  { file: 'part_switch.webp',   hotspotId: 'ups_switch',code: 'ST-106', qty: '1x',      name: 'Saklar KCD11 (I/O)' },
+  { file: 'part_ldr.webp',      hotspotId: 'ldr',       code: 'ST-107', qty: '2x',      name: 'Modul LDR Timur & Barat' },
+  { file: 'part_battery.webp',  hotspotId: 'battery',   code: 'ST-108', qty: '1x',      name: 'Aki VRLA 12V INCOE SA-20' },
+  { file: 'part_servo.webp',    hotspotId: 'servo',     code: 'ST-109', qty: '1x',      name: 'Servo MG996R + Engsel' }
+];
+
+const BLUEPRINT_BOARDS = [
+  { id: 'wattmeter',  originKey: 'watt',      hotspotId: 'wattmeter',  label: 'Watt Meter' },
+  { id: 'scc',        originKey: 'scc',       hotspotId: 'scc',        label: 'SCC PWM 12V' },
+  { id: 'battery',    originKey: 'bat',       hotspotId: 'battery',    label: 'Aki 12V' },
+  { id: 'ldr',        originKey: 'ldr',       hotspotId: 'ldr',        label: 'Dual LDR' },
+  { id: 'breadboard', originKey: 'bread',     hotspotId: 'breadboard', label: 'Breadboard GND' },
+  { id: 'perfboard',  originKey: 'perfboard', hotspotId: 'perfboard',  label: 'PCB Solder Bus' },
+  { id: 'esp32',      originKey: 'esp',       hotspotId: 'esp32',      label: 'ESP32 GOOUUU' },
+  { id: 'rtc',        originKey: 'rtc',       hotspotId: 'rtc',        label: 'Tiny RTC' },
+  { id: 'xl4015',     originKey: 'xl',        hotspotId: 'xl4015',     label: 'XL4015 #1 (6.5V)' },
+  { id: 'ina219',     originKey: 'ina219',    hotspotId: 'ina219',     label: 'INA219 #1 (0x40)' },
+  { id: 'ups',        originKey: 'ups',       hotspotId: 'ups',        label: 'UPS 5V' },
+  { id: 'ups_switch', originKey: 'upsSwitch', hotspotId: 'ups_switch', label: 'Switch KCD11' },
+  { id: 'xl4015_2',   originKey: 'xl2',       hotspotId: 'xl4015_2',   label: 'XL4015 #2 (17V)' },
+  { id: 'ina219_pv',  originKey: 'ina219Pv',  hotspotId: 'ina219_pv',  label: 'INA219 #2 (0x41)' }
+];
 
 function escapeXml(str) {
   return String(str ?? '')
@@ -34,178 +77,6 @@ function hexFromInt(color) {
   return '#2563eb';
 }
 
-// Isometric 3D box helper (clean IKEA line-art with white/tinted faces + crisp ink strokes)
-function isoBox(cx, cy, w, d, h, { top = '#ffffff', left = '#f1f5f9', right = '#e2e8f0', stroke = '#111827', sw = 1.6, dash = '' } = {}) {
-  const dx = w * 0.5;
-  const dy = w * 0.26;
-  const ex = d * 0.5;
-  const ey = d * 0.26;
-  const pTop = `${cx},${cy - h} ${cx + dx},${cy + dy - h} ${cx + dx - ex},${cy + dy + ey - h} ${cx - ex},${cy + ey - h}`;
-  const pLeft = `${cx - ex},${cy + ey - h} ${cx + dx - ex},${cy + dy + ey - h} ${cx + dx - ex},${cy + dy + ey} ${cx - ex},${cy + ey}`;
-  const pRight = `${cx + dx},${cy + dy - h} ${cx + dx - ex},${cy + dy + ey - h} ${cx + dx - ex},${cy + dy + ey} ${cx + dx},${cy + dy}`;
-  const da = dash ? ` stroke-dasharray="${dash}"` : '';
-  return `<g stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"${da}>` +
-    `<polygon points="${pLeft}" fill="${left}"/>` +
-    `<polygon points="${pRight}" fill="${right}"/>` +
-    `<polygon points="${pTop}" fill="${top}"/>` +
-    `</g>`;
-}
-
-// Isometric hardware module catalog (positions on an IKEA assembly desk canvas 860x500)
-const ISO_PARTS = [
-  { id: 'panel',      hotspotId: 'panel',      minStage: 1, maxStage: 8, ref: '10', qty: '1×', name: 'Panel Surya 20Wp',   x: 205, y: 122, w: 120, d: 74, h: 9  },
-  { id: 'wattmeter',  hotspotId: 'wattmeter',  minStage: 1, maxStage: 8, ref: '12', qty: '1×', name: 'Watt Meter DC',      x: 205, y: 214, w: 66,  d: 36, h: 18 },
-  { id: 'scc',        hotspotId: 'scc',        minStage: 1, maxStage: 8, ref: '20', qty: '1×', name: 'SCC PWM 12V',        x: 205, y: 282, w: 80,  d: 44, h: 20 },
-  { id: 'battery',    hotspotId: 'battery',    minStage: 1, maxStage: 8, ref: '22', qty: '1×', name: 'Aki VRLA 12V',       x: 130, y: 392, w: 94,  d: 58, h: 52 },
-  { id: 'ldr',        hotspotId: 'ldr',        minStage: 1, maxStage: 8, ref: '30', qty: '2×', name: 'LDR Timur/Barat',    x: 318, y: 382, w: 48,  d: 26, h: 12 },
-  { id: 'breadboard', hotspotId: 'breadboard', minStage: 1, maxStage: 6, ref: '32', qty: '1×', name: 'Breadboard GND',     x: 425, y: 378, w: 72,  d: 42, h: 10 },
-  { id: 'perfboard',  hotspotId: 'perfboard',  minStage: 7, maxStage: 8, ref: '32', qty: '1×', name: 'PCB Solder Bus',     x: 425, y: 378, w: 86,  d: 48, h: 8  },
-  { id: 'esp32',      hotspotId: 'esp32',      minStage: 1, maxStage: 8, ref: '40', qty: '1×', name: 'ESP32 GOOUUU V4',    x: 545, y: 356, w: 82,  d: 52, h: 14 },
-  { id: 'rtc',        hotspotId: 'rtc',        minStage: 1, maxStage: 8, ref: '42', qty: '1×', name: 'Tiny RTC DS1307',    x: 505, y: 274, w: 46,  d: 34, h: 11 },
-  { id: 'xl4015',     hotspotId: 'xl4015',     minStage: 2, maxStage: 8, ref: '26', qty: '1×', name: 'XL4015 #1 (6.5V)',   x: 348, y: 306, w: 68,  d: 36, h: 16 },
-  { id: 'servo',      hotspotId: 'servo',      minStage: 2, maxStage: 8, ref: '28', qty: '1×', name: 'Servo MG996R',       x: 325, y: 174, w: 48,  d: 28, h: 34 },
-  { id: 'ina219',     hotspotId: 'ina219',     minStage: 3, maxStage: 8, ref: '24', qty: '1×', name: 'INA219 #1 (0x40)',   x: 332, y: 248, w: 44,  d: 32, h: 12 },
-  { id: 'ups',        hotspotId: 'ups',        minStage: 4, maxStage: 8, ref: '50', qty: '1×', name: 'UPS 5V (2×18650)',   x: 685, y: 350, w: 86,  d: 52, h: 24 },
-  { id: 'ups_switch', hotspotId: 'ups_switch', minStage: 5, maxStage: 8, ref: '52', qty: '1×', name: 'Switch KCD11',       x: 625, y: 278, w: 38,  d: 26, h: 18 },
-  { id: 'xl4015_2',   hotspotId: 'xl4015_2',   minStage: 8, maxStage: 8, ref: '14', qty: '1×', name: 'XL4015 #2 (17V)',    x: 420, y: 205, w: 68,  d: 36, h: 16 },
-  { id: 'ina219_pv',  hotspotId: 'ina219_pv',  minStage: 8, maxStage: 8, ref: '16', qty: '1×', name: 'INA219 #2 (0x41)',   x: 515, y: 205, w: 44,  d: 32, h: 12 }
-];
-
-const IKEA_WIRES = [
-  { id: 'iw_pv_wm',   from: 'panel',      to: 'wattmeter',  stage: 1, color: '#dc2626', label: 'PV ±' },
-  { id: 'iw_wm_scc',  from: 'wattmeter',  to: 'scc',        stage: 1, maxStage: 7, color: '#ea580c', label: 'PV→SCC' },
-  { id: 'iw_scc_bat', from: 'scc',        to: 'battery',    stage: 1, color: '#16a34a', label: 'BAT 12V' },
-  { id: 'iw_ldr_esp', from: 'ldr',        to: 'esp32',      stage: 1, color: '#059669', label: 'GPIO34/35' },
-  { id: 'iw_rtc_esp', from: 'rtc',        to: 'esp32',      stage: 1, color: '#2563eb', label: 'I2C 21/22' },
-  { id: 'iw_esp_gnd', from: 'esp32',      to: 'breadboard', stage: 1, maxStage: 6, color: '#334155', label: 'GND' },
-  { id: 'iw_scc_xl1', from: 'scc',        to: 'xl4015',     stage: 2, maxStage: 2, color: '#dc2626', label: 'LOAD 12V' },
-  { id: 'iw_xl1_srv', from: 'xl4015',     to: 'servo',      stage: 2, color: '#ea580c', label: '6.5V Servo' },
-  { id: 'iw_esp_srv', from: 'esp32',      to: 'servo',      stage: 2, color: '#ca8a04', label: 'PWM GPIO18' },
-  { id: 'iw_xl1_gnd', from: 'xl4015',     to: 'breadboard', stage: 2, maxStage: 6, color: '#334155', label: 'GND' },
-  { id: 'iw_scc_in1', from: 'scc',        to: 'ina219',     stage: 3, color: '#dc2626', label: 'LOAD+→VIN+' },
-  { id: 'iw_in1_xl1', from: 'ina219',     to: 'xl4015',     stage: 3, color: '#ef4444', label: 'VIN−→IN+' },
-  { id: 'iw_in1_esp', from: 'ina219',     to: 'esp32',      stage: 3, color: '#2563eb', label: 'I2C 0x40' },
-  { id: 'iw_ups_esp', from: 'ups',        to: 'esp32',      stage: 4, maxStage: 4, color: '#16a34a', label: 'UPS 5V' },
-  { id: 'iw_ups_sw',  from: 'ups',        to: 'ups_switch', stage: 5, color: '#dc2626', label: 'UPS+ 5V' },
-  { id: 'iw_sw_esp',  from: 'ups_switch', to: 'esp32',      stage: 5, color: '#7c3aed', label: '5V Switched' },
-  { id: 'iw_ups_adc', from: 'ups',        to: 'esp32',      stage: 6, color: '#0284c7', label: '4×10kΩ→32/33' },
-  { id: 'iw_pcb_gnd', from: 'esp32',      to: 'perfboard',  stage: 7, color: '#111827', label: 'Solder GND Bus' },
-  { id: 'iw_wm_xl2',  from: 'wattmeter',  to: 'xl4015_2',   stage: 8, color: '#dc2626', label: 'PV 25V→IN' },
-  { id: 'iw_xl2_in2', from: 'xl4015_2',   to: 'ina219_pv',  stage: 8, color: '#ea580c', label: '17.0V→VIN+' },
-  { id: 'iw_in2_scc', from: 'ina219_pv',  to: 'scc',        stage: 8, color: '#f97316', label: 'VIN−→PV+' },
-  { id: 'iw_in2_esp', from: 'ina219_pv',  to: 'esp32',      stage: 8, color: '#2563eb', label: 'I2C 0x41 (A0)' }
-];
-
-// Iconic IKEA circular zoom loupe & DO/DON'T instructions per stage
-const IKEA_CALLOUTS = {
-  1: {
-    zoomTitle: 'USB Uji & Sensor Awal',
-    zoomLines: ['LDR1 → GPIO34 (3.3V)', 'LDR2 → GPIO35 (3.3V)', 'RTC → SDA 21 / SCL 22'],
-    doText: 'Uji sensor lewat USB dulu',
-    dontText: 'Jangan pasang servo dulu'
-  },
-  2: {
-    zoomTitle: 'SET TRIMPOT XL4015 #1',
-    zoomLines: ['Ukur OUT+/OUT− Multimeter', 'Putar sekrup = 6.5 V (±0.3V)', 'Baru colok kabel Servo!'],
-    doText: 'Set 6.5V sebelum colok servo',
-    dontText: 'JANGAN ke pin 3V3 / 5V ESP32'
-  },
-  3: {
-    zoomTitle: 'SHUNT SERI INA219 #1 (0x40)',
-    zoomLines: ['SCC LOAD+ → Sekrup VIN+', 'Sekrup VIN− → XL4015 IN+', 'VCC 3.3V · SDA 21 · SCL 22'],
-    doText: '12V hanya ke terminal biru',
-    dontText: 'Jangan tukar 12V ke pin VCC'
-  },
-  4: {
-    zoomTitle: 'UPS 5V (2× 18650 PARALEL)',
-    zoomLines: ['Cek polaritas + / − 18650', 'Ukur UPS+ / UPS− = ~5.0 V', 'Cabut USB laptop saat pasang'],
-    doText: 'Pastikan output stabil 5.0V',
-    dontText: 'Jangan colok USB + UPS bareng'
-  },
-  5: {
-    zoomTitle: 'SAKLAR KCD11 (FLASH SAFE)',
-    zoomLines: ['Posisi I (ON) = Operasi UPS', 'Posisi O (OFF) = Mode Flash', 'Putus jalur merah UPS+'],
-    doText: 'Matikan (O) saat flash USB',
-    dontText: 'Jangan flash saat Switch ON'
-  },
-  6: {
-    zoomTitle: 'PEMBAGI 4× 10kΩ (1:1)',
-    zoomLines: ['B+ → 10kΩ → GPIO32 → 10kΩ → GND', '5V IN → 10kΩ → GPIO33 → 10kΩ → GND', 'Cek multimeter: 1.5–2.5V!'],
-    doText: 'Ukur < 3.3V sebelum colok',
-    dontText: 'JANGAN colok 4.2V/5V langsung'
-  },
-  7: {
-    zoomTitle: 'PCB BOLONG + REL TIMAH GND',
-    zoomLines: ['Solder INA219 + XL4015 + RTC', 'Tebalkan jalur 12V/6V & GND', 'Cek buzzer (no short!)'],
-    doText: 'Pakai header female untuk modul',
-    dontText: 'Jangan ada jembatan timah (short)'
-  },
-  8: {
-    zoomTitle: 'XL4015 #2 (17V) + INA219 A0',
-    zoomLines: ['Set XL4015 #2 = 17.0V (±0.5V)', 'Solder pad A0 INA219 #2 → 0x41', 'PV− HANYA ke SCC PV−!'],
-    doText: 'Set 17.0V + solder pad A0',
-    dontText: 'JANGAN gabung PV− ke GND ESP32'
-  }
-};
-
-function drawModuleDetails(p, isNew, isPatent) {
-  const stroke = isPatent ? '#111827' : (isNew ? '#111827' : '#94a3b8');
-  const top = isPatent ? '#ffffff' : (isNew ? '#ffffff' : '#f8fafc');
-  const left = isPatent ? '#ffffff' : (isNew ? '#e2e8f0' : '#f1f5f9');
-  const right = isPatent ? '#f8fafc' : (isNew ? '#cbd5e1' : '#e2e8f0');
-  const sw = isNew || isPatent ? 1.8 : 1.1;
-
-  const g = [];
-  g.push(isoBox(p.x, p.y, p.w, p.d, p.h, { top, left, right, stroke, sw }));
-
-  // Module-specific recognizable technical line details (IKEA style)
-  if (p.id === 'panel') {
-    // Solar cell grid lines on top face
-    for (let i = -2; i <= 2; i++) {
-      g.push(`<line x1="${p.x + i * 16 - 14}" y1="${p.y - p.h + 4 + i * 4}" x2="${p.x + i * 16 + 14}" y2="${p.y - p.h + 22 + i * 4}" stroke="${stroke}" stroke-width="0.8" opacity="0.65"/>`);
-    }
-  } else if (p.id === 'wattmeter' || p.id === 'scc') {
-    // LCD screen inset
-    g.push(`<rect x="${p.x - 18}" y="${p.y - p.h + 2}" width="32" height="11" rx="1.5" fill="${isNew && !isPatent ? '#dbeafe' : '#ffffff'}" stroke="${stroke}" stroke-width="1"/>`);
-  } else if (p.id === 'battery') {
-    // + and - battery posts
-    g.push(`<circle cx="${p.x - 16}" cy="${p.y - p.h + 12}" r="4.5" fill="#ffffff" stroke="${stroke}" stroke-width="1.4"/>`);
-    g.push(`<circle cx="${p.x + 14}" cy="${p.y - p.h + 16}" r="4.5" fill="#ffffff" stroke="${stroke}" stroke-width="1.4"/>`);
-    g.push(`<text x="${p.x - 16}" y="${p.y - p.h + 15}" text-anchor="middle" font-size="8" font-weight="700" fill="${stroke}">+</text>`);
-    g.push(`<text x="${p.x + 14}" y="${p.y - p.h + 19}" text-anchor="middle" font-size="8" font-weight="700" fill="${stroke}">−</text>`);
-  } else if (p.id === 'xl4015' || p.id === 'xl4015_2') {
-    // Blue trimpot screw + two capacitors
-    g.push(`<rect x="${p.x - 6}" y="${p.y - p.h + 1}" width="11" height="8" fill="${isNew && !isPatent ? '#bfdbfe' : '#ffffff'}" stroke="${stroke}" stroke-width="1.1"/>`);
-    g.push(`<circle cx="${p.x - 1}" cy="${p.y - p.h + 5}" r="2.2" fill="#facc15" stroke="${stroke}" stroke-width="0.9"/>`);
-  } else if (p.id === 'ups') {
-    // Twin 18650 cylindrical cells
-    g.push(`<rect x="${p.x - 26}" y="${p.y - p.h - 2}" width="44" height="10" rx="5" fill="${isNew && !isPatent ? '#dcfce7' : '#ffffff'}" stroke="${stroke}" stroke-width="1.2"/>`);
-    g.push(`<rect x="${p.x - 20}" y="${p.y - p.h + 10}" width="44" height="10" rx="5" fill="${isNew && !isPatent ? '#dcfce7' : '#ffffff'}" stroke="${stroke}" stroke-width="1.2"/>`);
-  } else if (p.id === 'servo') {
-    // Servo horn + shaft
-    g.push(`<circle cx="${p.x + 4}" cy="${p.y - p.h + 6}" r="4" fill="#ffffff" stroke="${stroke}" stroke-width="1.3"/>`);
-    g.push(`<line x1="${p.x + 4}" y1="${p.y - p.h + 6}" x2="${p.x - 20}" y2="${p.y - p.h - 8}" stroke="${stroke}" stroke-width="3" stroke-linecap="round"/>`);
-  } else if (p.id === 'esp32') {
-    // RF shield box
-    g.push(`<rect x="${p.x - 14}" y="${p.y - p.h + 2}" width="24" height="16" fill="${isNew && !isPatent ? '#e2e8f0' : '#ffffff'}" stroke="${stroke}" stroke-width="1.1"/>`);
-  }
-
-  // Exploded drop-in dashed arrow for newly installed modules in IKEA mode
-  if (isNew && !isPatent) {
-    g.push(`<line x1="${p.x}" y1="${p.y - p.h - 28}" x2="${p.x}" y2="${p.y - p.h - 6}" stroke="#111827" stroke-width="1.5" stroke-dasharray="3,2" marker-end="url(#ikeaArr)"/>`);
-  }
-
-  // Reference badge or clean part label
-  if (isPatent) {
-    g.push(`<line x1="${p.x + p.w * 0.28}" y1="${p.y - p.h}" x2="${p.x + p.w * 0.45}" y2="${p.y - p.h - 16}" stroke="#111827" stroke-width="1"/>`);
-    g.push(`<circle cx="${p.x + p.w * 0.48}" cy="${p.y - p.h - 19}" r="9.5" fill="#ffffff" stroke="#111827" stroke-width="1.3"/>`);
-    g.push(`<text x="${p.x + p.w * 0.48}" y="${p.y - p.h - 15.5}" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="9" font-weight="700" fill="#111827">${p.ref}</text>`);
-  } else {
-    g.push(`<text x="${p.x}" y="${p.y + p.d * 0.46 + 10}" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="${isNew ? '9.5' : '8.2'}" font-weight="${isNew ? '700' : '500'}" fill="${isNew ? '#111827' : '#64748b'}">${escapeXml(p.name)}</text>`);
-  }
-  return g.join('');
-}
-
 function projectTopDown(pt) {
   const x = Array.isArray(pt) ? pt[0] : (pt?.x ?? 0);
   const z = Array.isArray(pt) ? pt[2] : (pt?.z ?? 0);
@@ -216,61 +87,24 @@ function projectTopDown(pt) {
 }
 
 /**
- * Pure 2D model builder for any stage (1..8) and mode ('ikea' | 'layout' | 'patent').
+ * Pure 2D data model builder for any stage (1..8) and mode ('ikea' | 'parts' | 'ops' | 'layout').
  */
 export function buildRig2DModel(stage = FULL_BUILD_STAGE, mode = 'ikea') {
   const s = clampBuildStage(stage);
   const safeMode = RIG2D_MODES.includes(mode) ? mode : 'ikea';
   const stageMeta = getBuildStageMeta(s);
 
-  if (safeMode === 'ikea' || safeMode === 'patent') {
-    const visibleParts = ISO_PARTS.filter(p => s >= p.minStage && s <= p.maxStage && isHotspotVisibleAtStage(p.hotspotId, s));
-    const partMap = new Map(visibleParts.map(p => [p.id, p]));
-    const wires = IKEA_WIRES
-      .filter(w => s >= w.stage && s <= (w.maxStage ?? 8) && partMap.has(w.from) && partMap.has(w.to))
-      .map(w => ({
-        ...w,
-        isNew: w.stage === s,
-        p1: { x: partMap.get(w.from).x, y: partMap.get(w.from).y - partMap.get(w.from).h * 0.5 },
-        p2: { x: partMap.get(w.to).x, y: partMap.get(w.to).y - partMap.get(w.to).h * 0.5 }
-      }));
-
-    return {
-      stage: s,
-      stageMeta,
-      mode: safeMode,
-      width: 860,
-      height: 500,
-      nodes: visibleParts.map(p => ({
-        ...p,
-        isNew: p.minStage === s,
-        fill: '#ffffff',
-        stroke: '#111827'
-      })),
-      wires,
-      pins: [],
-      callout: IKEA_CALLOUTS[s] || IKEA_CALLOUTS[1]
-    };
-  }
-
-  // Mode 'layout': White Technical Top-Down Pin-Accurate Blueprint
-  const originLookup = {
-    wattmeter: 'watt', scc: 'scc', battery: 'bat', ldr: 'ldr', breadboard: 'bread',
-    perfboard: 'perfboard', esp32: 'esp', rtc: 'rtc', xl4015: 'xl', ina219: 'ina219',
-    ups: 'ups', ups_switch: 'upsSwitch', xl4015_2: 'xl2', ina219_pv: 'ina219Pv'
-  };
-  const nodes = ISO_PARTS
-    .filter(p => originLookup[p.id] && BOARD_ORIGINS[originLookup[p.id]] && isHotspotVisibleAtStage(p.hotspotId, s))
-    .map(p => {
-      const pt = projectTopDown(BOARD_ORIGINS[originLookup[p.id]]);
+  const nodes = BLUEPRINT_BOARDS
+    .filter(b => BOARD_ORIGINS[b.originKey] && isHotspotVisibleAtStage(b.hotspotId, s))
+    .map(b => {
+      const pt = projectTopDown(BOARD_ORIGINS[b.originKey]);
       return {
-        id: p.id,
-        hotspotId: p.hotspotId,
-        ref: p.ref,
-        label: p.name,
-        x: pt.x - 40,
+        id: b.id,
+        hotspotId: b.hotspotId,
+        label: b.label,
+        x: pt.x - 42,
         y: pt.y - 18,
-        w: 80,
+        w: 84,
         h: 36,
         fill: '#ffffff',
         stroke: '#111827'
@@ -304,144 +138,284 @@ export function buildRig2DModel(stage = FULL_BUILD_STAGE, mode = 'ikea') {
     };
   });
 
-  return { stage: s, stageMeta, mode: 'layout', width: 860, height: 500, nodes, wires, pins };
+  return {
+    stage: s,
+    stageMeta,
+    mode: safeMode,
+    width: 860,
+    height: 500,
+    nodes,
+    wires,
+    pins,
+    zoomCallout: ZOOM_CALLOUTS[s] || ZOOM_CALLOUTS[1]
+  };
 }
 
 /**
- * Pure SVG serializer producing IKEA-style assembly pages, white technical blueprints, or DJKI patent figures.
+ * Pure Top-Down Technical Blueprint SVG serializer (used in 'layout' mode + SVG/PNG export).
  */
 export function renderRig2DSvg(model, { selectedWireId = null, selectedNodeId = null } = {}) {
-  const isIkea = model.mode === 'ikea';
-  const isPatent = model.mode === 'patent';
   const parts = [];
-
-  parts.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${model.width} ${model.height}" width="${model.width}" height="${model.height}" data-mode="${model.mode}" data-stage="${model.stage}">`);
+  parts.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${model.width} ${model.height}" width="${model.width}" height="${model.height}" data-mode="${escapeXml(model.mode)}" data-stage="${model.stage}">`);
   parts.push(`<defs>
-    <marker id="ikeaArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#111827"/>
-    </marker>
     <pattern id="bpGrid" width="20" height="20" patternUnits="userSpaceOnUse">
       <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e2e8f0" stroke-width="0.7"/>
     </pattern>
   </defs>`);
-
-  // Pure white IKEA manual page sheet + crisp page border
   parts.push(`<rect x="0" y="0" width="${model.width}" height="${model.height}" fill="#ffffff"/>`);
-  if (model.mode === 'layout') {
-    parts.push(`<rect x="10" y="10" width="${model.width - 20}" height="${model.height - 20}" fill="url(#bpGrid)" stroke="#111827" stroke-width="1.4"/>`);
-  } else {
-    parts.push(`<rect x="10" y="10" width="${model.width - 20}" height="${model.height - 20}" fill="#ffffff" stroke="#111827" stroke-width="1.6"/>`);
+  parts.push(`<rect x="10" y="10" width="${model.width - 20}" height="${model.height - 20}" fill="url(#bpGrid)" stroke="#111827" stroke-width="1.4"/>`);
+  parts.push(`<text x="24" y="32" font-family="Helvetica, Segoe UI, sans-serif" font-size="11.5" font-weight="700" fill="#111827">BLUEPRINT TATA LETAK 2D (TAMPAK ATAS) — ${model.stageMeta.code.toUpperCase()}/8 ${escapeXml(model.stageMeta.shortLabel)}</text>`);
+
+  for (const n of model.nodes) {
+    const isSel = selectedNodeId === n.id;
+    parts.push(`<g class="r2d-node" data-node-id="${escapeXml(n.id)}" data-hotspot-id="${escapeXml(n.hotspotId)}" style="cursor:pointer">`);
+    parts.push(`<rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="4" fill="#ffffff" stroke="${isSel ? '#0284c7' : '#111827'}" stroke-width="${isSel ? 2.4 : 1.4}"/>`);
+    parts.push(`<text x="${n.x + n.w / 2}" y="${n.y + 21}" text-anchor="middle" font-family="Helvetica, Segoe UI, sans-serif" font-size="8.5" font-weight="700" fill="#111827">${escapeXml(n.label.slice(0, 15))}</text>`);
+    parts.push(`</g>`);
   }
 
-  if (isIkea) {
-    // 1. Giant IKEA-style Step Number (Top-Left)
-    parts.push(`<text x="28" y="64" font-family="Helvetica, Arial Black, Segoe UI, sans-serif" font-size="48" font-weight="900" fill="#111827">${model.stage}</text>`);
-    parts.push(`<text x="72" y="38" font-family="Helvetica, Segoe UI, sans-serif" font-size="13" font-weight="800" fill="#111827">${escapeXml(model.stageMeta.title.toUpperCase())}</text>`);
-    parts.push(`<text x="72" y="54" font-family="Helvetica, Segoe UI, sans-serif" font-size="10" fill="#475569">Tahap ${model.stageMeta.code}/8 · ${escapeXml(model.stageMeta.wireDeltaLabel)}</text>`);
-    parts.push(`<line x1="22" y1="74" x2="590" y2="74" stroke="#111827" stroke-width="1.2"/>`);
+  for (const w of model.wires) {
+    const d = w.pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+    parts.push(`<path class="r2d-wire" data-wire-id="${escapeXml(w.id)}" d="${d}" fill="none" stroke="${escapeXml(w.color)}" stroke-width="${selectedWireId === w.id ? 3.2 : 1.6}" stroke-linecap="round" opacity="0.9" style="cursor:pointer"/>`);
+  }
 
-    // 2. Parts Needed Box (Top-Right IKEA Hardware Callout)
-    const newParts = model.nodes.filter(n => n.isNew);
-    parts.push(`<rect x="604" y="20" width="234" height="106" rx="4" fill="#f8fafc" stroke="#111827" stroke-width="1.4"/>`);
-    parts.push(`<text x="614" y="36" font-family="Helvetica, Segoe UI, sans-serif" font-size="9.5" font-weight="800" fill="#111827">KOMPONEN BARU TAHAP ${model.stage}:</text>`);
-    if (newParts.length === 0) {
-      parts.push(`<text x="614" y="58" font-family="Helvetica, Segoe UI, sans-serif" font-size="9.5" fill="#334155">• 4× Resistor 10kΩ Inline</text>`);
-      parts.push(`<text x="614" y="75" font-family="Helvetica, Segoe UI, sans-serif" font-size="9.5" fill="#334155">• Kabel sensor B+ → GPIO32</text>`);
-      parts.push(`<text x="614" y="92" font-family="Helvetica, Segoe UI, sans-serif" font-size="9.5" fill="#334155">• Kabel sensor 5V IN → GPIO33</text>`);
-    } else {
-      newParts.slice(0, 4).forEach((np, i) => {
-        const yy = 55 + i * 17;
-        parts.push(`<text x="614" y="${yy}" font-family="Consolas, monospace" font-size="9.5" font-weight="700" fill="#111827">${np.qty}</text>`);
-        parts.push(`<text x="638" y="${yy}" font-family="Helvetica, Segoe UI, sans-serif" font-size="9.5" fill="#1e293b">${escapeXml(np.name)}</text>`);
-      });
-    }
-
-    // 3. Isometric workbench surface outline
-    parts.push(`<polygon points="62,438 220,334 795,334 745,456" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="5,4"/>`);
-
-    // 4. Wires (older stages thin gray, current stage bold colored with labels)
-    for (const w of model.wires) {
-      const mx = (w.p1.x + w.p2.x) / 2;
-      const my = (w.p1.y + w.p2.y) / 2 - (w.isNew ? 22 : 12);
-      const d = `M ${w.p1.x} ${w.p1.y} Q ${mx} ${my} ${w.p2.x} ${w.p2.y}`;
-      const stroke = w.isNew ? w.color : '#cbd5e1';
-      const sw = selectedWireId === w.id ? 3.8 : (w.isNew ? 2.5 : 1.1);
-      parts.push(`<path class="r2d-wire" data-wire-id="${escapeXml(w.id)}" d="${d}" fill="none" stroke="${stroke}" stroke-width="${sw}" ${w.isNew ? 'marker-end="url(#ikeaArr)"' : ''} style="cursor:pointer"/>`);
-      if (w.isNew) {
-        parts.push(`<rect x="${mx - 34}" y="${my - 10}" width="68" height="14" rx="3" fill="#ffffff" stroke="${w.color}" stroke-width="0.9"/>`);
-        parts.push(`<text x="${mx}" y="${my}" text-anchor="middle" font-family="Consolas, monospace" font-size="8" font-weight="700" fill="#111827">${escapeXml(w.label)}</text>`);
-      }
-    }
-
-    // 5. Isometric Hardware Modules
-    for (const n of model.nodes) {
-      parts.push(`<g class="r2d-node" data-node-id="${escapeXml(n.id)}" data-hotspot-id="${escapeXml(n.hotspotId)}" style="cursor:pointer">`);
-      parts.push(drawModuleDetails(n, n.isNew, false));
-      parts.push(`</g>`);
-    }
-
-    // 6. Iconic IKEA Circular Zoom Loupe + DO / DON'T Safety Badges (Right Side)
-    const c = model.callout;
-    parts.push(`<circle cx="722" cy="212" r="76" fill="#ffffff" stroke="#111827" stroke-width="2"/>`);
-    parts.push(`<circle cx="722" cy="212" r="72" fill="none" stroke="#111827" stroke-width="0.7" stroke-dasharray="3,2"/>`);
-    parts.push(`<text x="722" y="168" text-anchor="middle" font-family="Helvetica, Segoe UI, sans-serif" font-size="8.5" font-weight="800" fill="#111827">DETAIL FOKUS</text>`);
-    parts.push(`<text x="722" y="183" text-anchor="middle" font-family="Helvetica, Segoe UI, sans-serif" font-size="8.8" font-weight="700" fill="#0369a1">${escapeXml(c.zoomTitle)}</text>`);
-    c.zoomLines.forEach((ln, idx) => {
-      parts.push(`<text x="722" y="${203 + idx * 16}" text-anchor="middle" font-family="Consolas, monospace" font-size="7.8" fill="#1e293b">${escapeXml(ln)}</text>`);
-    });
-
-    // Bottom IKEA DO (✔) & DON'T (✖) strip
-    parts.push(`<rect x="22" y="454" width="398" height="28" rx="4" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.3"/>`);
-    parts.push(`<circle cx="38" cy="468" r="8" fill="#16a34a"/><text x="38" y="472" text-anchor="middle" font-size="11" font-weight="900" fill="#ffffff">✓</text>`);
-    parts.push(`<text x="54" y="472" font-family="Helvetica, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#14532d">${escapeXml(c.doText)}</text>`);
-
-    parts.push(`<rect x="434" y="454" width="404" height="28" rx="4" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>`);
-    parts.push(`<circle cx="450" cy="468" r="8" fill="#dc2626"/><text x="450" y="472" text-anchor="middle" font-size="11" font-weight="900" fill="#ffffff">✕</text>`);
-    parts.push(`<text x="466" y="472" font-family="Helvetica, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#991b1b">${escapeXml(c.dontText)}</text>`);
-  } else if (isPatent) {
-    // Pure DJKI B&W Isometric Patent Drawing
-    parts.push(`<text x="26" y="34" font-family="Helvetica, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#111827">GAMBAR 1 — KONSTRUKSI ISOMETRIK &amp; ISOLASI DAYA SISTEM PELACAK SURYA (TAHAP ${model.stageMeta.code.toUpperCase()})</text>`);
-    for (const w of model.wires) {
-      const mx = (w.p1.x + w.p2.x) / 2;
-      const my = (w.p1.y + w.p2.y) / 2 - 14;
-      const d = `M ${w.p1.x} ${w.p1.y} Q ${mx} ${my} ${w.p2.x} ${w.p2.y}`;
-      parts.push(`<path class="r2d-wire" data-wire-id="${escapeXml(w.id)}" d="${d}" fill="none" stroke="#111827" stroke-width="1.3" marker-end="url(#ikeaArr)"/>`);
-    }
-    for (const n of model.nodes) {
-      parts.push(`<g class="r2d-node" data-node-id="${escapeXml(n.id)}" data-hotspot-id="${escapeXml(n.hotspotId)}">`);
-      parts.push(drawModuleDetails(n, true, true));
-      parts.push(`</g>`);
-    }
-    parts.push(`<text x="24" y="476" font-family="Helvetica, Segoe UI, sans-serif" font-size="8.5" fill="#111827">Ref: 10=Panel PV, 12=Watt Meter, 14=XL4015 #2 (17V), 16=INA219 #2 (0x41), 20=SCC, 22=Aki 12V, 24=INA219 #1 (0x40), 26=XL4015 #1 (6.5V), 28=Servo, 30=LDR, 32=Common GND, 40=ESP32, 42=RTC, 50=UPS, 52=Switch</text>`);
-  } else {
-    // White Technical Blueprint Top-Down Layout
-    parts.push(`<text x="24" y="32" font-family="Helvetica, Segoe UI, sans-serif" font-size="11.5" font-weight="700" fill="#111827">BLUEPRINT TATA LETAK 2D (TAMPAK ATAS) — ${model.stageMeta.code.toUpperCase()}/8 ${escapeXml(model.stageMeta.shortLabel)}</text>`);
-    for (const n of model.nodes) {
-      const isSel = selectedNodeId === n.id;
-      parts.push(`<g class="r2d-node" data-node-id="${escapeXml(n.id)}" data-hotspot-id="${escapeXml(n.hotspotId)}" style="cursor:pointer">`);
-      parts.push(`<rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="3" fill="#ffffff" stroke="${isSel ? '#0284c7' : '#111827'}" stroke-width="${isSel ? 2.4 : 1.4}"/>`);
-      parts.push(`<text x="${n.x + n.w / 2}" y="${n.y + 21}" text-anchor="middle" font-family="Helvetica, Segoe UI, sans-serif" font-size="8.5" font-weight="700" fill="#111827">${escapeXml(n.label.slice(0, 15))}</text>`);
-      parts.push(`</g>`);
-    }
-    for (const w of model.wires) {
-      const d = w.pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
-      parts.push(`<path class="r2d-wire" data-wire-id="${escapeXml(w.id)}" d="${d}" fill="none" stroke="${escapeXml(w.color)}" stroke-width="${selectedWireId === w.id ? 3.2 : 1.5}" stroke-linecap="round" opacity="0.88" style="cursor:pointer"/>`);
-    }
-    for (const p of model.pins) {
-      parts.push(`<circle class="r2d-pin" data-pin-id="${escapeXml(p.id)}" cx="${p.x}" cy="${p.y}" r="2.2" fill="#facc15" stroke="#111827" stroke-width="0.8" style="cursor:pointer"><title>${escapeXml(p.board + ' · ' + p.label)}</title></circle>`);
-    }
+  for (const p of model.pins) {
+    parts.push(`<circle class="r2d-pin" data-pin-id="${escapeXml(p.id)}" cx="${p.x}" cy="${p.y}" r="2.3" fill="#facc15" stroke="#111827" stroke-width="0.8" style="cursor:pointer"><title>${escapeXml(p.board + ' · ' + p.label)}</title></circle>`);
   }
 
   parts.push(`</svg>`);
   return parts.join('');
 }
 
+const TOOLS_SVG = `<svg viewBox="0 0 680 112" width="100%" height="84" xmlns="http://www.w3.org/2000/svg">
+  <g transform="translate(55,4)" stroke="#111827" stroke-width="2" fill="none" stroke-linecap="round">
+    <rect x="16" y="0" width="16" height="30" rx="6" fill="#ffffff"/>
+    <line x1="24" y1="30" x2="24" y2="62"/>
+    <path d="M 20 62 L 28 62 L 24 71 Z" fill="#111827"/>
+    <circle cx="24" cy="83" r="6.5" fill="#111827"/>
+    <path d="M 21 83 L 27 83 M 24 80 L 24 86" stroke="#ffffff" stroke-width="1.6"/>
+  </g>
+  <text x="79" y="106" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="10" font-weight="700" fill="#111827">Obeng + / −</text>
+
+  <g transform="translate(205,6)" stroke="#111827" stroke-width="2" fill="none">
+    <rect x="0" y="0" width="48" height="70" rx="7" fill="#ffffff"/>
+    <rect x="7" y="8" width="34" height="18" rx="2" fill="#f1f5f9"/>
+    <text x="24" y="21" text-anchor="middle" font-family="Consolas, monospace" font-size="10" font-weight="700" fill="#111827" stroke="none">6.5V</text>
+    <circle cx="24" cy="43" r="10"/>
+    <line x1="24" y1="43" x2="31" y2="37"/>
+    <circle cx="14" cy="61" r="3" fill="#111827"/>
+    <circle cx="34" cy="61" r="3" fill="#ffffff"/>
+  </g>
+  <text x="229" y="106" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="10" font-weight="700" fill="#111827">Multimeter DC</text>
+
+  <g transform="translate(365,8)" stroke="#111827" stroke-width="2" fill="none" stroke-linecap="round">
+    <path d="M 6 68 L 26 48 L 34 56 L 14 76 Z" fill="#e2e8f0"/>
+    <line x1="30" y1="52" x2="54" y2="18" stroke-width="3"/>
+    <path d="M 54 18 L 62 8" stroke-width="2"/>
+    <circle cx="64" cy="5" r="2.5" fill="#111827"/>
+    <ellipse cx="62" cy="68" rx="14" ry="8" fill="#ffffff"/>
+  </g>
+  <text x="398" y="106" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="10" font-weight="700" fill="#111827">Solder &amp; Timah</text>
+
+  <g transform="translate(530,8)" stroke="#111827" stroke-width="2" fill="none" stroke-linecap="round">
+    <rect x="10" y="6" width="26" height="14" rx="2" fill="#ffffff"/>
+    <rect x="15" y="20" width="16" height="22" rx="3" fill="#f1f5f9"/>
+    <path d="M 23 42 C 23 62, 52 54, 52 74" stroke-width="2.5"/>
+    <rect x="44" y="74" width="16" height="10" rx="2" fill="#ffffff"/>
+  </g>
+  <text x="560" y="106" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="10" font-weight="700" fill="#111827">Kabel Micro-USB</text>
+</svg>`;
+
+const SAFETY_SVG = `<svg viewBox="0 0 680 124" width="100%" height="100" xmlns="http://www.w3.org/2000/svg">
+  <g transform="translate(28,14)" stroke="#111827" stroke-width="2" fill="none">
+    <polygon points="24,4 46,42 2,42" fill="#ffffff"/>
+    <text x="24" y="36" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="22" font-weight="900" fill="#111827" stroke="none">!</text>
+    <rect x="66" y="6" width="198" height="82" rx="10" fill="#f8fafc"/>
+    <text x="165" y="31" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="11.5" font-weight="800" fill="#111827" stroke="none">CEK TEGANGAN DULU</text>
+    <text x="165" y="51" text-anchor="middle" font-family="Consolas, monospace" font-size="11" fill="#111827" stroke="none">XL4015 #1 = 6.5V (±0.3V)</text>
+    <text x="165" y="70" text-anchor="middle" font-family="Consolas, monospace" font-size="11" fill="#111827" stroke="none">XL4015 #2 = 17.0V (±0.5V)</text>
+  </g>
+  <line x1="336" y1="12" x2="336" y2="110" stroke="#cbd5e1" stroke-width="1.5"/>
+  <g transform="translate(362,12)" stroke="#111827" stroke-width="2" fill="none">
+    <rect x="20" y="14" width="76" height="48" rx="4" fill="#ffffff"/>
+    <line x1="12" y1="62" x2="104" y2="62" stroke-width="3"/>
+    <rect x="134" y="20" width="66" height="36" rx="4" fill="#ffffff"/>
+    <text x="167" y="42" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="10" font-weight="800" fill="#111827" stroke="none">UPS ON</text>
+    <line x1="96" y1="38" x2="134" y2="38" stroke-width="2.5" stroke-dasharray="4,3"/>
+    <line x1="76" y1="6" x2="152" y2="76" stroke="#111827" stroke-width="4.5" stroke-linecap="round"/>
+    <line x1="152" y1="6" x2="76" y2="76" stroke="#111827" stroke-width="4.5" stroke-linecap="round"/>
+    <text x="134" y="98" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="10.5" font-weight="800" fill="#111827" stroke="none">Matikan Switch KCD11 (O) saat colok USB!</text>
+  </g>
+</svg>`;
+
+/**
+ * Pure IKEA MALM-style manual sheet HTML renderer for Web UI ('ikea' | 'parts' | 'ops').
+ * Zero DOM dependencies so it can be unit-tested via node:test.
+ */
+export function renderRig2DSheetHtml(stage = FULL_BUILD_STAGE, mode = 'ikea') {
+  const s = clampBuildStage(stage);
+  const st = getBuildStageMeta(s);
+  const zoom = ZOOM_CALLOUTS[s] || ZOOM_CALLOUTS[1];
+
+  if (mode === 'parts') {
+    return `
+      <div class="ikea-sheet ikea-parts-sheet" data-mode="parts" data-stage="${s}">
+        <div class="ikea-sheet-top">
+          <div class="ikea-cover-mini">
+            <img src="./manual/cover_hero.webp" alt="SolarTracker Hero">
+            <div>
+              <div class="ikea-title-lg">SOLARTRACKER</div>
+              <div class="ikea-sub-sm">Alat Wajib, Keselamatan, &amp; Daftar Komponen (Klik komponen untuk fokus 3D)</div>
+            </div>
+          </div>
+        </div>
+        <div class="ikea-panel">${TOOLS_SVG}</div>
+        <div class="ikea-panel">${SAFETY_SVG}</div>
+        <div class="ikea-box-label">DAFTAR KOMPONEN (PARTS INVENTORY)</div>
+        <div class="ikea-parts-grid">
+          ${PARTS_INVENTORY.map(p => `
+            <button type="button" class="ikea-part-card" data-hotspot-id="${escapeXml(p.hotspotId)}">
+              <div class="ikea-part-img-row">
+                <img src="./manual/${escapeXml(p.file)}" alt="${escapeXml(p.name)}">
+                <span class="ikea-part-code">${escapeXml(p.code)}</span>
+              </div>
+              <div class="ikea-part-meta">
+                <span class="ikea-part-qty">${escapeXml(p.qty)}</span>
+                <span class="ikea-part-name">${escapeXml(p.name)}</span>
+              </div>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  if (mode === 'ops') {
+    return `
+      <div class="ikea-sheet ikea-ops-sheet" data-mode="ops" data-stage="${s}">
+        <div class="ikea-op-section">
+          <div class="ikea-op-head">
+            <span class="ikea-op-tag">OP 1</span>
+            <div>
+              <div class="ikea-step-title">MENYALAKAN PERTAMA KALI &amp; KONEKSI WIFI</div>
+              <div class="ikea-step-sub">Urutan menyalakan sistem mandiri dan menyambungkan ESP32 ke router WiFi.</div>
+            </div>
+          </div>
+          <div class="ikea-op-grid">
+            <div class="ikea-op-card"><span class="ikea-op-num">1</span><h4>Cek Saklar UPS KCD11</h4><p>Cabut kabel Micro-USB laptop dulu, lalu tekan Switch KCD11 ke <strong>I (ON)</strong> agar UPS 5V menyuplai ESP32.</p></div>
+            <div class="ikea-op-card"><span class="ikea-op-num">2</span><h4>Masuk Mode WiFi Setup</h4><p>Jika WiFi belum tersimpan, atau tahan tombol <strong>BOOT (GPIO0) 3 dtk</strong>, ESP32 membuka hotspot <code>SolarTracker-Setup</code>.</p></div>
+            <div class="ikea-op-card"><span class="ikea-op-num">3</span><h4>Portal http://192.168.4.1/</h4><p>Sambungkan HP ke hotspot tersebut, buka <code>http://192.168.4.1/</code>, pilih SSID WiFi router, isi sandi, lalu simpan.</p></div>
+            <div class="ikea-op-card"><span class="ikea-op-num">4</span><h4>Live MQTT &amp; Cloud D1</h4><p>Status Tab 1 berubah hijau (~1 detik via MQTT) dan histori dikirim ke Cloudflare D1 setiap 60 detik saat servo diam.</p></div>
+          </div>
+        </div>
+
+        <div class="ikea-op-section">
+          <div class="ikea-op-head">
+            <span class="ikea-op-tag">OP 2</span>
+            <div>
+              <div class="ikea-step-title">KALIBRASI TEGANGAN, LDR, &amp; UJI MEKANIK</div>
+              <div class="ikea-step-sub">Wajib diukur dengan multimeter dan uji gerak rentang 15&deg;&ndash;165&deg;.</div>
+            </div>
+          </div>
+          <div class="ikea-op-split">
+            <div class="ikea-mech-box">
+              <img src="./manual/op_rear_mech.webp" alt="Konstruksi Servo Belakang">
+              <div>Servo MG996R (GPIO18) &amp; batang dorong (15&deg;&ndash;165&deg;)</div>
+            </div>
+            <div class="ikea-cal-cards">
+              <div class="ikea-cal-card"><strong>Buck Converter (Multimeter)</strong><p>Set <code>XL4015 #1 = 6.5V (&plusmn;0.3V)</code> untuk Servo dan <code>XL4015 #2 = 17.0V (&plusmn;0.5V)</code> untuk PV Clamp. Catat: <code>buck 6.5 17.0</code>.</p></div>
+              <div class="ikea-cal-card"><strong>Kalibrasi Sensor LDR</strong><p>Tutup LDR lalu kirim <code>cal dark</code>, arahkan ke cahaya terang lalu kirim <code>cal bright</code>.</p></div>
+              <div class="ikea-cal-card"><strong>Mode Operasi (Tab 1 / Serial)</strong><p><code>AUTO</code> (histeresis 5% masuk / 2% berhenti), <code>MANUAL</code> (<code>servo 90</code>), <code>CLOCK</code> (RTC), atau <code>HYBRID</code>.</p></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ikea-op-section">
+          <div class="ikea-op-head">
+            <span class="ikea-op-tag">OP 3</span>
+            <div>
+              <div class="ikea-step-title">PROSEDUR AMAN FLASH USB &amp; PEMULIHAN FAULT</div>
+              <div class="ikea-step-sub">Matikan KCD11 (O) setiap kali menyambungkan kabel USB laptop ke ESP32.</div>
+            </div>
+          </div>
+          <table class="ikea-table">
+            <thead><tr><th>Kode Fault</th><th>Penyebab</th><th>Solusi Cepat</th></tr></thead>
+            <tbody>
+              <tr><td><code>BROWNOUT_RESET</code></td><td>Rel 5V ESP32 drop saat puncak beban</td><td>Pakai suplai UPS 5V terpisah. Safe-Lock lepas otomatis 60 dtk atau kirim <code>servo unlock</code>.</td></tr>
+              <tr><td><code>SERVO_STALL</code></td><td>Arus 12V &ge; 1000 mA selama 1,5 dtk</td><td>Cek engsel/batang dorong yang macet, pastikan XL4015 #1 = 6.5V, kirim <code>servo unlock</code>.</td></tr>
+              <tr><td><code>BATT_SAVE_PARK</code></td><td>Aki 12V &lt; 11.80 V selama 10 detik</td><td>Normal (parkir tengah 90&deg;). Pulih otomatis saat aki terisi &ge; 12.40 V.</td></tr>
+              <tr><td><code>WIRING_FAULT</code></td><td>Kabel LDR GPIO34/35 lepas atau short</td><td>Periksa DuPont LDR1/2 lalu ulangi <code>cal dark</code> dan <code>cal bright</code>.</td></tr>
+              <tr><td><code>I2C NO_RESPONSE</code></td><td>Kabel SDA 21 / SCL 22 longgar</td><td>Pastikan INA219 #1 = 0x40, INA219 #2 (A0 solder) = 0x41, RTC = 0x68.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  // Default: mode === 'ikea' (1 full IKEA step card synchronized with Stage 1..8)
+  return `
+    <div class="ikea-sheet ikea-step-sheet" data-mode="ikea" data-stage="${s}">
+      <div class="ikea-step-head">
+        <div class="ikea-step-num">${st.index}</div>
+        <div class="ikea-step-titles">
+          <div class="ikea-step-title">${escapeXml(st.title)}</div>
+          <div class="ikea-step-sub">${escapeXml(st.summary)}</div>
+        </div>
+        <div class="ikea-step-nav">
+          <button type="button" class="ikea-step-nav-btn" data-step-delta="-1" ${s <= MIN_BUILD_STAGE ? 'disabled' : ''}>‹ Tahap</button>
+          <span class="ikea-step-badge">${escapeXml(st.code)}/8 · ${escapeXml(st.wireDeltaLabel)}</span>
+          <button type="button" class="ikea-step-nav-btn" data-step-delta="1" ${s >= FULL_BUILD_STAGE ? 'disabled' : ''}>Lanjut ›</button>
+        </div>
+      </div>
+
+      <div class="ikea-stage-visual">
+        <img class="ikea-main-img" src="./manual/step_${st.index}_main.webp" alt="Perakitan Tahap ${st.index}">
+        <div class="ikea-loupe-wrap">
+          <svg class="ikea-loupe-tail" viewBox="0 0 110 120" width="84" height="94">
+            <path d="M 92 22 Q 42 36 12 88" fill="none" stroke="#111827" stroke-width="2.3" stroke-linecap="round"/>
+            <polygon points="10,92 10,79 20,85" fill="#111827"/>
+          </svg>
+          <div class="ikea-loupe-circle">
+            <img src="./manual/step_${st.index}_zoom.webp" alt="Detail Makro Tahap ${st.index}">
+            <div class="ikea-loupe-caption">${escapeXml(zoom.badge)}</div>
+          </div>
+          <div class="ikea-loupe-sub">${escapeXml(zoom.sub)}</div>
+        </div>
+      </div>
+
+      <div class="ikea-bottom-grid">
+        <div class="ikea-wiring-box">
+          <div class="ikea-box-label">JALUR KABEL TAHAP ${st.index}</div>
+          <table class="ikea-table">
+            <thead><tr><th>Dari (Asal)</th><th>Ke (Tujuan)</th></tr></thead>
+            <tbody>
+              ${st.wiringRows.map(r => `<tr><td>${escapeXml(r.from)}</td><td>${escapeXml(r.to)}</td></tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+        <div class="ikea-safety-box">
+          <div class="ikea-safety-head">
+            <span class="ikea-warn-tri">!</span>
+            <strong>${escapeXml(st.safetyTitle)}</strong>
+          </div>
+          <p class="ikea-warn-text">${escapeXml(st.safetyWarning)}</p>
+          <ol class="ikea-warn-steps">
+            ${st.safetySteps.map(x => `<li>${escapeXml(x.replace(/^\d+\.\s*/, ''))}</li>`).join('')}
+          </ol>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 export class SolarRig2DController {
-  constructor(mountEl, { onSelectNode, onSelectWire, onSelectPin } = {}) {
+  constructor(mountEl, { onSelectNode, onSelectWire, onSelectPin, onStepStage } = {}) {
     this.mountEl = mountEl;
     this.onSelectNode = onSelectNode || (() => {});
     this.onSelectWire = onSelectWire || (() => {});
     this.onSelectPin = onSelectPin || (() => {});
+    this.onStepStage = onStepStage || (() => {});
     this.stage = FULL_BUILD_STAGE;
     this.mode = 'ikea';
     this.zoom = 1;
@@ -462,77 +436,107 @@ export class SolarRig2DController {
   }
 
   setZoom(nextZoom) {
-    this.zoom = Math.max(0.65, Math.min(2.4, nextZoom));
-    const svg = this.mountEl?.querySelector('svg');
-    if (svg) svg.style.transform = `scale(${this.zoom})`;
+    this.zoom = Math.max(0.65, Math.min(2.2, nextZoom));
+    const target = this.mountEl?.querySelector('svg[data-mode], .ikea-sheet');
+    if (target) target.style.transform = `scale(${this.zoom})`;
   }
 
   render() {
     if (!this.mountEl) return;
     this.model = buildRig2DModel(this.stage, this.mode);
-    this.mountEl.innerHTML = renderRig2DSvg(this.model, {
-      selectedWireId: this.selectedWireId,
-      selectedNodeId: this.selectedNodeId
-    });
-    const svg = this.mountEl.querySelector('svg');
-    if (svg) {
-      svg.style.transformOrigin = 'center top';
-      svg.style.transform = `scale(${this.zoom})`;
-      svg.addEventListener('click', (ev) => {
-        const pinEl = ev.target.closest?.('.r2d-pin');
-        if (pinEl) {
-          const pin = this.model.pins.find(p => p.id === pinEl.dataset.pinId);
-          if (pin) this.onSelectPin(pin);
+
+    if (this.mode === 'layout') {
+      this.mountEl.innerHTML = renderRig2DSvg(this.model, {
+        selectedWireId: this.selectedWireId,
+        selectedNodeId: this.selectedNodeId
+      });
+      const svg = this.mountEl.querySelector('svg');
+      if (svg) {
+        svg.style.transformOrigin = 'center top';
+        svg.style.transform = `scale(${this.zoom})`;
+        svg.addEventListener('click', (ev) => {
+          const pinEl = ev.target.closest?.('.r2d-pin');
+          if (pinEl) {
+            const pin = this.model.pins.find(p => p.id === pinEl.dataset.pinId);
+            if (pin) this.onSelectPin(pin);
+            return;
+          }
+          const wireEl = ev.target.closest?.('.r2d-wire');
+          if (wireEl) {
+            this.selectedWireId = wireEl.dataset.wireId;
+            this.selectedNodeId = null;
+            const wire = this.model.wires.find(w => w.id === this.selectedWireId);
+            this.render();
+            if (wire) this.onSelectWire(wire);
+            return;
+          }
+          const nodeEl = ev.target.closest?.('.r2d-node');
+          if (nodeEl) {
+            this.selectedNodeId = nodeEl.dataset.nodeId;
+            this.selectedWireId = null;
+            const node = this.model.nodes.find(n => n.id === this.selectedNodeId);
+            this.render();
+            if (node) this.onSelectNode(node);
+          }
+        });
+      }
+      return;
+    }
+
+    this.mountEl.innerHTML = renderRig2DSheetHtml(this.stage, this.mode);
+    const sheet = this.mountEl.querySelector('.ikea-sheet');
+    if (sheet) {
+      sheet.style.transformOrigin = 'center top';
+      sheet.style.transform = `scale(${this.zoom})`;
+      sheet.addEventListener('click', (ev) => {
+        const navBtn = ev.target.closest?.('.ikea-step-nav-btn');
+        if (navBtn && !navBtn.disabled) {
+          const delta = Number(navBtn.dataset.stepDelta || 0);
+          if (delta) this.onStepStage(delta);
           return;
         }
-        const wireEl = ev.target.closest?.('.r2d-wire');
-        if (wireEl) {
-          this.selectedWireId = wireEl.dataset.wireId;
-          this.selectedNodeId = null;
-          const wire = this.model.wires.find(w => w.id === this.selectedWireId);
-          this.render();
-          if (wire) this.onSelectWire(wire);
-          return;
-        }
-        const nodeEl = ev.target.closest?.('.r2d-node');
-        if (nodeEl) {
-          this.selectedNodeId = nodeEl.dataset.nodeId;
-          this.selectedWireId = null;
-          const node = this.model.nodes.find(n => n.id === this.selectedNodeId);
-          this.render();
-          if (node) this.onSelectNode(node);
+        const partCard = ev.target.closest?.('.ikea-part-card');
+        if (partCard?.dataset?.hotspotId) {
+          this.onSelectNode({ hotspotId: partCard.dataset.hotspotId });
         }
       });
     }
   }
 
+  printSheet() {
+    if (!this.mountEl) return;
+    window.print();
+  }
+
   exportSvg() {
-    const svgText = renderRig2DSvg(this.model);
+    const bpModel = this.mode === 'layout' ? this.model : buildRig2DModel(this.stage, 'layout');
+    const svgText = renderRig2DSvg(bpModel);
     const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `solartracker-${this.mode}-step${this.stage}.svg`;
+    a.download = `solartracker-blueprint-step${this.stage}.svg`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   exportPng() {
-    const svgText = renderRig2DSvg(this.model);
+    const bpModel = this.mode === 'layout' ? this.model : buildRig2DModel(this.stage, 'layout');
+    const svgText = renderRig2DSvg(bpModel);
     const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const img = new Image();
     img.onload = () => {
       const canvas = document.createElement('canvas');
-      canvas.width = this.model.width * 2;
-      canvas.height = this.model.height * 2;
+      canvas.width = bpModel.width * 2;
+      canvas.height = bpModel.height * 2;
       const ctx = canvas.getContext('2d');
       ctx.scale(2, 2);
       ctx.drawImage(img, 0, 0);
       URL.revokeObjectURL(url);
       const a = document.createElement('a');
       a.href = canvas.toDataURL('image/png');
-      a.download = `solartracker-${this.mode}-step${this.stage}.png`;
+      a.download = `solartracker-blueprint-step${this.stage}.png`;
       a.click();
     };
     img.src = url;

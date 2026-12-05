@@ -9,7 +9,7 @@
   <meta property="og:description" content="Single-file ESP32 LDR/RTC firmware + Bahasa Indonesia Web UI (GitHub Pages &amp; localhost:3000)">
   <link rel="icon" type="image/jpeg" href="./favicon.jpg?v=1">
   <link rel="apple-touch-icon" href="./favicon.jpg?v=1">
-  <link rel="stylesheet" href="./styles.css?v=44">
+  <link rel="stylesheet" href="./styles.css?v=45">
   <script type="importmap">
     {
       "imports": {
@@ -42,7 +42,7 @@
       <button class="nav-tab" data-view="energy">2. Energi &amp; Efisiensi</button>
       <button class="nav-tab" data-view="debug"><span id="debugTabLabel">3. Serial &amp; Log</span> <span id="faultCountBadge" class="mini-badge" style="display:none">0</span></button>
       <button class="nav-tab" data-view="check">4. Checklist &amp; Matriks</button>
-      <button class="nav-tab" data-view="twin3d">5. 3D &amp; 2D Skema</button>
+      <button class="nav-tab" data-view="twin3d">5. 3D &amp; 2D</button>
     </nav>
 
     <div class="topbar-right">
@@ -1244,17 +1244,19 @@
           <div id="rig3dHoverTip" class="rig3d-hover-tip" style="display:none" aria-hidden="true"></div>
         </div>
 
-        <!-- 2D Interactive Schematic / Layout / Patent Panel -->
-        <div id="rig2dPanel" class="rig2d-panel" aria-label="Tampilan Skema 2D Interaktif">
+        <!-- 2D Interactive IKEA Manual Sheet / Parts / Operation Manual / Blueprint Panel -->
+        <div id="rig2dPanel" class="rig2d-panel" aria-label="Tampilan Panduan 2D Interaktif">
           <div class="rig2d-toolbar">
-            <div class="rig2d-submodes" role="group" aria-label="Jenis Gambar 2D">
+            <div class="rig2d-submodes" role="group" aria-label="Jenis Panduan 2D">
               <button type="button" class="rig2d-btn active" data-rig2d-mode="ikea">Panduan IKEA</button>
+              <button type="button" class="rig2d-btn" data-rig2d-mode="parts">Alat &amp; Parts</button>
+              <button type="button" class="rig2d-btn" data-rig2d-mode="ops">Manual Operasi</button>
               <button type="button" class="rig2d-btn" data-rig2d-mode="layout">Blueprint Atas</button>
-              <button type="button" class="rig2d-btn" data-rig2d-mode="patent">Paten (B&amp;W)</button>
             </div>
             <div class="rig2d-actions">
               <button id="btnRig2dZoomOut" type="button" class="rig2d-btn" title="Perkecil 2D">−</button>
               <button id="btnRig2dZoomIn" type="button" class="rig2d-btn" title="Perbesar 2D">+</button>
+              <button id="btnRig2dPrint" type="button" class="rig2d-btn">Cetak</button>
               <button id="btnRig2dExportSvg" type="button" class="rig2d-btn">Export SVG</button>
               <button id="btnRig2dExportPng" type="button" class="rig2d-btn">Export PNG</button>
             </div>
@@ -1484,7 +1486,7 @@
   <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"></script>
   <script src="./energy-math.js?v=9"></script>
   <script src="./app.js?v=50"></script>
-  <script type="module" src="./rig3d.js?v=17"></script>
+  <script type="module" src="./rig3d.js?v=19"></script>
   <script type="module" src="./tour.js?v=1"></script>
 </body>
 </html>

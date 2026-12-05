@@ -217,9 +217,15 @@ class SolarTrackerDigitalTwin {
 
     if (!this.fullMount) return;
 
+    this.stageHistory = this.loadStageHistory();
+    this.currentStage = this.stageHistory.currentStage;
+    this.viewDimMode = '3d'; // '3d' | '2d' | 'split'
+    this.rig2d = null;
+    this.initRig2DController();
+
     const probe = detectSoftwareWebGL();
     if (probe.unavailable) {
-      this.renderFallbackMessage('WebGL tidak tersedia di browser ini.');
+      this.renderFallbackMessage('WebGL tidak tersedia di browser ini — gunakan mode 2D Skema / Panduan IKEA di kiri atas.');
       return;
     }
     this.isSoftwareGl = probe.isSoftwareGl;
@@ -240,12 +246,6 @@ class SolarTrackerDigitalTwin {
     this.sidePanelTab = 'focus';
     this.helpOpen = false;
     this.upsSwitchOn = true;
-
-    this.stageHistory = this.loadStageHistory();
-    this.currentStage = this.stageHistory.currentStage;
-    this.viewDimMode = '3d'; // '3d' | '2d' | 'split'
-    this.rig2d = null;
-    this.initRig2DController();
 
     this.inspHistory = [];
     this.currentInspState = null;
@@ -3060,6 +3060,11 @@ class SolarTrackerDigitalTwin {
         if (pin?.id && this.rig?.pinById?.has(pin.id) && typeof this.selectPin === 'function') {
           this.selectPin(pin.id, false);
         }
+      },
+      onStepStage: (delta) => {
+        if (typeof this.checkoutStage === 'function') {
+          this.checkoutStage(this.currentStage + delta, { focusCamera: false });
+        }
       }
     });
     this.rig2d.setStage(this.currentStage);
@@ -3080,7 +3085,7 @@ class SolarTrackerDigitalTwin {
 
     document.querySelectorAll('[data-rig2d-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const m = btn.dataset.rig2dMode || 'block';
+        const m = btn.dataset.rig2dMode || 'ikea';
         document.querySelectorAll('[data-rig2d-mode]').forEach((b) => {
           b.classList.toggle('active', b.dataset.rig2dMode === m);
         });
@@ -3094,6 +3099,7 @@ class SolarTrackerDigitalTwin {
     document.getElementById('btnRig2dZoomOut')?.addEventListener('click', () => {
       if (this.rig2d) this.rig2d.setZoom(this.rig2d.zoom - 0.18);
     });
+    document.getElementById('btnRig2dPrint')?.addEventListener('click', () => this.rig2d?.printSheet());
     document.getElementById('btnRig2dExportSvg')?.addEventListener('click', () => this.rig2d?.exportSvg());
     document.getElementById('btnRig2dExportPng')?.addEventListener('click', () => this.rig2d?.exportPng());
   }

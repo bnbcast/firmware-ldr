@@ -6392,11 +6392,234 @@ button.route-node:focus-visible,
   justify-content: center;
   padding: 12px;
 }
-.rig2d-mount svg {
+.rig2d-mount svg[data-mode] {
   max-width: 100%;
   height: auto;
   border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+/* ==================== IKEA-STYLE MANUAL SHEET INSIDE 2D UI ==================== */
+.ikea-sheet {
+  width: 100%;
+  max-width: 820px;
+  background: #ffffff;
+  color: #111827;
+  border: 1.5px solid #111827;
+  border-radius: 14px;
+  padding: 18px 20px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-family: 'Helvetica Neue', Helvetica, Arial, 'Segoe UI', sans-serif;
+}
+.ikea-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+}
+.ikea-step-num {
+  font-size: 40px;
+  font-weight: 900;
+  line-height: 0.9;
+  color: #111827;
+  min-width: 30px;
+}
+.ikea-step-titles { flex: 1 1 220px; min-width: 0; }
+.ikea-step-title { font-size: 16px; font-weight: 800; color: #111827; line-height: 1.2; }
+.ikea-step-sub { font-size: 12px; color: #475569; margin-top: 3px; line-height: 1.38; }
+.ikea-step-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ikea-step-badge {
+  border: 1.4px solid #111827;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #f8fafc;
+  white-space: nowrap;
+}
+.ikea-step-nav-btn {
+  border: 1.4px solid #111827;
+  background: #ffffff;
+  color: #111827;
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ikea-step-nav-btn:hover:not(:disabled) { background: #111827; color: #ffffff; }
+.ikea-step-nav-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.ikea-stage-visual {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 220px;
+}
+.ikea-main-img {
+  width: 68%;
+  max-height: 310px;
+  object-fit: contain;
+  border-radius: 10px;
+  background: #ffffff;
+}
+.ikea-loupe-wrap {
+  position: relative;
+  width: 175px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.ikea-loupe-tail {
+  position: absolute;
+  left: -58px;
+  top: 72px;
+  pointer-events: none;
+}
+.ikea-loupe-circle {
+  position: relative;
+  width: 162px;
+  height: 162px;
+  border-radius: 50%;
+  border: 2px solid #111827;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+}
+.ikea-loupe-circle img { width: 100%; height: 100%; object-fit: cover; }
+.ikea-loupe-caption {
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #111827;
+  color: #ffffff;
+  font-family: Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.ikea-loupe-sub {
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  color: #334155;
+}
+
+.ikea-bottom-grid {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  gap: 12px;
+}
+.ikea-box-label { font-size: 10.5px; font-weight: 800; letter-spacing: 0.5px; color: #111827; margin-bottom: 4px; }
+.ikea-wiring-box {
+  border: 1.2px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #ffffff;
+}
+.ikea-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.ikea-table th, .ikea-table td { border-bottom: 1px solid #e2e8f0; padding: 5px 6px; text-align: left; vertical-align: top; }
+.ikea-table th { font-weight: 800; color: #475569; font-size: 10.5px; background: #f8fafc; }
+
+.ikea-safety-box {
+  border: 1.5px solid #111827;
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: #f8fafc;
+}
+.ikea-safety-head { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 4px; }
+.ikea-warn-tri {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1.6px solid #111827;
+  border-radius: 3px;
+  font-weight: 900;
+  font-size: 11px;
+  background: #ffffff;
+}
+.ikea-warn-text { font-size: 11.5px; color: #1e293b; margin: 0 0 6px; line-height: 1.38; }
+.ikea-warn-steps { margin: 0 0 0 16px; padding: 0; font-size: 11px; color: #334155; line-height: 1.35; }
+
+/* Parts & Tools mode */
+.ikea-cover-mini { display: flex; align-items: center; gap: 14px; }
+.ikea-cover-mini img { width: 64px; height: 64px; object-fit: contain; border: 1px solid #e2e8f0; border-radius: 8px; }
+.ikea-title-lg { font-size: 22px; font-weight: 900; letter-spacing: -0.5px; }
+.ikea-sub-sm { font-size: 12px; color: #475569; }
+.ikea-panel { border: 1.4px solid #111827; border-radius: 12px; padding: 8px 12px; background: #ffffff; }
+.ikea-parts-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.ikea-part-card {
+  border: 1.2px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 8px;
+  background: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+.ikea-part-card:hover { border-color: #111827; transform: translateY(-1px); }
+.ikea-part-img-row { display: flex; align-items: center; justify-content: space-between; height: 92px; }
+.ikea-part-img-row img { max-width: 82%; max-height: 88px; object-fit: contain; margin: 0 auto; }
+.ikea-part-code { writing-mode: vertical-rl; transform: rotate(180deg); font-family: Consolas, monospace; font-size: 10px; color: #64748b; }
+.ikea-part-meta { display: flex; align-items: baseline; gap: 6px; border-top: 1px solid #f1f5f9; padding-top: 4px; margin-top: 4px; }
+.ikea-part-qty { font-size: 14px; font-weight: 900; color: #111827; }
+.ikea-part-name { font-size: 11px; font-weight: 600; color: #334155; }
+
+/* Operation Manual mode */
+.ikea-op-section { display: flex; flex-direction: column; gap: 8px; }
+.ikea-op-head { display: flex; align-items: flex-start; gap: 10px; border-bottom: 1.5px solid #111827; padding-bottom: 6px; }
+.ikea-op-tag { background: #111827; color: #ffffff; font-weight: 900; font-size: 13px; padding: 5px 10px; border-radius: 8px; }
+.ikea-op-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ikea-op-card { border: 1.2px solid #111827; border-radius: 10px; padding: 10px; background: #ffffff; }
+.ikea-op-card h4 { margin: 4px 0; font-size: 12.5px; }
+.ikea-op-card p { margin: 0; font-size: 11.5px; color: #334155; line-height: 1.4; }
+.ikea-op-num { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: #111827; color: #ffffff; font-weight: 900; font-size: 11px; }
+.ikea-op-split { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: 10px; align-items: start; }
+.ikea-mech-box { border: 1.2px solid #111827; border-radius: 10px; padding: 8px; text-align: center; font-size: 11px; color: #475569; }
+.ikea-mech-box img { width: 100%; max-height: 190px; object-fit: contain; border-radius: 6px; }
+.ikea-cal-cards { display: flex; flex-direction: column; gap: 8px; }
+.ikea-cal-card { border: 1.2px solid #111827; border-radius: 10px; padding: 8px 10px; font-size: 11.5px; }
+.ikea-cal-card p { margin: 3px 0 0; color: #334155; line-height: 1.38; }
+
+/* Responsive adjustments for Split 3D+2D (narrower 50% container) & mobile */
+.rig3d-stage.mode-split .ikea-stage-visual { flex-direction: column; align-items: center; }
+.rig3d-stage.mode-split .ikea-main-img { width: 100%; max-height: 230px; }
+.rig3d-stage.mode-split .ikea-loupe-tail { display: none; }
+.rig3d-stage.mode-split .ikea-bottom-grid,
+.rig3d-stage.mode-split .ikea-op-grid,
+.rig3d-stage.mode-split .ikea-op-split { grid-template-columns: 1fr; }
+.rig3d-stage.mode-split .ikea-parts-grid { grid-template-columns: repeat(2, 1fr); }
+
+@media (max-width: 780px) {
+  .ikea-stage-visual { flex-direction: column; align-items: center; }
+  .ikea-main-img { width: 100%; }
+  .ikea-loupe-tail { display: none; }
+  .ikea-bottom-grid, .ikea-op-grid, .ikea-op-split { grid-template-columns: 1fr; }
+  .ikea-parts-grid { grid-template-columns: repeat(2, 1fr); }
 }
 
 .rig3d-stage.mode-2d .rig3d-viewport-wrap,
