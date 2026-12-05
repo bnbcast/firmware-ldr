@@ -225,7 +225,7 @@ class SolarTrackerDigitalTwin {
 
     const probe = detectSoftwareWebGL();
     if (probe.unavailable) {
-      this.renderFallbackMessage('WebGL tidak tersedia di browser ini — gunakan mode 2D Skema / Panduan IKEA di kiri atas.');
+      this.renderFallbackMessage('WebGL tidak tersedia di browser ini — gunakan mode Assembly Instructions di kiri atas.');
       return;
     }
     this.isSoftwareGl = probe.isSoftwareGl;
@@ -3051,16 +3051,6 @@ class SolarTrackerDigitalTwin {
           this.selectHotspot(node.hotspotId, false);
         }
       },
-      onSelectWire: (wire) => {
-        if (wire?.id && this.rig?.wireById?.has(wire.id) && typeof this.selectWire === 'function') {
-          this.selectWire(wire.id, false);
-        }
-      },
-      onSelectPin: (pin) => {
-        if (pin?.id && this.rig?.pinById?.has(pin.id) && typeof this.selectPin === 'function') {
-          this.selectPin(pin.id, false);
-        }
-      },
       onStepStage: (delta) => {
         if (typeof this.checkoutStage === 'function') {
           this.checkoutStage(this.currentStage + delta, { focusCamera: false });
@@ -3099,9 +3089,6 @@ class SolarTrackerDigitalTwin {
     document.getElementById('btnRig2dZoomOut')?.addEventListener('click', () => {
       if (this.rig2d) this.rig2d.setZoom(this.rig2d.zoom - 0.18);
     });
-    document.getElementById('btnRig2dPrint')?.addEventListener('click', () => this.rig2d?.printSheet());
-    document.getElementById('btnRig2dExportSvg')?.addEventListener('click', () => this.rig2d?.exportSvg());
-    document.getElementById('btnRig2dExportPng')?.addEventListener('click', () => this.rig2d?.exportPng());
   }
 }
 

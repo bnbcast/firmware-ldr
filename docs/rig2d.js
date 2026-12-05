@@ -1,27 +1,24 @@
 'use strict';
 
 /**
- * Interactive 2D IKEA-Style Assembly Manual, Parts Inventory, Operation Manual,
- * and Technical Blueprint Renderer for SolarTracker ESP32.
- * Shares exact data from rig3d-wiring.js and rig3d-stages.js.
+ * Interactive IKEA-Style Assembly Instructions, Parts Inventory, Operation Manual,
+ * and Tinkercad/Wokwi-Style Assembly Simulator for SolarTracker ESP32.
  * Pure builders have zero DOM/WebGL dependencies so all modes and stages are unit-tested.
  */
 
 import {
-  BOARD_ORIGINS,
-  buildPinAccurateWireSpecs,
-  buildClickablePinRegistry,
-  getWireNetMetaForStage
-} from './rig3d-wiring.js';
-import {
   MIN_BUILD_STAGE,
   FULL_BUILD_STAGE,
   clampBuildStage,
-  getBuildStageMeta,
-  isHotspotVisibleAtStage
+  getBuildStageMeta
 } from './rig3d-stages.js';
+import {
+  getSimStageSpec,
+  evaluateSimWireAttempt,
+  computeSimLiveState
+} from './rig-sim.js';
 
-export const RIG2D_MODES = ['ikea', 'parts', 'ops', 'layout'];
+export const RIG2D_MODES = ['ikea', 'parts', 'ops', 'sim'];
 
 const ZOOM_CALLOUTS = {
   1: { badge: 'USB + I2C', sub: 'LDR1=34 · LDR2=35 · RTC=21/22' },
@@ -46,23 +43,6 @@ export const PARTS_INVENTORY = [
   { file: 'part_servo.webp',    hotspotId: 'servo',     code: 'ST-109', qty: '1x',      name: 'Servo MG996R + Engsel' }
 ];
 
-const BLUEPRINT_BOARDS = [
-  { id: 'wattmeter',  originKey: 'watt',      hotspotId: 'wattmeter',  label: 'Watt Meter' },
-  { id: 'scc',        originKey: 'scc',       hotspotId: 'scc',        label: 'SCC PWM 12V' },
-  { id: 'battery',    originKey: 'bat',       hotspotId: 'battery',    label: 'Aki 12V' },
-  { id: 'ldr',        originKey: 'ldr',       hotspotId: 'ldr',        label: 'Dual LDR' },
-  { id: 'breadboard', originKey: 'bread',     hotspotId: 'breadboard', label: 'Breadboard GND' },
-  { id: 'perfboard',  originKey: 'perfboard', hotspotId: 'perfboard',  label: 'PCB Solder Bus' },
-  { id: 'esp32',      originKey: 'esp',       hotspotId: 'esp32',      label: 'ESP32 GOOUUU' },
-  { id: 'rtc',        originKey: 'rtc',       hotspotId: 'rtc',        label: 'Tiny RTC' },
-  { id: 'xl4015',     originKey: 'xl',        hotspotId: 'xl4015',     label: 'XL4015 #1 (6.5V)' },
-  { id: 'ina219',     originKey: 'ina219',    hotspotId: 'ina219',     label: 'INA219 #1 (0x40)' },
-  { id: 'ups',        originKey: 'ups',       hotspotId: 'ups',        label: 'UPS 5V' },
-  { id: 'ups_switch', originKey: 'upsSwitch', hotspotId: 'ups_switch', label: 'Switch KCD11' },
-  { id: 'xl4015_2',   originKey: 'xl2',       hotspotId: 'xl4015_2',   label: 'XL4015 #2 (17V)' },
-  { id: 'ina219_pv',  originKey: 'ina219Pv',  hotspotId: 'ina219_pv',  label: 'INA219 #2 (0x41)' }
-];
-
 function escapeXml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -71,120 +51,25 @@ function escapeXml(str) {
     .replace(/"/g, '&quot;');
 }
 
-function hexFromInt(color) {
-  if (typeof color === 'string') return color;
-  if (typeof color === 'number') return '#' + (color & 0xffffff).toString(16).padStart(6, '0');
-  return '#2563eb';
-}
-
-function projectTopDown(pt) {
-  const x = Array.isArray(pt) ? pt[0] : (pt?.x ?? 0);
-  const z = Array.isArray(pt) ? pt[2] : (pt?.z ?? 0);
-  return {
-    x: Math.round((430 + x * 640) * 10) / 10,
-    y: Math.round((245 + z * 640) * 10) / 10
-  };
-}
-
 /**
- * Pure 2D data model builder for any stage (1..8) and mode ('ikea' | 'parts' | 'ops' | 'layout').
+ * Pure model builder for any stage (1..8) and mode ('ikea' | 'parts' | 'ops' | 'sim').
  */
 export function buildRig2DModel(stage = FULL_BUILD_STAGE, mode = 'ikea') {
   const s = clampBuildStage(stage);
   const safeMode = RIG2D_MODES.includes(mode) ? mode : 'ikea';
   const stageMeta = getBuildStageMeta(s);
-
-  const nodes = BLUEPRINT_BOARDS
-    .filter(b => BOARD_ORIGINS[b.originKey] && isHotspotVisibleAtStage(b.hotspotId, s))
-    .map(b => {
-      const pt = projectTopDown(BOARD_ORIGINS[b.originKey]);
-      return {
-        id: b.id,
-        hotspotId: b.hotspotId,
-        label: b.label,
-        x: pt.x - 42,
-        y: pt.y - 18,
-        w: 84,
-        h: 36,
-        fill: '#ffffff',
-        stroke: '#111827'
-      };
-    });
-
-  const wires = buildPinAccurateWireSpecs(s).map(w => {
-    const pts = (w.points || []).map(projectTopDown);
-    const netMeta = getWireNetMetaForStage(w.category, s);
-    return {
-      id: w.id,
-      net: w.category || 'wire',
-      label: w.fromPin && w.toPin ? `${w.fromPin} → ${w.toPin}` : (netMeta?.label || w.id),
-      voltage: w.voltage || '',
-      note: w.description || '',
-      color: hexFromInt(w.baseColor ?? netMeta?.color ?? 0x2563eb),
-      pts
-    };
-  }).filter(w => w.pts.length >= 2);
-
-  const pins = buildClickablePinRegistry(s).map(p => {
-    const pt = projectTopDown(p.pos);
-    return {
-      id: p.id,
-      board: p.board,
-      label: p.pinName || p.id,
-      voltage: p.voltage || '',
-      role: p.detail || '',
-      x: pt.x,
-      y: pt.y
-    };
-  });
+  const spec = getSimStageSpec(s);
 
   return {
     stage: s,
     stageMeta,
     mode: safeMode,
-    width: 860,
-    height: 500,
-    nodes,
-    wires,
-    pins,
+    spec,
+    nodes: spec.modules,
+    wires: spec.requiredWires,
+    pins: spec.pins,
     zoomCallout: ZOOM_CALLOUTS[s] || ZOOM_CALLOUTS[1]
   };
-}
-
-/**
- * Pure Top-Down Technical Blueprint SVG serializer (used in 'layout' mode + SVG/PNG export).
- */
-export function renderRig2DSvg(model, { selectedWireId = null, selectedNodeId = null } = {}) {
-  const parts = [];
-  parts.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${model.width} ${model.height}" width="${model.width}" height="${model.height}" data-mode="${escapeXml(model.mode)}" data-stage="${model.stage}">`);
-  parts.push(`<defs>
-    <pattern id="bpGrid" width="20" height="20" patternUnits="userSpaceOnUse">
-      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e2e8f0" stroke-width="0.7"/>
-    </pattern>
-  </defs>`);
-  parts.push(`<rect x="0" y="0" width="${model.width}" height="${model.height}" fill="#ffffff"/>`);
-  parts.push(`<rect x="10" y="10" width="${model.width - 20}" height="${model.height - 20}" fill="url(#bpGrid)" stroke="#111827" stroke-width="1.4"/>`);
-  parts.push(`<text x="24" y="32" font-family="Helvetica, Segoe UI, sans-serif" font-size="11.5" font-weight="700" fill="#111827">BLUEPRINT TATA LETAK 2D (TAMPAK ATAS) — ${model.stageMeta.code.toUpperCase()}/8 ${escapeXml(model.stageMeta.shortLabel)}</text>`);
-
-  for (const n of model.nodes) {
-    const isSel = selectedNodeId === n.id;
-    parts.push(`<g class="r2d-node" data-node-id="${escapeXml(n.id)}" data-hotspot-id="${escapeXml(n.hotspotId)}" style="cursor:pointer">`);
-    parts.push(`<rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="4" fill="#ffffff" stroke="${isSel ? '#0284c7' : '#111827'}" stroke-width="${isSel ? 2.4 : 1.4}"/>`);
-    parts.push(`<text x="${n.x + n.w / 2}" y="${n.y + 21}" text-anchor="middle" font-family="Helvetica, Segoe UI, sans-serif" font-size="8.5" font-weight="700" fill="#111827">${escapeXml(n.label.slice(0, 15))}</text>`);
-    parts.push(`</g>`);
-  }
-
-  for (const w of model.wires) {
-    const d = w.pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
-    parts.push(`<path class="r2d-wire" data-wire-id="${escapeXml(w.id)}" d="${d}" fill="none" stroke="${escapeXml(w.color)}" stroke-width="${selectedWireId === w.id ? 3.2 : 1.6}" stroke-linecap="round" opacity="0.9" style="cursor:pointer"/>`);
-  }
-
-  for (const p of model.pins) {
-    parts.push(`<circle class="r2d-pin" data-pin-id="${escapeXml(p.id)}" cx="${p.x}" cy="${p.y}" r="2.3" fill="#facc15" stroke="#111827" stroke-width="0.8" style="cursor:pointer"><title>${escapeXml(p.board + ' · ' + p.label)}</title></circle>`);
-  }
-
-  parts.push(`</svg>`);
-  return parts.join('');
 }
 
 const TOOLS_SVG = `<svg viewBox="0 0 680 112" width="100%" height="84" xmlns="http://www.w3.org/2000/svg">
@@ -249,10 +134,164 @@ const SAFETY_SVG = `<svg viewBox="0 0 680 124" width="100%" height="100" xmlns="
 </svg>`;
 
 /**
+ * Pure interactive Assembly Simulator HTML renderer (Tinkercad/Wokwi style with IKEA rules).
+ * Zero DOM dependencies so it can be unit-tested cleanly via node:test.
+ */
+export function renderRig2DSimHtml(stage = 1, simUiState = {}) {
+  const s = clampBuildStage(stage);
+  const spec = getSimStageSpec(s);
+  const connectedIds = new Set(Array.isArray(simUiState.connectedWireIds) ? simUiState.connectedWireIds : []);
+  const live = computeSimLiveState(s, [...connectedIds], simUiState);
+  const nextWire = spec.requiredWires.find(w => !connectedIds.has(w.id)) || null;
+  const hintPair = simUiState.hintActive && nextWire ? new Set([nextWire.from, nextWire.to]) : new Set();
+
+  const pinMap = new Map(spec.pins.map(p => [p.id, p]));
+  const wirePaths = [];
+  for (const w of spec.requiredWires) {
+    if (!connectedIds.has(w.id)) continue;
+    const p1 = pinMap.get(w.from);
+    const p2 = pinMap.get(w.to);
+    if (!p1 || !p2) continue;
+    const dx = Math.abs(p2.x - p1.x);
+    const dy = Math.abs(p2.y - p1.y);
+    const bend = Math.max(24, Math.min(70, (dx + dy) * 0.22));
+    const cx = (p1.x + p2.x) / 2;
+    const cy = Math.min(p1.y, p2.y) - bend * 0.45;
+    wirePaths.push(
+      `<path class="sim-wire" d="M ${p1.x} ${p1.y} Q ${cx} ${cy} ${p2.x} ${p2.y}" fill="none" stroke="${escapeXml(w.color)}" stroke-width="3.2" stroke-linecap="round">` +
+      `<title>${escapeXml(w.label)}</title></path>`
+    );
+  }
+
+  const modEls = spec.modules.map(m => {
+    const ledColor = live.powerOn ? '#16a34a' : (live.complete ? '#f59e0b' : '#cbd5e1');
+    return `
+      <g class="sim-module" data-hotspot-id="${escapeXml(m.hotspotId)}">
+        <rect x="${m.x}" y="${m.y}" width="${m.w}" height="${m.h}" rx="9" fill="#ffffff" stroke="#111827" stroke-width="1.6"/>
+        <circle cx="${m.x + m.w - 11}" cy="${m.y + 11}" r="3.8" fill="${ledColor}" stroke="#111827" stroke-width="0.9"/>
+        <image href="${escapeXml(m.img)}" x="${m.x + 6}" y="${m.y + 7}" width="32" height="32" preserveAspectRatio="xMidYMid meet"/>
+        <text x="${m.x + 42}" y="${m.y + 21}" font-family="Helvetica, Segoe UI, sans-serif" font-size="10.2" font-weight="800" fill="#111827">${escapeXml(m.label)}</text>
+        <text x="${m.x + 42}" y="${m.y + 34}" font-family="Consolas, monospace" font-size="8.2" fill="#475569">${escapeXml(m.sub)}</text>
+      </g>`;
+  }).join('');
+
+  const pinEls = spec.pins.map(p => {
+    const isSelected = simUiState.selectedPinId === p.id;
+    const isHint = hintPair.has(p.id);
+    const isWired = spec.requiredWires.some(w => connectedIds.has(w.id) && (w.from === p.id || w.to === p.id));
+    let tx = p.x, ty = p.y - 8, anchor = 'middle';
+    if (p.side === 'left') { tx = p.x - 9; ty = p.y + 3; anchor = 'end'; }
+    else if (p.side === 'right') { tx = p.x + 9; ty = p.y + 3; anchor = 'start'; }
+    else if (p.side === 'bottom') { tx = p.x; ty = p.y + 14; anchor = 'middle'; }
+    else { tx = p.x; ty = p.y - 8; anchor = 'middle'; }
+
+    return `
+      <g class="sim-pin ${isSelected ? 'is-selected' : ''} ${isHint ? 'is-hint' : ''} ${isWired ? 'is-wired' : ''}" data-pin-id="${escapeXml(p.id)}">
+        ${isHint ? `<circle cx="${p.x}" cy="${p.y}" r="11" fill="none" stroke="#f59e0b" stroke-width="2" class="sim-pin-hint-ring"/>` : ''}
+        <circle cx="${p.x}" cy="${p.y}" r="${isSelected ? 7.5 : 5.6}" fill="${isSelected ? '#0284c7' : (isWired ? p.color : '#ffffff')}" stroke="#111827" stroke-width="1.8"/>
+        <text x="${tx}" y="${ty}" text-anchor="${anchor}" font-family="Consolas, monospace" font-size="7.8" font-weight="700" fill="#0f172a" stroke="#ffffff" stroke-width="3" paint-order="stroke">${escapeXml(p.label)}</text>
+        <title>${escapeXml(p.id + ' (' + p.voltage + ')')}</title>
+      </g>`;
+  }).join('');
+
+  const fb = simUiState.feedback;
+  const fbClass = fb?.kind === 'danger' ? 'sim-fb-danger' : fb?.kind === 'ok' ? 'sim-fb-ok' : (fb?.kind === 'warn' ? 'sim-fb-warn' : 'sim-fb-info');
+  const fbText = fb?.message || (nextWire ? `Langkah berikut: klik pin "${nextWire.from}" lalu klik "${nextWire.to}" (${nextWire.label})` : live.statusBanner);
+
+  const xl1V = Number(simUiState.xl1V ?? 12.0);
+  const xl2V = Number(simUiState.xl2V ?? 24.0);
+  const sunDeg = Number(simUiState.sunDeg ?? 90);
+  const switchOn = simUiState.switchOn !== false;
+  const usbPlugged = Boolean(simUiState.usbPlugged);
+  const a0Bridged = Boolean(simUiState.a0Bridged);
+
+  return `
+    <div class="ikea-sheet sim-workbench" data-mode="sim" data-stage="${s}">
+      <div class="ikea-step-head">
+        <div class="ikea-step-num">${s}</div>
+        <div class="ikea-step-titles">
+          <div class="ikea-step-title">Assembly Simulator &middot; ${escapeXml(spec.stageMeta.shortLabel)}</div>
+          <div class="ikea-step-sub">Klik dua pin untuk menyambung kabel seperti Tinkercad/Wokwi. Alat simulator memblokir pemasangan salah secara otomatis.</div>
+        </div>
+        <div class="ikea-step-nav">
+          <button type="button" class="ikea-step-nav-btn" data-step-delta="-1" ${s <= MIN_BUILD_STAGE ? 'disabled' : ''}>‹ Tahap</button>
+          <span class="ikea-step-badge">${live.done}/${live.total} kabel (${live.progressPct}%)</span>
+          <button type="button" class="ikea-step-nav-btn" data-step-delta="1" ${s >= FULL_BUILD_STAGE ? 'disabled' : ''}>Lanjut ›</button>
+        </div>
+      </div>
+
+      <div class="sim-guide-bar">
+        <div class="sim-progress-track"><div class="sim-progress-fill" style="width:${live.progressPct}%"></div></div>
+        <div class="sim-btn-row">
+          <button type="button" class="sim-ctrl-btn ${simUiState.hintActive ? 'active' : ''}" data-sim-act="hint">Hint Pin</button>
+          <button type="button" class="sim-ctrl-btn" data-sim-act="auto">Auto-Pasang</button>
+          <button type="button" class="sim-ctrl-btn" data-sim-act="reset">Reset Kabel</button>
+          <button type="button" class="sim-ctrl-btn sim-run-btn ${simUiState.simRunning ? 'active' : ''}" data-sim-act="toggle-run" ${!live.complete ? 'disabled title="Selesaikan semua kabel tahap ini terlebih dahulu"' : ''}>${simUiState.simRunning ? '■ Hentikan Simulasi' : '▶ Uji Simulasi'}</button>
+        </div>
+      </div>
+
+      <div class="sim-feedback ${fbClass}">${escapeXml(fbText)}</div>
+
+      <div class="sim-canvas-wrap">
+        <svg id="simCircuitSvg" viewBox="0 0 ${spec.width} ${spec.height}" width="100%" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <pattern id="simGrid" width="20" height="20" patternUnits="userSpaceOnUse">
+              <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e2e8f0" stroke-width="0.7"/>
+            </pattern>
+          </defs>
+          <rect x="0" y="0" width="${spec.width}" height="${spec.height}" fill="url(#simGrid)" stroke="#cbd5e1" stroke-width="1"/>
+          ${modEls}
+          ${wirePaths.join('')}
+          <line id="simPreviewLine" x1="0" y1="0" x2="0" y2="0" stroke="#0284c7" stroke-width="2.4" stroke-dasharray="5,4" style="display:none;pointer-events:none"/>
+          ${pinEls}
+        </svg>
+      </div>
+
+      <div class="sim-instruments">
+        ${spec.controls.requiresTrimpot === 'xl1' ? `
+          <div class="sim-inst-card">
+            <div class="sim-meter">XL4015 #1 OUT: <strong>${xl1V.toFixed(1)} V</strong> ${(xl1V >= 6.2 && xl1V <= 6.8) ? '✔ AMAN SERVO' : '⚠ HARUS 6.5V!'}</div>
+            <label>Putar Trimpot XL4015 #1: <input type="range" min="4.0" max="12.6" step="0.1" value="${xl1V.toFixed(1)}" data-sim-input="xl1V"></label>
+          </div>
+        ` : ''}
+        ${spec.controls.requiresTrimpot === 'xl2' ? `
+          <div class="sim-inst-card">
+            <div class="sim-meter">XL4015 #2 OUT: <strong>${xl2V.toFixed(1)} V</strong> ${(xl2V >= 16.0 && xl2V <= 18.0) ? '✔ AMAN (<26V)' : '⚠ SET ~17.0V!'}</div>
+            <label>Putar Trimpot XL4015 #2: <input type="range" min="12.0" max="25.0" step="0.5" value="${xl2V.toFixed(1)}" data-sim-input="xl2V"></label>
+          </div>
+        ` : ''}
+        ${spec.controls.requiresA0Bridge ? `
+          <div class="sim-inst-card">
+            <button type="button" class="sim-ctrl-btn ${a0Bridged ? 'active' : ''}" data-sim-act="toggle-a0">${a0Bridged ? '✔ Pad A0 INA219 #2 Disolder (0x41)' : 'Solder Pad A0 INA219 #2 → 0x41'}</button>
+          </div>
+        ` : ''}
+        ${spec.controls.hasSwitch ? `
+          <div class="sim-inst-card">
+            <button type="button" class="sim-ctrl-btn ${switchOn ? 'active' : ''}" data-sim-act="toggle-switch">Switch KCD11: ${switchOn ? 'I (ON)' : 'O (OFF)'}</button>
+          </div>
+        ` : ''}
+        ${spec.controls.hasUsbToggle ? `
+          <div class="sim-inst-card">
+            <button type="button" class="sim-ctrl-btn ${usbPlugged ? 'active' : ''}" data-sim-act="toggle-usb">${usbPlugged ? '🔌 USB Laptop Tercolok' : 'USB Laptop Dicabut'}</button>
+          </div>
+        ` : ''}
+        <div class="sim-inst-card sim-telemetry-card">
+          <label>Simulasi Posisi Matahari (${sunDeg}&deg;): <input type="range" min="15" max="165" step="1" value="${sunDeg}" data-sim-input="sunDeg"></label>
+          <div class="sim-meter">${escapeXml(live.statusBanner)}</div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/**
  * Pure IKEA MALM-style manual sheet HTML renderer for Web UI ('ikea' | 'parts' | 'ops').
  * Zero DOM dependencies so it can be unit-tested via node:test.
  */
-export function renderRig2DSheetHtml(stage = FULL_BUILD_STAGE, mode = 'ikea') {
+export function renderRig2DSheetHtml(stage = FULL_BUILD_STAGE, mode = 'ikea', simUiState = {}) {
+  if (mode === 'sim') {
+    return renderRig2DSimHtml(stage, simUiState);
+  }
   const s = clampBuildStage(stage);
   const st = getBuildStageMeta(s);
   const zoom = ZOOM_CALLOUTS[s] || ZOOM_CALLOUTS[1];
@@ -353,7 +392,6 @@ export function renderRig2DSheetHtml(stage = FULL_BUILD_STAGE, mode = 'ikea') {
     `;
   }
 
-  // Default: mode === 'ikea' (1 full IKEA step card synchronized with Stage 1..8)
   return `
     <div class="ikea-sheet ikea-step-sheet" data-mode="ikea" data-stage="${s}">
       <div class="ikea-step-head">
@@ -410,18 +448,35 @@ export function renderRig2DSheetHtml(stage = FULL_BUILD_STAGE, mode = 'ikea') {
 }
 
 export class SolarRig2DController {
-  constructor(mountEl, { onSelectNode, onSelectWire, onSelectPin, onStepStage } = {}) {
+  constructor(mountEl, { onSelectNode, onStepStage } = {}) {
     this.mountEl = mountEl;
     this.onSelectNode = onSelectNode || (() => {});
-    this.onSelectWire = onSelectWire || (() => {});
-    this.onSelectPin = onSelectPin || (() => {});
     this.onStepStage = onStepStage || (() => {});
     this.stage = FULL_BUILD_STAGE;
     this.mode = 'ikea';
     this.zoom = 1;
-    this.selectedWireId = null;
-    this.selectedNodeId = null;
+    this.simByStage = new Map();
     this.model = buildRig2DModel(this.stage, this.mode);
+  }
+
+  _getSimState(stage = this.stage) {
+    const s = clampBuildStage(stage);
+    if (!this.simByStage.has(s)) {
+      this.simByStage.set(s, {
+        connectedWireIds: [],
+        selectedPinId: null,
+        hintActive: true,
+        simRunning: false,
+        xl1V: 12.0,
+        xl2V: 24.0,
+        a0Bridged: false,
+        switchOn: true,
+        usbPlugged: false,
+        sunDeg: 90,
+        feedback: null
+      });
+    }
+    return this.simByStage.get(s);
   }
 
   setStage(stage) {
@@ -437,108 +492,116 @@ export class SolarRig2DController {
 
   setZoom(nextZoom) {
     this.zoom = Math.max(0.65, Math.min(2.2, nextZoom));
-    const target = this.mountEl?.querySelector('svg[data-mode], .ikea-sheet');
-    if (target) target.style.transform = `scale(${this.zoom})`;
+    const sheet = this.mountEl?.querySelector('.ikea-sheet');
+    if (sheet) sheet.style.transform = `scale(${this.zoom})`;
   }
 
   render() {
     if (!this.mountEl) return;
     this.model = buildRig2DModel(this.stage, this.mode);
+    const simState = this._getSimState(this.stage);
+    this.mountEl.innerHTML = renderRig2DSheetHtml(this.stage, this.mode, simState);
 
-    if (this.mode === 'layout') {
-      this.mountEl.innerHTML = renderRig2DSvg(this.model, {
-        selectedWireId: this.selectedWireId,
-        selectedNodeId: this.selectedNodeId
-      });
-      const svg = this.mountEl.querySelector('svg');
-      if (svg) {
-        svg.style.transformOrigin = 'center top';
-        svg.style.transform = `scale(${this.zoom})`;
-        svg.addEventListener('click', (ev) => {
-          const pinEl = ev.target.closest?.('.r2d-pin');
-          if (pinEl) {
-            const pin = this.model.pins.find(p => p.id === pinEl.dataset.pinId);
-            if (pin) this.onSelectPin(pin);
-            return;
-          }
-          const wireEl = ev.target.closest?.('.r2d-wire');
-          if (wireEl) {
-            this.selectedWireId = wireEl.dataset.wireId;
-            this.selectedNodeId = null;
-            const wire = this.model.wires.find(w => w.id === this.selectedWireId);
-            this.render();
-            if (wire) this.onSelectWire(wire);
-            return;
-          }
-          const nodeEl = ev.target.closest?.('.r2d-node');
-          if (nodeEl) {
-            this.selectedNodeId = nodeEl.dataset.nodeId;
-            this.selectedWireId = null;
-            const node = this.model.nodes.find(n => n.id === this.selectedNodeId);
-            this.render();
-            if (node) this.onSelectNode(node);
-          }
-        });
-      }
-      return;
-    }
-
-    this.mountEl.innerHTML = renderRig2DSheetHtml(this.stage, this.mode);
     const sheet = this.mountEl.querySelector('.ikea-sheet');
-    if (sheet) {
-      sheet.style.transformOrigin = 'center top';
-      sheet.style.transform = `scale(${this.zoom})`;
-      sheet.addEventListener('click', (ev) => {
-        const navBtn = ev.target.closest?.('.ikea-step-nav-btn');
-        if (navBtn && !navBtn.disabled) {
-          const delta = Number(navBtn.dataset.stepDelta || 0);
-          if (delta) this.onStepStage(delta);
+    if (!sheet) return;
+    sheet.style.transformOrigin = 'center top';
+    sheet.style.transform = `scale(${this.zoom})`;
+
+    sheet.addEventListener('click', (ev) => {
+      const navBtn = ev.target.closest?.('.ikea-step-nav-btn');
+      if (navBtn && !navBtn.disabled) {
+        const delta = Number(navBtn.dataset.stepDelta || 0);
+        if (delta) this.onStepStage(delta);
+        return;
+      }
+
+      const partCard = ev.target.closest?.('.ikea-part-card');
+      if (partCard?.dataset?.hotspotId) {
+        this.onSelectNode({ hotspotId: partCard.dataset.hotspotId });
+        return;
+      }
+
+      const simActEl = ev.target.closest?.('[data-sim-act]');
+      if (simActEl) {
+        const act = simActEl.dataset.simAct;
+        const spec = getSimStageSpec(this.stage);
+        if (act === 'hint') {
+          simState.hintActive = !simState.hintActive;
+        } else if (act === 'auto') {
+          if (spec.controls?.requiresTrimpot === 'xl1') simState.xl1V = 6.5;
+          if (spec.controls?.requiresTrimpot === 'xl2') simState.xl2V = 17.0;
+          if (spec.controls?.requiresA0Bridge) simState.a0Bridged = true;
+          simState.connectedWireIds = spec.requiredWires.map(w => w.id);
+          simState.selectedPinId = null;
+          simState.feedback = { kind: 'ok', message: `✓ Semua ${spec.requiredWires.length} kabel Tahap ${this.stage} terpasang otomatis.` };
+        } else if (act === 'reset') {
+          simState.connectedWireIds = [];
+          simState.selectedPinId = null;
+          simState.simRunning = false;
+          simState.feedback = { kind: 'info', message: 'Kabel direset. Klik dua pin untuk merangkai ulang.' };
+        } else if (act === 'toggle-run') {
+          simState.simRunning = !simState.simRunning;
+        } else if (act === 'toggle-a0') {
+          simState.a0Bridged = !simState.a0Bridged;
+        } else if (act === 'toggle-switch') {
+          simState.switchOn = !simState.switchOn;
+        } else if (act === 'toggle-usb') {
+          simState.usbPlugged = !simState.usbPlugged;
+        }
+        this.render();
+        return;
+      }
+
+      const pinEl = ev.target.closest?.('.sim-pin');
+      if (pinEl) {
+        const pinId = pinEl.dataset.pinId;
+        if (!simState.selectedPinId) {
+          simState.selectedPinId = pinId;
+          simState.feedback = { kind: 'info', message: `Pin sumber ${pinId} dipilih — sekarang klik pin tujuan.` };
+          this.render();
           return;
         }
-        const partCard = ev.target.closest?.('.ikea-part-card');
-        if (partCard?.dataset?.hotspotId) {
-          this.onSelectNode({ hotspotId: partCard.dataset.hotspotId });
+        if (simState.selectedPinId === pinId) {
+          simState.selectedPinId = null;
+          this.render();
+          return;
         }
-      });
+        const res = evaluateSimWireAttempt(this.stage, simState.selectedPinId, pinId, simState);
+        simState.selectedPinId = null;
+        simState.feedback = res;
+        if (res.ok && res.wire && !simState.connectedWireIds.includes(res.wire.id)) {
+          simState.connectedWireIds.push(res.wire.id);
+        }
+        this.render();
+      }
+    });
+
+    // Rubber-band wire preview when a source pin is selected
+    const svg = sheet.querySelector('#simCircuitSvg');
+    const preview = sheet.querySelector('#simPreviewLine');
+    if (svg && preview && simState.selectedPinId) {
+      const srcPin = this.model.pins.find(p => p.id === simState.selectedPinId);
+      if (srcPin) {
+        svg.addEventListener('mousemove', (ev) => {
+          const pt = svg.createSVGPoint();
+          pt.x = ev.clientX;
+          pt.y = ev.clientY;
+          const loc = pt.matrixTransform(svg.getScreenCTM().inverse());
+          preview.setAttribute('x1', String(srcPin.x));
+          preview.setAttribute('y1', String(srcPin.y));
+          preview.setAttribute('x2', String(Math.round(loc.x)));
+          preview.setAttribute('y2', String(Math.round(loc.y)));
+          preview.style.display = 'block';
+        });
+      }
     }
-  }
 
-  printSheet() {
-    if (!this.mountEl) return;
-    window.print();
-  }
-
-  exportSvg() {
-    const bpModel = this.mode === 'layout' ? this.model : buildRig2DModel(this.stage, 'layout');
-    const svgText = renderRig2DSvg(bpModel);
-    const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `solartracker-blueprint-step${this.stage}.svg`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  exportPng() {
-    const bpModel = this.mode === 'layout' ? this.model : buildRig2DModel(this.stage, 'layout');
-    const svgText = renderRig2DSvg(bpModel);
-    const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const img = new Image();
-    img.onload = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = bpModel.width * 2;
-      canvas.height = bpModel.height * 2;
-      const ctx = canvas.getContext('2d');
-      ctx.scale(2, 2);
-      ctx.drawImage(img, 0, 0);
-      URL.revokeObjectURL(url);
-      const a = document.createElement('a');
-      a.href = canvas.toDataURL('image/png');
-      a.download = `solartracker-blueprint-step${this.stage}.png`;
-      a.click();
-    };
-    img.src = url;
+    sheet.querySelectorAll('[data-sim-input]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const key = inp.dataset.simInput;
+        simState[key] = Number(inp.value);
+        this.render();
+      });
+    });
   }
 }

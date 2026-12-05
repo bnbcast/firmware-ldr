@@ -16,7 +16,7 @@ const TOUR_STEPS = [
     selector: '.nav-tabs',
     tab: 'live',
     title: '2. Navigasi 5 Halaman Utama',
-    body: 'Pindah cepat antara Monitor Live, Analitik Energi, Serial & Log, Checklist Uji, serta tampilan interaktif 3D & 2D Skema.'
+    body: 'Pindah cepat antara Monitor Live, Analitik Energi, Serial & Log, Checklist Uji, serta tampilan 3D & Assembly.'
   },
   {
     selector: '[data-view="energy"]',
@@ -27,8 +27,8 @@ const TOUR_STEPS = [
   {
     selector: '#rig2dViewModeBar',
     tab: 'twin3d',
-    title: '4. Ganti Tampilan 3D, 2D Skema, atau Split',
-    body: 'Gunakan tombol 3D, 2D Skema, atau Split untuk melihat bentuk fisik 3D sekaligus diagram kabel 2D dan mode Gambar Paten (Hitam-Putih).'
+    title: '4. Buka Assembly Instructions & Assembly Simulator',
+    body: 'Gunakan tombol 3D, Assembly Instructions, atau Split 3D+Guide untuk melihat instruksi rakit bergaya IKEA dan merangkai kabel secara interaktif di Assembly Simulator.'
   },
   {
     selector: '#rig3dStageBar',

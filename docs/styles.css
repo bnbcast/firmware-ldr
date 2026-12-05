@@ -6695,3 +6695,82 @@ button.route-node:focus-visible,
 .st-tour-body { margin: 0 0 12px; font-size: 13px; line-height: 1.48; color: #cbd5e1; }
 .st-tour-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .st-tour-nav { display: flex; gap: 6px; }
+
+/* ==================== INTERACTIVE ASSEMBLY SIMULATOR (TINKERCAD / WOKWI + IKEA) ==================== */
+.sim-guide-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.sim-progress-track {
+  flex: 1 1 180px;
+  height: 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  border: 1px solid #cbd5e1;
+  overflow: hidden;
+}
+.sim-progress-fill {
+  height: 100%;
+  background: #111827;
+  transition: width 0.2s ease;
+}
+.sim-btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.sim-ctrl-btn {
+  border: 1.4px solid #111827;
+  background: #ffffff;
+  color: #111827;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sim-ctrl-btn.active { background: #111827; color: #ffffff; }
+.sim-ctrl-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.sim-run-btn.active { background: #16a34a; border-color: #16a34a; color: #ffffff; }
+
+.sim-feedback {
+  border-radius: 8px;
+  padding: 8px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1.4px solid #cbd5e1;
+}
+.sim-fb-info { background: #f8fafc; color: #1e293b; border-color: #cbd5e1; }
+.sim-fb-ok { background: #f0fdf4; color: #14532d; border-color: #16a34a; }
+.sim-fb-warn { background: #fffbeb; color: #92400e; border-color: #f59e0b; }
+.sim-fb-danger { background: #fef2f2; color: #991b1b; border-color: #dc2626; }
+
+.sim-canvas-wrap {
+  border: 1.4px solid #111827;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #ffffff;
+}
+.sim-pin { cursor: pointer; }
+@keyframes simHintPulse {
+  0%, 100% { r: 9; opacity: 1; }
+  50% { r: 13; opacity: 0.35; }
+}
+.sim-pin-hint-ring { animation: simHintPulse 1.1s ease-in-out infinite; }
+
+.sim-instruments {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+}
+.sim-inst-card {
+  border: 1.2px solid #111827;
+  border-radius: 9px;
+  padding: 8px 10px;
+  background: #f8fafc;
+  font-size: 11.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.sim-inst-card input[type="range"] { width: 100%; }
+.sim-meter { font-family: Consolas, monospace; font-size: 11px; font-weight: 700; color: #0f172a; }
