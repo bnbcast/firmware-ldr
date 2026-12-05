@@ -9,7 +9,7 @@
   <meta property="og:description" content="Single-file ESP32 LDR/RTC firmware + Bahasa Indonesia Web UI (GitHub Pages &amp; localhost:3000)">
   <link rel="icon" type="image/jpeg" href="./favicon.jpg?v=1">
   <link rel="apple-touch-icon" href="./favicon.jpg?v=1">
-  <link rel="stylesheet" href="./styles.css?v=46">
+  <link rel="stylesheet" href="./styles.css?v=41">
   <script type="importmap">
     {
       "imports": {
@@ -42,11 +42,10 @@
       <button class="nav-tab" data-view="energy">2. Energi &amp; Efisiensi</button>
       <button class="nav-tab" data-view="debug"><span id="debugTabLabel">3. Serial &amp; Log</span> <span id="faultCountBadge" class="mini-badge" style="display:none">0</span></button>
       <button class="nav-tab" data-view="check">4. Checklist &amp; Matriks</button>
-      <button class="nav-tab" data-view="twin3d">5. 3D &amp; Guide</button>
+      <button class="nav-tab" data-view="twin3d">5. Rendering 3D</button>
     </nav>
 
     <div class="topbar-right">
-      <button id="btnGuidedTour" class="btn btn-secondary" type="button" title="Tur interaktif cara pakai langkah demi langkah">? Tur Panduan</button>
       <button id="btnCopyAi" class="btn btn-secondary admin-only">Salin Log JSON</button>
       <button id="btnAdminAuth" class="btn btn-secondary">Login Admin</button>
       <button id="btnHeaderFlash" class="btn btn-primary admin-only">Flash ESP32</button>
@@ -1228,9 +1227,9 @@
       </div>
     </section>
 
-    <!-- ==================== VIEW 5: RENDERING 3D & SKEMA 2D INTERAKTIF ==================== -->
+    <!-- ==================== VIEW 5: RENDERING 3D INTERAKTIF ==================== -->
     <section id="view-twin3d" class="view">
-      <div id="rig3dStageRoot" class="rig3d-stage mode-3d">
+      <div class="rig3d-stage">
         <div class="rig3d-viewport-wrap">
           <div id="rig3dFullMount" class="rig3d-full-mount" aria-label="Tampilan Rendering 3D Interaktif SolarTracker">
             <div id="rig3dLoading" class="rig3d-loading" role="status" aria-live="polite" hidden>
@@ -1244,30 +1243,8 @@
           <div id="rig3dHoverTip" class="rig3d-hover-tip" style="display:none" aria-hidden="true"></div>
         </div>
 
-        <!-- Assembly Instructions / Parts / Operation Manual / Simulator Panel -->
-        <div id="rig2dPanel" class="rig2d-panel" aria-label="Tampilan Assembly Instructions & Simulator">
-          <div class="rig2d-toolbar">
-            <div class="rig2d-submodes" role="group" aria-label="Mode Panduan & Simulator">
-              <button type="button" class="rig2d-btn active" data-rig2d-mode="ikea">Assembly Instructions</button>
-              <button type="button" class="rig2d-btn" data-rig2d-mode="parts">Alat &amp; Parts</button>
-              <button type="button" class="rig2d-btn" data-rig2d-mode="ops">Manual Operasi</button>
-              <button type="button" class="rig2d-btn" data-rig2d-mode="sim">Assembly Simulator</button>
-            </div>
-            <div class="rig2d-actions">
-              <button id="btnRig2dZoomOut" type="button" class="rig2d-btn" title="Perkecil">−</button>
-              <button id="btnRig2dZoomIn" type="button" class="rig2d-btn" title="Perbesar">+</button>
-            </div>
-          </div>
-          <div id="rig2dMount" class="rig2d-mount"></div>
-        </div>
-
-        <!-- Top-left stack: compact telemetry HUD + View Mode Switcher + Build Stage bar -->
+        <!-- Top-left stack: compact telemetry HUD + Git-style Build Stage & Undo/Redo bar -->
         <div class="rig3d-top-left-stack">
-          <div id="rig2dViewModeBar" class="rig2d-view-bar" role="group" aria-label="Pilih Mode Tampilan">
-            <button type="button" class="rig2d-view-btn active" data-view-dim="3d">3D</button>
-            <button type="button" class="rig2d-view-btn" data-view-dim="2d">Assembly Instructions</button>
-            <button type="button" class="rig2d-view-btn" data-view-dim="split">Split 3D+Guide</button>
-          </div>
           <div class="rig3d-hud-top">
             <div class="rig3d-hud-head">
               <span class="ina-v2-title-inline" style="flex-wrap:nowrap">
@@ -1483,7 +1460,6 @@
   <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"></script>
   <script src="./energy-math.js?v=9"></script>
   <script src="./app.js?v=50"></script>
-  <script type="module" src="./rig3d.js?v=21"></script>
-  <script type="module" src="./tour.js?v=2"></script>
+  <script type="module" src="./rig3d.js?v=14"></script>
 </body>
 </html>

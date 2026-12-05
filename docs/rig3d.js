@@ -43,7 +43,6 @@ import {
   undoStageInHistory,
   redoStageInHistory
 } from './rig3d-stages.js';
-import { SolarRig2DController } from './rig2d.js';
 
 const STAGE_STORAGE_KEY = 'solartracker_rig3d_stage_v2';
 
@@ -217,15 +216,9 @@ class SolarTrackerDigitalTwin {
 
     if (!this.fullMount) return;
 
-    this.stageHistory = this.loadStageHistory();
-    this.currentStage = this.stageHistory.currentStage;
-    this.viewDimMode = '3d'; // '3d' | '2d' | 'split'
-    this.rig2d = null;
-    this.initRig2DController();
-
     const probe = detectSoftwareWebGL();
     if (probe.unavailable) {
-      this.renderFallbackMessage('WebGL tidak tersedia di browser ini — gunakan mode Assembly Instructions di kiri atas.');
+      this.renderFallbackMessage('WebGL tidak tersedia di browser ini.');
       return;
     }
     this.isSoftwareGl = probe.isSoftwareGl;
@@ -246,6 +239,9 @@ class SolarTrackerDigitalTwin {
     this.sidePanelTab = 'focus';
     this.helpOpen = false;
     this.upsSwitchOn = true;
+
+    this.stageHistory = this.loadStageHistory();
+    this.currentStage = this.stageHistory.currentStage;
 
     this.inspHistory = [];
     this.currentInspState = null;
@@ -317,7 +313,6 @@ class SolarTrackerDigitalTwin {
     this.initHotspotDom();
     this.bindUiControls();
     this.syncBuildStageUi();
-    if (this.rig2d) this.rig2d.setStage(this.currentStage);
 
     const activeTab = document.querySelector('.nav-tab.active')?.dataset?.view || 'live';
     if (activeTab === 'twin3d') {
@@ -1651,7 +1646,6 @@ class SolarTrackerDigitalTwin {
   applyBuildStageToScene({ focusCamera = false } = {}) {
     if (!this.rig) {
       this.syncBuildStageUi();
-    if (this.rig2d) this.rig2d.setStage(this.currentStage);
       return;
     }
     const s = this.currentStage;
@@ -1704,7 +1698,6 @@ class SolarTrackerDigitalTwin {
     }
 
     this.syncBuildStageUi();
-    if (this.rig2d) this.rig2d.setStage(this.currentStage);
 
     if (focusCamera) {
       const meta = getBuildStageMeta(s);
@@ -3039,56 +3032,6 @@ class SolarTrackerDigitalTwin {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.frameId = 0;
-  }
-  initRig2DController() {
-    const mount = document.getElementById('rig2dMount');
-    const stageRoot = document.getElementById('rig3dStageRoot');
-    if (!mount || !stageRoot) return;
-
-    this.rig2d = new SolarRig2DController(mount, {
-      onSelectNode: (node) => {
-        if (node?.hotspotId && typeof this.selectHotspot === 'function') {
-          this.selectHotspot(node.hotspotId, false);
-        }
-      },
-      onStepStage: (delta) => {
-        if (typeof this.checkoutStage === 'function') {
-          this.checkoutStage(this.currentStage + delta, { focusCamera: false });
-        }
-      }
-    });
-    this.rig2d.setStage(this.currentStage);
-
-    document.querySelectorAll('[data-view-dim]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const dim = btn.dataset.viewDim || '3d';
-        this.viewDimMode = dim;
-        stageRoot.classList.remove('mode-3d', 'mode-2d', 'mode-split');
-        stageRoot.classList.add(`mode-${dim}`);
-        document.querySelectorAll('[data-view-dim]').forEach((b) => {
-          b.classList.toggle('active', b.dataset.viewDim === dim);
-        });
-        if (dim !== '3d' && this.rig2d) this.rig2d.render();
-        setTimeout(() => { if (typeof this.handleResize === 'function') this.handleResize(true); }, 60);
-      });
-    });
-
-    document.querySelectorAll('[data-rig2d-mode]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const m = btn.dataset.rig2dMode || 'ikea';
-        document.querySelectorAll('[data-rig2d-mode]').forEach((b) => {
-          b.classList.toggle('active', b.dataset.rig2dMode === m);
-        });
-        this.rig2d?.setMode(m);
-      });
-    });
-
-    document.getElementById('btnRig2dZoomIn')?.addEventListener('click', () => {
-      if (this.rig2d) this.rig2d.setZoom(this.rig2d.zoom + 0.18);
-    });
-    document.getElementById('btnRig2dZoomOut')?.addEventListener('click', () => {
-      if (this.rig2d) this.rig2d.setZoom(this.rig2d.zoom - 0.18);
-    });
   }
 }
 
