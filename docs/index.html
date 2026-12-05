@@ -42,10 +42,11 @@
       <button class="nav-tab" data-view="energy">2. Energi &amp; Efisiensi</button>
       <button class="nav-tab" data-view="debug"><span id="debugTabLabel">3. Serial &amp; Log</span> <span id="faultCountBadge" class="mini-badge" style="display:none">0</span></button>
       <button class="nav-tab" data-view="check">4. Checklist &amp; Matriks</button>
-      <button class="nav-tab" data-view="twin3d">5. Rendering 3D</button>
+      <button class="nav-tab" data-view="twin3d">5. 3D &amp; 2D Skema</button>
     </nav>
 
     <div class="topbar-right">
+      <button id="btnGuidedTour" class="btn btn-secondary" type="button" title="Tur interaktif cara pakai langkah demi langkah">? Tur Panduan</button>
       <button id="btnCopyAi" class="btn btn-secondary admin-only">Salin Log JSON</button>
       <button id="btnAdminAuth" class="btn btn-secondary">Login Admin</button>
       <button id="btnHeaderFlash" class="btn btn-primary admin-only">Flash ESP32</button>
@@ -1227,9 +1228,9 @@
       </div>
     </section>
 
-    <!-- ==================== VIEW 5: RENDERING 3D INTERAKTIF ==================== -->
+    <!-- ==================== VIEW 5: RENDERING 3D & SKEMA 2D INTERAKTIF ==================== -->
     <section id="view-twin3d" class="view">
-      <div class="rig3d-stage">
+      <div id="rig3dStageRoot" class="rig3d-stage mode-3d">
         <div class="rig3d-viewport-wrap">
           <div id="rig3dFullMount" class="rig3d-full-mount" aria-label="Tampilan Rendering 3D Interaktif SolarTracker">
             <div id="rig3dLoading" class="rig3d-loading" role="status" aria-live="polite" hidden>
@@ -1243,8 +1244,31 @@
           <div id="rig3dHoverTip" class="rig3d-hover-tip" style="display:none" aria-hidden="true"></div>
         </div>
 
-        <!-- Top-left stack: compact telemetry HUD + Git-style Build Stage & Undo/Redo bar -->
+        <!-- 2D Interactive Schematic / Layout / Patent Panel -->
+        <div id="rig2dPanel" class="rig2d-panel" aria-label="Tampilan Skema 2D Interaktif">
+          <div class="rig2d-toolbar">
+            <div class="rig2d-submodes" role="group" aria-label="Jenis Gambar 2D">
+              <button type="button" class="rig2d-btn active" data-rig2d-mode="block">Skema Blok</button>
+              <button type="button" class="rig2d-btn" data-rig2d-mode="layout">Layout Atas</button>
+              <button type="button" class="rig2d-btn" data-rig2d-mode="patent">Paten (B&amp;W)</button>
+            </div>
+            <div class="rig2d-actions">
+              <button id="btnRig2dZoomOut" type="button" class="rig2d-btn" title="Perkecil 2D">−</button>
+              <button id="btnRig2dZoomIn" type="button" class="rig2d-btn" title="Perbesar 2D">+</button>
+              <button id="btnRig2dExportSvg" type="button" class="rig2d-btn">Export SVG</button>
+              <button id="btnRig2dExportPng" type="button" class="rig2d-btn">Export PNG</button>
+            </div>
+          </div>
+          <div id="rig2dMount" class="rig2d-mount"></div>
+        </div>
+
+        <!-- Top-left stack: compact telemetry HUD + 3D/2D Mode Switcher + Build Stage bar -->
         <div class="rig3d-top-left-stack">
+          <div id="rig2dViewModeBar" class="rig2d-view-bar" role="group" aria-label="Pilih Mode 3D atau 2D">
+            <button type="button" class="rig2d-view-btn active" data-view-dim="3d">3D</button>
+            <button type="button" class="rig2d-view-btn" data-view-dim="2d">2D Skema</button>
+            <button type="button" class="rig2d-view-btn" data-view-dim="split">Split 3D+2D</button>
+          </div>
           <div class="rig3d-hud-top">
             <div class="rig3d-hud-head">
               <span class="ina-v2-title-inline" style="flex-wrap:nowrap">
@@ -1460,6 +1484,7 @@
   <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"></script>
   <script src="./energy-math.js?v=9"></script>
   <script src="./app.js?v=50"></script>
-  <script type="module" src="./rig3d.js?v=14"></script>
+  <script type="module" src="./rig3d.js?v=15"></script>
+  <script type="module" src="./tour.js?v=1"></script>
 </body>
 </html>
