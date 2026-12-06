@@ -1,5 +1,5 @@
 // ============================================================================
-// ESP32 Solar-Tracker Sensor & Servo MG996R Rig — Single-File Firmware v0.7.1-dual-ina-ups-3d
+// ESP32 Solar-Tracker Sensor & Servo MG996R Rig — Single-File Firmware v0.8.1-ota-stable
 // Features: LDR1(Timur)/LDR2(Barat) + DS1307 RTC + Dual INA219 (0x40 Load / 0x41 PV on shared I2C)
 //           + Dual XL4015 (#1 ~6.5V Servo, #2 ~17.0V PV Clamp) + UPS 5V ADC (GPIO32/33)
 //           + UPS Charge/Discharge Daily Telemetry (mAh/Wh/chgMin/lastChg/useW/chgW)
@@ -71,7 +71,7 @@
 // 1. Hardware Pins & Configuration Constants
 // ============================================================================
 namespace Config {
-constexpr const char* FIRMWARE_VERSION = "0.8.0-ota-stable";
+constexpr const char* FIRMWARE_VERSION = "0.8.1-ota-stable";
 constexpr const char* PROJECT_NAME     = "Solar Tracker ESP32 + Optical & Solar Physics";
 constexpr const char* DEFAULT_OTA_URL  = "https://bnbcast.github.io/firmware-ldr/firmware.bin";
 
@@ -909,8 +909,9 @@ struct Ina219Monitor {
     bool     battSaveMode   = false;  // Low-battery auto-park (<11.60V effective for 30s, resume >=12.05V or solar charging)
     uint32_t battLowStartMs = 0;
     uint32_t battSaveOverrideUntilMs = 0; // Explicit mode command grace window (5 min)
-    uint32_t lastSocStepMs  = 0;      // Rate-limit SoC step to <=1% per 3s
+    uint32_t lastSocStepMs  = 0;      // Rate-limit SoC step to <=1% per 5s
     bool     socInitialized = false;
+    float    socAnchorV     = 0.0f;   // Hysteresis anchor voltage for SoC transitions
     float    effBattV       = 0.0f;   // Slow polarization/SCC-drop compensated resting VRLA estimate
     int      socPct         = 0;      // 12V VRLA (INCOE SA-20) State of Charge (%)
     int      needFullPct    = 100;    // Remaining % needed to reach 100% full
@@ -1126,17 +1127,21 @@ struct Ina219Monitor {
             prevTrendV = 0.0f;
             dvRising = false;
             socInitialized = false;
+            socAnchorV = 0.0f;
             socPct = 0;
             battState = "NO_12V";
         } else {
-            sccLoadDrop = pvPresent && pvBusV >= 12.0f && (pvBusV - busV) >= 0.45f && fabsf(currentMa) < 100.0f;
-            float vocInst;
-            if (sccLoadDrop) {
-                vocInst = pvBusV - fminf(0.35f, (pvMa / 1000.0f) * 0.45f);
-            } else {
-                float irComp = (fabsf(currentMa) / 1000.0f) * 0.15f;
-                float pvPol  = (pvPresent && pvMa >= 50.0f) ? fminf(0.32f, (pvMa / 1000.0f) * 0.40f) : 0.0f;
-                vocInst = busV + irComp - pvPol;
+            // Continuous cliff-free OCV estimate (eliminates +-0.45V boundary snap & oscillation)
+            float sccDropV = (pvPresent && pvBusV >= 12.0f && pvBusV <= 15.0f) ? fmaxf(0.0f, pvBusV - busV) : 0.0f;
+            sccLoadDrop = (pvPresent && pvBusV >= 12.0f && pvBusV <= 15.0f && sccDropV >= 0.30f && fabsf(currentMa) < 150.0f);
+            float irComp = (fabsf(currentMa) / 1000.0f) * 0.15f;
+            float rawPvPol = (pvPresent && pvMa >= 50.0f) ? fminf(0.32f, (pvMa / 1000.0f) * 0.40f) : 0.0f;
+            float netPvPol = fmaxf(0.0f, rawPvPol - sccDropV);
+            float vocFromLoad = busV + irComp - netPvPol;
+            float vocInst = vocFromLoad;
+            if (pvPresent && pvBusV >= 12.0f && pvBusV <= 15.0f && pvMa >= 20.0f && fabsf(currentMa) < 150.0f) {
+                float vocFromPv = pvBusV - fminf(0.45f, 0.14f + (pvMa / 1000.0f) * 0.45f);
+                if (vocFromPv > vocInst) vocInst = vocFromPv;
             }
             if (vocEma < 5.0f) {
                 vocEma = vocInst;
@@ -1157,9 +1162,12 @@ struct Ina219Monitor {
             if (!socInitialized) {
                 socPct = targetSoc;
                 socInitialized = true;
+                socAnchorV = vocEma;
                 lastSocStepMs = now;
-            } else if (targetSoc != socPct && (now - lastSocStepMs) >= 3000UL) {
+            } else if (targetSoc != socPct && (now - lastSocStepMs) >= 5000UL &&
+                       (fabsf(vocEma - socAnchorV) >= 0.015f || abs(targetSoc - socPct) >= 2)) {
                 socPct += (targetSoc > socPct) ? 1 : -1;
+                socAnchorV = vocEma;
                 lastSocStepMs = now;
             }
             float effBus = sccLoadDrop ? fmaxf(busV, pvBusV - 0.15f) : busV;
@@ -2097,6 +2105,7 @@ static void loadCalAndCounters() {
                 gIna.effBattV = savedVoc;
                 gIna.socPct = Ina219Monitor::estimateVrlaSoc(savedVoc);
                 gIna.socInitialized = true;
+                gIna.socAnchorV = savedVoc;
             }
         }
         {

@@ -503,77 +503,6 @@ test('computeWattMeterReadout formats PV and 12V Load channels like the physical
   assert.ok(!serialized.includes('NaN') && !serialized.includes('undefined'));
 });
 
-test('computeStableBatteryView detects SCC LOAD+ voltage drop and smooths passing-cloud SoC swings', () => {
-  // Real Dec 6 SCC LOAD+ drop scenario: PV+ is 12.62V @ 340mA while LOAD+ dipped to 11.57V @ 16mA
-  const sccDropView = computeStableBatteryView({
-    ina: { ok: true, busV: 11.57, ma: 16, st: 'CRITICAL' },
-    pv: { ok: true, busV: 12.62, ma: 340 }
-  }, null);
-  assert.equal(sccDropView.no12v, false);
-  assert.equal(sccDropView.sccDropSuspected, true);
-  assert.ok(sccDropView.sccLoadDropV >= 1.0);
-  assert.equal(sccDropView.state, 'SOLAR_CHG');
-  assert.equal(sccDropView.isCharging, true);
-  assert.ok(sccDropView.soc >= 60 && sccDropView.soc <= 80, `Expected healthy compensated SoC, got ${sccDropView.soc}`);
-
-  // Passing cloud polarization swing: sudden drop from 12.52V @ 750mA to 12.15V @ 150mA
-  const sunny = computeStableBatteryView({
-    ina: { ok: true, busV: 12.52, ma: 16, idleMa: 16 },
-    pv: { ok: true, busV: 13.09, ma: 750 }
-  }, null);
-  const cloud = computeStableBatteryView({
-    ina: { ok: true, busV: 12.15, ma: 820, idleMa: 16 }, // includes 820mA brief servo burst!
-    pv: { ok: true, busV: 12.65, ma: 150 }
-  }, sunny.nextState);
-  assert.ok(Math.abs(cloud.soc - sunny.soc) <= 2, `Expected rate-limited <=2% step, got ${sunny.soc}% -> ${cloud.soc}%`);
-  assert.equal(cloud.needPct, 100 - cloud.soc);
-  assert.equal(cloud.needWh, Math.round((138.6 * cloud.needPct / 100) * 10) / 10);
-  assert.ok(cloud.estRunH >= 200, `Expected brief 820mA servo burst not to collapse estRunH (${cloud.estRunH}h)`);
-
-  // No 12V disconnected resets cleanly
-  const offView = computeStableBatteryView({ ina: { ok: true, busV: 1.2, ma: 0, st: 'NO_12V' } }, cloud.nextState);
-  assert.equal(offView.no12v, true);
-  assert.equal(offView.soc, null);
-  assert.equal(offView.nextState, null);
-});
-
-test('computeStablePowerView smooths PV PWM jitter, rejects glitch spikes, and rate-limits UPS 18650 pct', () => {
-  const t0 = 100000;
-  const s1 = computeStablePowerView(
-    { ok: true, busV: 17.2, ma: 600, w: 10.32 },
-    { hw: true, batV: 3.92, pct: 78 },
-    null,
-    t0
-  );
-  assert.equal(s1.pv.busV, 17.2);
-  assert.equal(s1.pv.ma, 600);
-  assert.equal(s1.ups.pct, 78);
-  assert.equal(s1.ups.needPct, 22);
-
-  // Impossible I2C glitch spike (4800mA / 85W) on PV must be ignored; UPS ADC noise jump (78 -> 71% in 1s) must stay pinned
-  const s2 = computeStablePowerView(
-    { ok: true, busV: 22.0, ma: 4800, w: 85.0 },
-    { hw: true, batV: 3.80, pct: 71 },
-    s1.nextState,
-    t0 + 1000
-  );
-  assert.equal(s2.pv.ma, 600);
-  assert.equal(s2.pv.w, 10.32);
-  assert.equal(s2.ups.pct, 78);
-
-  // After 4+ seconds, UPS pct steps by at most +-1%
-  const s3 = computeStablePowerView(
-    { ok: true, busV: 0.4, ma: 0, w: 0 }, // Night cutoff resets PV immediately to 0
-    { hw: true, batV: 3.80, pct: 71 },
-    s2.nextState,
-    t0 + 5000
-  );
-  assert.equal(s3.pv.busV, 0);
-  assert.equal(s3.pv.w, 0);
-  assert.equal(s3.ups.pct, 77);
-  assert.equal(s3.ups.needPct, 23);
-});
-
 test('computeUpsMetrics and extended layman explanations cover LDR, Kesehatan Perangkat, UPS charge/discharge, and Tab 2 mode tabs', () => {
   const { computeUpsMetrics } = require('./energy-math');
   const disch = computeUpsMetrics({ pct: 72, ma: 145, chg: false, usedMah: 1232, capMah: 4400, todayUsedMah: 480, todayUsedWh: 1.78, chgMin: 25, lastChg: '2026-11-30 09:00:00', lastFull: '2026-11-30 08:30:00' });
@@ -806,6 +735,39 @@ test('computeStablePowerView smooths PV PWM jitter, rejects glitch spikes, and r
   assert.equal(s3.pv.w, 0);
   assert.equal(s3.ups.pct, 77);
   assert.equal(s3.ups.needPct, 23);
+});
+
+test('computeStableBatteryView eliminates Dec 6 SCC-drop cliff jumps, enforces 5s gate, and ignores open-circuit PV', () => {
+  const t0 = 500000;
+  // Real Dec 6 sequence: PV steady at ~12.62V while LOAD+ drops from 12.27V to 11.80V
+  const v0 = computeStableBatteryView({
+    ina: { ok: true, busV: 12.27, ma: 16, idleMa: 16 },
+    pv: { ok: true, busV: 12.62, ma: 277 }
+  }, null, t0);
+  assert.ok(v0.effectiveV >= 12.30 && v0.effectiveV <= 12.42, `Expected ~12.35V continuous OCV, got ${v0.effectiveV}`);
+
+  // 1 second later LOAD+ drops to 11.80V across the old 0.45V boundary: must stay within <=1% (0% within <5s!)
+  const v1 = computeStableBatteryView({
+    ina: { ok: true, busV: 11.80, ma: 16, idleMa: 16 },
+    pv: { ok: true, busV: 12.61, ma: 276 }
+  }, v0.nextState, t0 + 1000);
+  assert.equal(v1.soc, v0.soc, `Expected SoC pinned within <5s window (${v0.soc}% -> ${v1.soc}%)`);
+  assert.ok(Math.abs(v1.effectiveV - v0.effectiveV) <= 0.05, `Expected cliff-free effectiveV transition (${v0.effectiveV}V -> ${v1.effectiveV}V)`);
+
+  // After >=5s even under large step, SoC changes by at most +-1%
+  const v2 = computeStableBatteryView({
+    ina: { ok: true, busV: 11.65, ma: 16, idleMa: 16 },
+    pv: { ok: true, busV: 12.20, ma: 5 }
+  }, v1.nextState, t0 + 6500);
+  assert.ok(Math.abs(v2.soc - v0.soc) <= 1, `Expected <=1% step per >=5s gate (${v0.soc}% -> ${v2.soc}%)`);
+
+  // Open-circuit PV voltage (17.5V, 0mA) must NOT inflate VRLA OCV
+  const openPv = computeStableBatteryView({
+    ina: { ok: true, busV: 12.05, ma: 16, idleMa: 16 },
+    pv: { ok: true, busV: 17.50, ma: 0 }
+  }, null, t0);
+  assert.ok(openPv.effectiveV < 12.15, `Open-circuit PV 17.5V must not spoof VRLA OCV (${openPv.effectiveV}V)`);
+  assert.equal(openPv.sccDropSuspected, false);
 });
 
 

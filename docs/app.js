@@ -61,6 +61,7 @@ let mqttConnectedAt = 0;
 let mqttDeviceOnline = false;
 let mqttDevId = 'rig1';
 let lastRenderedStatus = null;
+let lastSmoothedStatus = null;
 let stableBattUiState = null;
 let servoModeRetryTimer = 0;
 let wsPacketCount = 0;
@@ -1021,6 +1022,21 @@ function renderStatus(d) {
     }
   }
 
+  // Pre-compute stabilized PV & UPS power alongside stabilized 12V battery view so ALL cards,
+  // Watt Meters, charts, and Tab 2 ledgers read from ONE unified smoothed snapshot (`lastSmoothedStatus`).
+  const stablePwr = (window.SolarEnergyMath && typeof window.SolarEnergyMath.computeStablePowerView === 'function')
+    ? window.SolarEnergyMath.computeStablePowerView(d.pv || null, d.ups || null, window._stablePowerState || null, Date.now())
+    : null;
+  if (stablePwr) window._stablePowerState = stablePwr.nextState;
+  const pvSmoothed = d.pv && stablePwr
+    ? { ...d.pv, busV: stablePwr.pv.busV, ma: stablePwr.pv.ma, w: stablePwr.pv.w }
+    : (d.pv || null);
+  const upsSmoothed = d.ups && stablePwr
+    ? { ...d.ups, batV: stablePwr.ups.batV, pct: stablePwr.ups.pct, needPct: stablePwr.ups.needPct }
+    : (d.ups || null);
+
+  let smoothedStatus = { ...d, pv: pvSmoothed, ups: upsSmoothed };
+
   // INA219 12V Power & VRLA Battery Card
   const ina = d.ina;
   if (document.getElementById('inaBusV')) {
@@ -1028,6 +1044,7 @@ function renderStatus(d) {
     let verdictMsg = 'Menunggu data sensor daya INA219 — status kelistrikan akan muncul otomatis saat perangkat terhubung.';
     let liveLoadW = 0;
     let liveBusV = 0;
+    let liveEffV = 0;
     let liveSoc = null;
     let liveNo12v = true;
     let liveCarPctTxt = '--%';
@@ -1059,7 +1076,7 @@ function renderStatus(d) {
       verdictMsg = 'Sensor aki 12V belum terbaca — tunggu alat menyala atau cek sambungan kabel.';
     } else {
       const battView = (window.SolarEnergyMath && typeof window.SolarEnergyMath.computeStableBatteryView === 'function')
-        ? window.SolarEnergyMath.computeStableBatteryView(d, stableBattUiState)
+        ? window.SolarEnergyMath.computeStableBatteryView({ ...d, pv: pvSmoothed }, stableBattUiState)
         : null;
       if (battView) stableBattUiState = battView.nextState;
 
@@ -1067,10 +1084,15 @@ function renderStatus(d) {
       liveNo12v = no12v;
       liveBusV = Number(ina.busV || 0);
       const effBusV = (!no12v && battView) ? battView.effectiveV : liveBusV;
+      liveEffV = effBusV;
       const effBattSt = (!no12v && battView) ? battView.state : (ina.st || 'NORMAL');
       const effIsChg = (!no12v && battView) ? battView.isCharging : !!ina.isChg;
       const sccDropSuspected = !!(battView && battView.sccDropSuspected);
-      liveLoadW = no12v ? 0 : Number(ina.w || 0);
+      const rawInaMa = Number(ina.ma || 0);
+      const rawInaW = Number(ina.w || 0);
+      const saneInaMa = (Math.abs(rawInaMa) <= 3500) ? rawInaMa : Math.round((rawInaW / Math.max(5, liveBusV)) * 1000);
+      liveLoadW = no12v ? 0 : ((rawInaW <= 60 && !(saneInaMa < 5 && rawInaW > 0.5)) ? rawInaW : Number(((liveBusV * Math.abs(saneInaMa)) / 1000).toFixed(2)));
+      const legacyFalseBSave = !!ina.bSave && (sccDropSuspected || effIsChg || effBusV >= 11.85);
       const stMap = {
         CHARGING:  ['st-ok', 'Sedang Cas'],
         FLOAT:     ['st-ok', 'Aki Penuh'],
@@ -1082,7 +1104,7 @@ function renderStatus(d) {
       };
       let [iCls, iLbl] = stMap[effBattSt] || ['st-neutral', effBattSt || 'OK'];
       if (!no12v && ina.stall) { iCls = 'st-err'; iLbl = 'Motor Tertahan!'; }
-      else if (!no12v && ina.bSave && !sccDropSuspected) { iCls = 'st-warn'; iLbl = 'Mode Hemat Aki'; }
+      else if (!no12v && ina.bSave && !legacyFalseBSave) { iCls = 'st-warn'; iLbl = 'Mode Hemat Aki'; }
       setPill('inaStatePill', 'inaStateText', iCls, iLbl);
       document.getElementById('inaBusV').textContent = `${(no12v ? liveBusV : effBusV).toFixed(2)} V`;
       document.getElementById('inaMinMaxV').textContent = no12v
@@ -1090,13 +1112,32 @@ function renderStatus(d) {
         : (sccDropSuspected
           ? `LOAD+ ${liveBusV.toFixed(2)} V (drop −${battView.sccLoadDropV.toFixed(2)} V · cek SCC)`
           : `${Number(ina.minV || 0).toFixed(2)} / ${Number(ina.maxV || 0).toFixed(2)} V`);
-      document.getElementById('inaMa').textContent = no12v ? '0 mA' : `${ina.ma ?? 0} mA`;
+      document.getElementById('inaMa').textContent = no12v ? '0 mA' : `${saneInaMa} mA`;
       document.getElementById('inaPeakMa').textContent = no12v
         ? 'Jalur 12V belum aktif'
         : `Puncak ${ina.peakMa ?? 0} mA`;
       document.getElementById('inaW').textContent = no12v ? '0.00 W' : `${liveLoadW.toFixed(2)} W`;
+      smoothedStatus = {
+        ...d,
+        pv: pvSmoothed,
+        ups: upsSmoothed,
+        ina: {
+          ...ina,
+          busV: no12v ? liveBusV : effBusV,
+          rawBusV: liveBusV,
+          ma: no12v ? 0 : saneInaMa,
+          w: liveLoadW,
+          soc: no12v ? 0 : (battView ? battView.soc : (ina.soc ?? 0)),
+          st: effBattSt,
+          isChg: effIsChg,
+          needPct: (battView && typeof battView.needPct === 'number') ? battView.needPct : Math.max(0, 100 - (battView ? battView.soc : (ina.soc ?? 0))),
+          needWh: (battView && typeof battView.needWh === 'number') ? battView.needWh : Number(ina.needWh || 0),
+          runH: Number((battView && !no12v) ? battView.estRunH : (ina.runH || 0)),
+          sccDrop: sccDropSuspected
+        }
+      };
       const recon = (window.SolarEnergyMath && typeof window.SolarEnergyMath.computeReconciledLoadSummary === 'function')
-        ? window.SolarEnergyMath.computeReconciledLoadSummary(d)
+        ? window.SolarEnergyMath.computeReconciledLoadSummary(smoothedStatus)
         : null;
       document.getElementById('inaSrv6Ma').textContent = no12v
         ? 'Jalur 12V belum aktif'
@@ -1125,15 +1166,18 @@ function renderStatus(d) {
       setTxt('inaLastChgVal', ina.lastChg || '--');
       setTxt('inaDailyVal', `${Number(ina.tMah || 0).toFixed(1)} mAh · ${Number(ina.tWh || 0).toFixed(2)} Wh`);
       setTxt('inaChgEffVal', `${ina.chgMin ?? 0} mnt · ${Number(ina.mwhMv || 0).toFixed(1)} mWh/gerak`);
-      const pv = d.pv;
+      const pv = pvSmoothed;
       const pvMeasured = !!(pv && pv.ok);
       const pvW = pvMeasured ? Number(pv.w || 0) : Number(ina.sunW || pv?.w || 0);
       const pvTWh = pvMeasured ? Number(pv.tWh || 0) : Number(ina.sunWh || pv?.tWh || 0);
       setTxt('inaSunYieldVal', pvMeasured
         ? `${pvW.toFixed(2)} W (${pvTWh.toFixed(2)} Wh · Sensor Aktif)`
         : `~${pvW.toFixed(1)} W (~${pvTWh.toFixed(2)} Wh · Perkiraan)`);
+      const carStartV = (sccDropSuspected && ina.minV)
+        ? Math.max(Number(ina.minV), effBusV - 0.25)
+        : (ina.minV || effBusV);
       const carObj = window.SolarEnergyMath ? window.SolarEnergyMath.computeChargeAcceptance({
-        startV: ina.minV || effBusV,
+        startV: carStartV,
         currentV: effBusV,
         pvInWh: pvTWh,
         usableWh: 138.6,
@@ -1156,12 +1200,12 @@ function renderStatus(d) {
       } else if (ina.stall) {
         verdictTone = 'is-err';
         verdictMsg = 'Arus motor terlalu tinggi — motor kemungkinan tertahan. Cek engsel dan penggerak panel.';
-      } else if (effBattSt === 'CRITICAL' || (ina.bSave && !sccDropSuspected)) {
+      } else if (effBattSt === 'CRITICAL' || (ina.bSave && !legacyFalseBSave)) {
         verdictTone = 'is-err';
         verdictMsg = `Isi aki 12V kritis (${soc}%, ${effBusV.toFixed(2)} V) — alat membatasi gerak motor agar aki awet.`;
-      } else if (sccDropSuspected && ina.bSave) {
+      } else if (legacyFalseBSave) {
         verdictTone = 'is-warn';
-        verdictMsg = `Aki sedang dicas panel (${effBusV.toFixed(2)} V · ${soc}%), namun jalur SCC LOAD+ drop ke ${liveBusV.toFixed(2)} V sehingga tracker otomatis dijeda. Kencangkan baut LOAD+/aki atau flash firmware terbaru.`;
+        verdictMsg = `Aki aman/terisi (${effBusV.toFixed(2)} V · ${soc}%), namun jalur SCC LOAD+ turun ke ${liveBusV.toFixed(2)} V sehingga firmware lama menjeda servo. Klik Update OTA ke v0.8.1 untuk perbaikan permanen.`;
       } else if (effBattSt === 'LOW') {
         verdictTone = 'is-warn';
         verdictMsg = `Isi aki 12V mulai rendah (${soc}%, ${effBusV.toFixed(2)} V) — butuh pengisian dari panel surya (saat ini ${pvW.toFixed(1)} W).`;
@@ -1232,15 +1276,8 @@ function renderStatus(d) {
       setTxt('inaCarVoltRangeVal', `${Number(car.startV || 0).toFixed(2)} → ${Number(car.currentV || 0).toFixed(2)} V`);
     }
 
-    // Panel Surya & Arah Matahari inside #inaPowerCard (with responsive EMA + spike guard)
-    const pvRaw = d.pv || null;
-    const stablePwr = (window.SolarEnergyMath && typeof window.SolarEnergyMath.computeStablePowerView === 'function')
-      ? window.SolarEnergyMath.computeStablePowerView(pvRaw, d.ups, window._stablePowerState || null, Date.now())
-      : null;
-    if (stablePwr) window._stablePowerState = stablePwr.nextState;
-    const pv = pvRaw && stablePwr
-      ? { ...pvRaw, busV: stablePwr.pv.busV, ma: stablePwr.pv.ma, w: stablePwr.pv.w }
-      : pvRaw;
+    // Panel Surya & Arah Matahari inside #inaPowerCard (using unified pre-smoothed PV state)
+    const pv = pvSmoothed;
     const pvMeasured = !!(pv && pv.ok);
     const livePvW = pvMeasured ? Number(pv.w || 0) : Number(pv?.w ?? ina?.sunW ?? 0);
     const pvTagEl = document.getElementById('pvSourceTag');
@@ -1282,9 +1319,7 @@ function renderStatus(d) {
     setTxt('pvNetSub', `Dipakai ${loadTWh.toFixed(2)} Wh · ${Number(ina?.mwhMv || 0).toFixed(1)} mWh/gerak`);
 
     if (d.ups) {
-      const u = stablePwr
-        ? { ...d.ups, batV: stablePwr.ups.batV, pct: stablePwr.ups.pct, needPct: stablePwr.ups.needPct }
-        : d.ups;
+      const u = upsSmoothed || d.ups;
       const upsM = (window.SolarEnergyMath && typeof window.SolarEnergyMath.computeUpsMetrics === 'function')
         ? window.SolarEnergyMath.computeUpsMetrics(u)
         : null;
@@ -1338,23 +1373,25 @@ function renderStatus(d) {
       if (activeViewName === 'live' && accBody && !accBody.hidden) drawUpsPowerChart();
     }
 
-    // Update 3-second verdict, Watt Meter Aktual LCDs (using smoothed PV/UPS), live delta, accordion preview, simple guide, and area chart
-    const smoothedStatus = stablePwr ? { ...d, pv: pv || d.pv, ups: d.ups ? { ...d.ups, batV: stablePwr.ups.batV, pct: stablePwr.ups.pct, needPct: stablePwr.ups.needPct } : d.ups } : d;
+    // Update 3-second verdict, Watt Meter Aktual LCDs, live delta, accordion preview, layman guide, and area chart from ONE smoothedStatus
+    lastSmoothedStatus = smoothedStatus;
     updateInaVerdictBanner(verdictTone, verdictMsg);
     renderWattMeterDisplays(smoothedStatus);
     updateInaChartLiveDelta(livePvW, liveLoadW, !!(ina && ina.ok));
-    setTxt('inaDetailsPreview', `Isi Aki ${liveCarPctTxt} · Arah Panel ${cosEff.toFixed(0)}% · Baterai 5V ${liveUpsPctTxt}`);
-    updateInaLaymanGuide(d);
+    const akiPctLabel = liveNo12v ? '--%' : `${liveSoc}%`;
+    setTxt('inaDetailsPreview', `Aki 12V ${akiPctLabel} · Serap Cas ${liveCarPctTxt} · Baterai 5V ${liveUpsPctTxt}`);
+    updateInaLaymanGuide(smoothedStatus);
     pushInaPowerTrendSample({
       ts: Date.now(),
       pvW: Number(livePvW.toFixed(2)),
       loadW: Number(liveLoadW.toFixed(2)),
-      busV: liveNo12v ? null : Number(liveBusV.toFixed(2)),
+      busV: liveNo12v ? null : Number(liveEffV.toFixed(2)),
       soc: liveSoc,
       pvMeasured
     });
     if (activeViewName === 'live') scheduleInaAreaChartDraw();
   }
+  lastSmoothedStatus = smoothedStatus;
   const elPubMov = document.getElementById('pubMoves');
   if (elPubMov) {
     elPubMov.textContent = `${d.servo?.moves || 0} kali`;
@@ -1393,7 +1430,9 @@ function renderStatus(d) {
 
   if (d.checklist) renderChecklist(d.checklist);
 
-  const chartPvW = (d.pv && d.pv.ok) ? Number(d.pv.w || 0) : Number(d.pv?.w ?? d.ina?.sunW ?? 0);
+  const chartPvW = (smoothedStatus.pv && smoothedStatus.pv.ok)
+    ? Number(smoothedStatus.pv.w || 0)
+    : Number(smoothedStatus.pv?.w ?? smoothedStatus.ina?.sunW ?? 0);
   const chartCosEff = Number(d.astro?.eff ?? 100);
   chartPts.push({
     ts: Date.now(),
@@ -1420,8 +1459,8 @@ function renderStatus(d) {
   } else {
     chartDirty = true;
   }
-  recordClientEnergySample(d);
-  if (window.SolarRig3D) window.SolarRig3D.updateFromStatus(d);
+  recordClientEnergySample(smoothedStatus);
+  if (window.SolarRig3D) window.SolarRig3D.updateFromStatus(smoothedStatus);
 }
 
 function renderLogs() {
@@ -3014,7 +3053,8 @@ function fmtEnergyVal(wh) {
 
 function getMergedEnergyView() {
   const now = Date.now();
-  const inst = lastRenderedStatus ? computeFlowsFromStatus(lastRenderedStatus) : computeFlowsFromStatus({});
+  const activeSt = lastSmoothedStatus || lastRenderedStatus;
+  const inst = activeSt ? computeFlowsFromStatus(activeSt) : computeFlowsFromStatus({});
   const srv = serverEnergyReport;
 
   const c1m = sumClientSince(clientEnergyLedger.secSamples, now - 60000);
@@ -3604,10 +3644,11 @@ function renderEfficiencyCalculator(view, isInst, pvOk, hShortLbl) {
 function renderEnergyAnalytics() {
   const view = getMergedEnergyView();
   const { inst, horizons, rates, series } = view;
-  const pvOk = (lastRenderedStatus && lastRenderedStatus.pv && typeof lastRenderedStatus.pv.ok === 'boolean')
-    ? lastRenderedStatus.pv.ok
+  const activeSt = lastSmoothedStatus || lastRenderedStatus;
+  const pvOk = (activeSt && activeSt.pv && typeof activeSt.pv.ok === 'boolean')
+    ? activeSt.pv.ok
     : !!(serverEnergyReport?.pvOk || serverEnergyReport?.source === 'INA219_0x41');
-  const isSim = lastRenderedStatus?.sourceMode === 'sim';
+  const isSim = activeSt?.sourceMode === 'sim';
   const dbNote = IS_LOCAL ? 'Riwayat tersimpan otomatis (Lokal)' : 'Riwayat tersimpan otomatis (Cloud 30 hari)';
   const srcMetaEl = document.getElementById('enSourceMeta');
   if (srcMetaEl) {
@@ -3617,7 +3658,7 @@ function renderEnergyAnalytics() {
     srcMetaEl.textContent = `${sensorSummary} · ${dbNote}`;
   }
 
-  renderWattMeterDisplays(lastRenderedStatus);
+  renderWattMeterDisplays(activeSt);
 
   // Projection Rate Ribbon (PV & Load per hour / day / week / month)
   setTxt('enRateHour', `${Number(rates.perHourWh || 0).toFixed(2)} Wh/jam`);
@@ -3641,8 +3682,8 @@ function renderEnergyAnalytics() {
   const sysEffPct = effDenom > 0 ? Math.min(100, (effNum / effDenom) * 100) : 0;
   setTxt('enSysEff', `${sysEffPct.toFixed(1)}%`);
   setTxt('enSysEffSub', isInst
-    ? `Terpakai ${usefulOutW.toFixed(2)} W · Hilang ${inst.wasteW.toFixed(2)} W`
-    : `Terpakai ${fmtEnergyVal(usefulOutWh)} · Hilang ${fmtEnergyVal(curH.wasteWh)}`);
+    ? `Manfaat ${usefulOutW.toFixed(2)} W (Panel+UPS) · Hilang ${inst.wasteW.toFixed(2)} W`
+    : `Manfaat ${fmtEnergyVal(usefulOutWh)} (Panel+UPS) · Hilang ${fmtEnergyVal(curH.wasteWh)}`);
 
   const hLabelMap = {
     '1s': 'Saat Ini (Live)',
@@ -3908,7 +3949,7 @@ wireCollapsibleAccordion('btnEnLedgerToggle', 'enLedgerBody');
         b.classList.toggle('active', isAct);
         b.setAttribute('aria-pressed', String(isAct));
       });
-      renderWattMeterDisplays(lastRenderedStatus || latestInaCardStatus || {});
+      renderWattMeterDisplays(lastSmoothedStatus || lastRenderedStatus || latestInaCardStatus || {});
     });
   });
 
@@ -3916,7 +3957,7 @@ wireCollapsibleAccordion('btnEnLedgerToggle', 'enLedgerBody');
     const curPos = WM_QUEUE_MODES.indexOf(activeWattMeterQueueMode);
     activeWattMeterQueueMode = WM_QUEUE_MODES[(curPos + 1) % WM_QUEUE_MODES.length];
     if (activeWattMeterQueueMode === 'auto') activeWattMeterQueueIdx = 0;
-    renderWattMeterDisplays(lastRenderedStatus || latestInaCardStatus || {});
+    renderWattMeterDisplays(lastSmoothedStatus || lastRenderedStatus || latestInaCardStatus || {});
   }
   document.querySelectorAll('[data-wmqueue-btn]').forEach((cell) => {
     cell.addEventListener('click', cycleWattMeterQueueMode);
@@ -3931,7 +3972,7 @@ wireCollapsibleAccordion('btnEnLedgerToggle', 'enLedgerBody');
     wmQueueTimerId = setInterval(() => {
       if (activeWattMeterQueueMode !== 'auto') return;
       activeWattMeterQueueIdx = (activeWattMeterQueueIdx + 1) % WM_QUEUE_ORDER.length;
-      renderWattMeterDisplays(lastRenderedStatus || latestInaCardStatus || {});
+      renderWattMeterDisplays(lastSmoothedStatus || lastRenderedStatus || latestInaCardStatus || {});
     }, 2500);
   }
 }

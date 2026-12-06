@@ -202,7 +202,9 @@ function createMockD1() {
               return { results };
             }
             const sorted = [...filtered].sort((a, b) => (/ORDER BY ts DESC/i.test(normalized) ? b.ts - a.ts : a.ts - b.ts));
-            return { results: sorted.slice(0, 240) };
+            const limMatch = normalized.match(/LIMIT\s+(\d+)/i);
+            const lim = limMatch ? Number(limMatch[1]) : 240;
+            return { results: sorted.slice(0, lim) };
           }
           throw new Error(`Unsupported mock D1 all SQL: ${normalized}`);
         }
@@ -317,4 +319,52 @@ test('Worker bootstraps brand-new D1 schema, ingests v0.7.1 UPS telemetry, logs 
   assert.equal(evData.events.length, 3);
   assert.equal(evData.events[0].detail, 'ups full');
   assert.equal(evData.events[2].detail.includes('FAILED'), true);
+});
+
+test('Worker sanitizes impossible I2C power glitches, compensates legacy SCC-drop SoC, and bucket-averages /api/history', async () => {
+  const db = createMockD1();
+  const env = makeEnv(db);
+
+  // 1. Ingest glitch row matching real id=1380 (load_ma=0, load_w=24.01) + legacy SCC drop (loadV=11.58 vs pvV=12.62 @ 340mA)
+  const glitchRes = await worker.fetch(new Request('https://example.workers.dev/api/ingest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Ingest-Key': 'test-ingest-key' },
+    body: JSON.stringify({
+      mqtt: { dev: 'rig1' },
+      l1: { raw: 500, mv: 380, pct: 95 },
+      l2: { raw: 490, mv: 370, pct: 96 },
+      srv: { deg: 90, mode: 'CLOCK', moves: 1 },
+      dec: 'HOLD',
+      ina: { busV: 11.58, ma: 0, w: 24.01, soc: 0, st: 'CRITICAL' },
+      pv: { ok: true, src: 'INA219_0x41', st: 'PRODUCING', busV: 12.62, ma: 340, w: 4.29 }
+    })
+  }), env);
+  assert.equal(glitchRes.status, 200);
+
+  const histOne = await (await worker.fetch(new Request('https://example.workers.dev/api/history?dev=rig1&range=24h'), env)).json();
+  assert.equal(histOne.total, 1);
+  assert.equal(histOne.points[0].loadW, 0, 'Impossible 24.01W @ 0mA must be recomputed to 0W');
+  assert.ok(histOne.points[0].soc >= 60 && histOne.points[0].soc <= 80, `Expected compensated SoC instead of 0%, got ${histOne.points[0].soc}`);
+  assert.equal(histOne.points[0].battSt, 'SOLAR_CHG');
+
+  // 2. Bucket averaging over >240 rows must smooth isolated spikes cleanly instead of single-point decimation
+  const tbl = db._tables.get('telemetry_history');
+  const now = Date.now();
+  for (let i = 0; i < 480; i++) {
+    tbl.rows.push({
+      id: tbl.rows.length + 1,
+      ts: now - (480 - i) * 60000,
+      dev: 'rig2',
+      l1_raw: 500, l1_pct: 90, l2_raw: 500, l2_pct: 90,
+      srv_deg: 90, delta: 0, rssi: -50, temp_c: 40, bo: 0, faults: '',
+      lux: 10000, wm2: 90, clr_wm2: 500, astro_el: 45, astro_az: 90, aoi_deg: 5, cos_eff: 99,
+      pv_ok: 1, pv_v: 13.0, pv_ma: 400, pv_w: i === 240 ? 20.0 : 5.0, pv_twh: 5.0,
+      load_v: 12.5, load_ma: 20, load_w: 0.25, load_twh: 0.5, net_wh: 4.5,
+      batt_soc: 80, batt_st: 'SOLAR_CHG', ups_hw: 0, ups_bat_v: 0, ups_pct: 100, ups_use_w: 0.85
+    });
+  }
+  const avgHist = await (await worker.fetch(new Request('https://example.workers.dev/api/history?dev=rig2&range=24h'), env)).json();
+  assert.equal(avgHist.points.length, 240);
+  const peakBucketPv = Math.max(...avgHist.points.map(p => p.pvW));
+  assert.ok(peakBucketPv <= 12.6, `Expected 2-sample bucket average (5+20)/2=12.5W rather than raw 20W spike, got ${peakBucketPv}`);
 });

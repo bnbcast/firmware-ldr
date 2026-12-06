@@ -54,7 +54,7 @@ async function verifyToken(env, token) {
   return safeEqual(sig, expected) ? { user, exp } : null;
 }
 
-let schemaReady = false;
+const schemaReadyDbs = new WeakSet();
 
 const EXTRA_COLUMNS = [
   ['lux', 'INTEGER DEFAULT 0'],
@@ -95,7 +95,7 @@ const EXTRA_COLUMNS = [
 ];
 
 async function ensureSchema(db) {
-  if (schemaReady || !db) return;
+  if (!db || schemaReadyDbs.has(db)) return;
   try {
     await db.prepare(
       `CREATE TABLE IF NOT EXISTS telemetry_history (
@@ -221,7 +221,7 @@ async function ensureSchema(db) {
         } catch {}
       }
     }
-    schemaReady = true;
+    schemaReadyDbs.add(db);
   } catch {
     // Allow retry on subsequent requests if D1 was transiently unavailable
   }
@@ -263,6 +263,68 @@ function safeNum(v, fb = 0) {
   return Number.isFinite(n) ? n : fb;
 }
 
+function clampVal(v, lo, hi) {
+  const n = safeNum(v, lo);
+  return Math.max(lo, Math.min(hi, n));
+}
+
+function vrlaSocFromV(v) {
+  if (v <= 11.60) return 0;
+  if (v >= 12.75) return 100;
+  if (v < 11.90) return ((v - 11.60) / 0.30) * 25;
+  if (v < 12.20) return 25 + ((v - 11.90) / 0.30) * 25;
+  if (v < 12.50) return 50 + ((v - 12.20) / 0.30) * 25;
+  return 75 + ((v - 12.50) / 0.25) * 25;
+}
+
+function sanitizeElectricalPower(vRaw, maRaw, wRaw, maxMa = 3500, maxW = 60) {
+  const v = clampVal(vRaw, 0, 32);
+  const ma = clampVal(maRaw, 0, maxMa);
+  const rawW = safeNum(wRaw, 0);
+  const expectedW = (v * ma) / 1000;
+  let w = clampVal(rawW, 0, maxW);
+  if ((ma < 5 && rawW > 0.5) || (v >= 1 && (rawW > maxW || Math.abs(rawW - expectedW) > Math.max(2.0, expectedW * 0.5)))) {
+    w = clampVal(expectedW, 0, maxW);
+  }
+  return {
+    v: Math.round(v * 100) / 100,
+    ma: Math.round(ma),
+    w: Math.round(w * 100) / 100
+  };
+}
+
+function computeCompensatedBatt(loadV, loadMa, pvOk, pvV, pvMa, fwEffV, fwSoc, rawSt) {
+  if (loadV < 5.0) {
+    return { effV: 0, soc: 0, battSt: rawSt || 'NO_12V' };
+  }
+  const hasFwEff = fwEffV >= 5.0 && fwEffV <= 15.0;
+  const sccDropV = (pvOk && pvV >= 12.0 && pvV <= 15.0) ? Math.max(0, pvV - loadV) : 0;
+  const sccDrop = pvOk && pvV >= 12.0 && pvV <= 15.0 && sccDropV >= 0.30 && Math.abs(loadMa) < 150;
+  let voc = fwEffV;
+  if (!hasFwEff) {
+    const irComp = (Math.abs(loadMa) / 1000) * 0.15;
+    const rawPvPol = (pvOk && pvMa >= 50) ? Math.min(0.32, (pvMa / 1000) * 0.40) : 0;
+    const netPvPol = Math.max(0, rawPvPol - sccDropV);
+    voc = loadV + irComp - netPvPol;
+    if (pvOk && pvV >= 12.0 && pvV <= 15.0 && pvMa >= 20 && Math.abs(loadMa) < 150) {
+      const vocFromPv = pvV - Math.min(0.45, 0.14 + (pvMa / 1000) * 0.45);
+      if (vocFromPv > voc) voc = vocFromPv;
+    }
+  }
+  const computedSoc = clampVal(Math.round(vrlaSocFromV(voc)), 0, 100);
+  const soc = (hasFwEff && Number.isFinite(Number(fwSoc))) ? clampVal(Math.round(Number(fwSoc)), 0, 100) : computedSoc;
+  const pvCharging = pvOk && pvV >= 12.25 && pvMa >= 25;
+  const effBus = sccDrop ? Math.max(loadV, pvV - 0.15) : loadV;
+  let battSt = rawSt || 'NORMAL';
+  if (effBus >= 13.10) battSt = 'CHARGING';
+  else if (effBus >= 12.80 && (!pvOk || pvCharging)) battSt = 'FLOAT';
+  else if (pvCharging && voc >= 11.95) battSt = 'SOLAR_CHG';
+  else if (voc >= 12.10) battSt = 'NORMAL';
+  else if (voc >= 11.70) battSt = 'LOW';
+  else battSt = 'CRITICAL';
+  return { effV: Math.round(voc * 100) / 100, soc, battSt };
+}
+
 const EMPTY_ENERGY = () => ({
   pvWh: 0, pvPotentialWh: 0, load12vWh: 0, servoWh: 0, idle12vWh: 0,
   esp32Wh: 0, sensorsWh: 0, upsOutWh: 0, trackerWh: 0, battInWh: 0, battOutWh: 0,
@@ -272,13 +334,18 @@ const EMPTY_ENERGY = () => ({
 
 function computePowerRates(row) {
   const r = row || {};
-  const pvW = Math.max(0, safeNum(r.pv_w ?? r.avg_pv_w, 0));
-  const load12vW = Math.max(0, safeNum(r.load_w ?? r.avg_load_w, 0));
+  const pvV = clampVal(safeNum(r.pv_v ?? r.avg_pv_v, 0), 0, 32);
+  const pvMa = clampVal(safeNum(r.pv_ma ?? r.avg_pv_ma, 0), 0, 3500);
+  const rawPvW = Math.max(0, safeNum(r.pv_w ?? r.avg_pv_w, 0));
+  const pvW = rawPvW > 60 ? clampVal((pvV * pvMa) / 1000, 0, 60) : rawPvW;
+  const loadV = Math.max(5, clampVal(safeNum(r.load_v ?? r.avg_load_v, 12.5), 0, 32));
+  const loadMaRaw = r.load_ma ?? r.avg_load_ma;
+  const rawLoadW = Math.max(0, safeNum(r.load_w ?? r.avg_load_w, 0));
+  const load12vW = (rawLoadW > 60 || (loadMaRaw !== undefined && safeNum(loadMaRaw, 0) < 5 && rawLoadW > 1.0))
+    ? clampVal((loadV * safeNum(loadMaRaw, 0)) / 1000, 0, 60)
+    : rawLoadW;
   const cosEff = Math.max(5, Math.min(100, safeNum(r.cos_eff ?? r.avg_cos, 100)));
   const pvOk = !!(r.pv_ok ?? r.max_pv_ok ?? 0);
-  const pvV = safeNum(r.pv_v ?? r.avg_pv_v, 0);
-  const pvMa = safeNum(r.pv_ma ?? r.avg_pv_ma, 0);
-  const loadV = Math.max(5, safeNum(r.load_v ?? r.avg_load_v, 12.5));
 
   const pvPotentialW = pvW > 0.02 ? (pvW / Math.max(0.25, cosEff / 100)) : 0;
   const lossAoiW = Math.max(0, pvPotentialW - pvW);
@@ -478,15 +545,18 @@ export default {
         const pvOk = j.pv?.ok ? 1 : 0;
         const pvSrc = String(j.pv?.src || (pvOk ? 'INA219_0x41' : 'EST_OPTIC')).slice(0, 20);
         const pvSt = String(j.pv?.st || 'DARK').slice(0, 20);
-        const pvV = clamp(safeNum(j.pv?.busV, 0), 0, 60);
-        const pvMa = clamp(safeNum(j.pv?.ma, 0), 0, 100000);
-        const pvW = clamp(safeNum(j.pv?.w ?? j.ina?.sunW, 0), 0, 6000);
+        const pvSan = sanitizeElectricalPower(j.pv?.busV, j.pv?.ma, j.pv?.w ?? j.ina?.sunW, 3500, 60);
+        const pvV = pvSan.v;
+        const pvMa = pvSan.ma;
+        const pvW = pvOk ? pvSan.w : clampVal(safeNum(j.pv?.w ?? j.ina?.sunW, 0), 0, 60);
         const pvTWh = Math.max(0, safeNum(j.pv?.tWh ?? j.ina?.sunWh, 0));
-        const loadV = clamp(safeNum(j.ina?.busV, 0), 0, 60);
-        const loadMa = clamp(safeNum(j.ina?.ma, 0), 0, 100000);
-        const loadW = clamp(safeNum(j.ina?.w, 0), 0, 6000);
+        const loadSan = sanitizeElectricalPower(j.ina?.busV, Math.abs(safeNum(j.ina?.ma, 0)), j.ina?.w, 3500, 60);
+        const loadV = loadSan.v;
+        const loadMa = loadSan.ma;
+        const loadW = loadSan.w;
         const loadTWh = Math.max(0, safeNum(j.ina?.tWh, 0));
         const netWh = safeNum(j.pv?.netWh, pvTWh - loadTWh);
+        const battComp = computeCompensatedBatt(loadV, loadMa, !!pvOk, pvV, pvMa, safeNum(j.ina?.effV, 0), j.ina?.soc, String(j.ina?.st || 'OFFLINE'));
 
         const upsHw = j.ups?.hw ? 1 : 0;
         const upsBatV = clamp(safeNum(j.ups?.batV, 0), 0, 10);
@@ -518,7 +588,7 @@ export default {
           Math.max(0, safeNum(j.srv?.moves, 0)),
           pvOk, pvSrc, pvSt, pvV, pvMa, pvW, pvTWh,
           loadV, loadMa, loadW, loadTWh, netWh,
-          clamp(safeNum(j.ina?.soc, 0), 0, 100), String(j.ina?.st || 'OFFLINE').slice(0, 16), Math.max(0, safeNum(j.ina?.mwhMv, 0)),
+          battComp.soc, String(battComp.battSt || 'OFFLINE').slice(0, 16), Math.max(0, safeNum(j.ina?.mwhMv, 0)),
           Math.max(0, safeNum(j.pwr?.sagMv, 0)), Math.max(0, safeNum(j.pwr?.emiSd, 0)),
           upsHw, upsBatV, upsVinV, upsChg, upsPct, upsMa, upsUseW, upsChgW, upsTodayWh, upsChgMin
         ).run();
@@ -582,14 +652,72 @@ export default {
          FROM telemetry_history WHERE dev = ? AND ts >= ? ORDER BY ts ASC LIMIT 3000`
       ).bind(dev, since).all();
 
-      const rows = results || [];
+      const rawRows = results || [];
+      // Sanitize glitch rows and apply cliff-free compensation on legacy SCC-drop rows
+      const rows = rawRows.map((r) => {
+        const pvS = sanitizeElectricalPower(r.pv_v, r.pv_ma, r.pv_w, 3500, 60);
+        const ldS = sanitizeElectricalPower(r.load_v, Math.abs(safeNum(r.load_ma, 0)), r.load_w, 3500, 60);
+        const hasLegacyDrop = !!r.pv_ok && pvS.v >= 12.0 && pvS.v <= 15.0 && (pvS.v - ldS.v) >= 0.30 && ldS.ma < 150;
+        const comp = hasLegacyDrop
+          ? computeCompensatedBatt(ldS.v, ldS.ma, true, pvS.v, pvS.ma, 0, r.batt_soc, r.batt_st)
+          : { effV: ldS.v, soc: clampVal(safeNum(r.batt_soc, 0), 0, 100), battSt: r.batt_st || 'OFFLINE' };
+        return {
+          ...r,
+          pv_v: pvS.v,
+          pv_ma: pvS.ma,
+          pv_w: r.pv_ok ? pvS.w : clampVal(safeNum(r.pv_w, 0), 0, 60),
+          load_v: ldS.v,
+          load_ma: ldS.ma,
+          load_w: ldS.w,
+          batt_soc: hasLegacyDrop ? Math.max(clampVal(safeNum(r.batt_soc, 0), 0, 100), comp.soc) : clampVal(safeNum(r.batt_soc, 0), 0, 100),
+          eff_load_v: comp.effV,
+          batt_st: comp.battSt
+        };
+      });
+
       const maxPts = 240;
       let points = rows;
       if (rows.length > maxPts) {
-        const step = rows.length / maxPts;
         points = [];
-        for (let i = 0; i < maxPts; i++) points.push(rows[Math.floor(i * step)]);
-        if (points[points.length - 1] !== rows[rows.length - 1]) points.push(rows[rows.length - 1]);
+        const avgKey = (slice, key, d = 2) => {
+          const val = slice.reduce((s, x) => s + safeNum(x[key], 0), 0) / slice.length;
+          const factor = 10 ** d;
+          return Math.round(val * factor) / factor;
+        };
+        for (let i = 0; i < maxPts; i++) {
+          const start = Math.floor((i * rows.length) / maxPts);
+          const end = Math.max(start + 1, Math.floor(((i + 1) * rows.length) / maxPts));
+          const sl = rows.slice(start, end);
+          const lastPt = sl[sl.length - 1];
+          points.push({
+            ...lastPt,
+            l1_pct: avgKey(sl, 'l1_pct', 0),
+            l2_pct: avgKey(sl, 'l2_pct', 0),
+            l1_raw: avgKey(sl, 'l1_raw', 0),
+            l2_raw: avgKey(sl, 'l2_raw', 0),
+            srv_deg: avgKey(sl, 'srv_deg', 0),
+            rssi: avgKey(sl, 'rssi', 0),
+            temp_c: avgKey(sl, 'temp_c', 1),
+            lux: avgKey(sl, 'lux', 0),
+            wm2: avgKey(sl, 'wm2', 1),
+            clr_wm2: avgKey(sl, 'clr_wm2', 1),
+            astro_el: avgKey(sl, 'astro_el', 1),
+            astro_az: avgKey(sl, 'astro_az', 1),
+            aoi_deg: avgKey(sl, 'aoi_deg', 1),
+            cos_eff: avgKey(sl, 'cos_eff', 1),
+            pv_v: avgKey(sl, 'pv_v', 2),
+            pv_ma: avgKey(sl, 'pv_ma', 0),
+            pv_w: avgKey(sl, 'pv_w', 2),
+            load_v: avgKey(sl, 'load_v', 2),
+            eff_load_v: avgKey(sl, 'eff_load_v', 2),
+            load_ma: avgKey(sl, 'load_ma', 0),
+            load_w: avgKey(sl, 'load_w', 2),
+            batt_soc: avgKey(sl, 'batt_soc', 0),
+            ups_bat_v: avgKey(sl, 'ups_bat_v', 2),
+            ups_pct: avgKey(sl, 'ups_pct', 0),
+            ups_use_w: avgKey(sl, 'ups_use_w', 2)
+          });
+        }
       }
 
       let sum1 = 0, sum2 = 0, sumCos = 0, maxTemp = 0, maxBo = 0, maxPvW = 0;
@@ -624,7 +752,7 @@ export default {
           lux: r.lux ?? 0, wm2: r.wm2 ?? 0, clrWm2: r.clr_wm2 ?? 0,
           el: r.astro_el ?? 0, az: r.astro_az ?? 90, aoi: r.aoi_deg ?? 0, cosEff: r.cos_eff ?? 100,
           pvOk: !!r.pv_ok, pvV: r.pv_v ?? 0, pvMa: r.pv_ma ?? 0, pvW: r.pv_w ?? 0, pvTWh: r.pv_twh ?? 0,
-          loadV: r.load_v ?? 0, loadMa: r.load_ma ?? 0, loadW: r.load_w ?? 0, loadTWh: r.load_twh ?? 0,
+          loadV: r.load_v ?? 0, effLoadV: r.eff_load_v ?? r.load_v ?? 0, loadMa: r.load_ma ?? 0, loadW: r.load_w ?? 0, loadTWh: r.load_twh ?? 0,
           netWh: r.net_wh ?? 0, soc: r.batt_soc ?? 0, battSt: r.batt_st || 'OFFLINE',
           upsHw: !!r.ups_hw, upsBatV: r.ups_bat_v ?? 0, upsPct: r.ups_pct ?? 100, upsUseW: r.ups_use_w ?? 0.85
         }))

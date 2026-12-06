@@ -2176,11 +2176,11 @@
   }
 
   /**
-   * Stabilized 12V VRLA (INCOE SA-20) battery estimation that smooths transient cloud/servo
-   * polarization swings, detects high SCC LOAD+ voltage drops relative to INA219 #2 PV+,
-   * and rate-limits displayed SoC steps so battery readings do not jump erratically.
+   * Stabilized 12V VRLA (INCOE SA-20) battery estimation that uses a continuous cliff-free
+   * OCV envelope across SCC LOAD+ drops, smooths transient cloud/servo polarization swings,
+   * and rate-limits SoC steps (+-1% per >=5s with voltage hysteresis) so readings never bounce.
    */
-  function computeStableBatteryView(status, prevState) {
+  function computeStableBatteryView(status, prevState, nowMsOpt) {
     const d = (status && typeof status === 'object') ? status : {};
     const ina = (d.ina && typeof d.ina === 'object') ? d.ina : {};
     const pv = (d.pv && typeof d.pv === 'object') ? d.pv : {};
@@ -2207,44 +2207,66 @@
     const pvBusV = Math.max(0, num(pv.busV, 0));
     const pvMa = Math.max(0, num(pv.ma, 0));
     const pvOk = !!(pv.ok && pvBusV >= 12.0);
-    const sccLoadDropV = pvOk ? Math.max(0, pvBusV - rawBusV) : 0;
+    const sccLoadDropV = (pvOk && pvBusV <= 15.0) ? Math.max(0, pvBusV - rawBusV) : 0;
     const sccDropSuspected = (typeof ina.sccDrop === 'boolean')
       ? ina.sccDrop
-      : (pvOk && sccLoadDropV >= 0.45 && Math.abs(loadMa) < 100);
+      : (pvOk && pvBusV <= 15.0 && sccLoadDropV >= 0.30 && Math.abs(loadMa) < 150);
 
     const fwEffV = num(ina.effV, 0);
     let vocInst;
     if (fwEffV >= 5.0 && fwEffV <= 15.0) {
       vocInst = fwEffV;
-    } else if (sccDropSuspected) {
-      vocInst = pvBusV - Math.min(0.35, (pvMa / 1000) * 0.45);
     } else {
       const irComp = (Math.abs(loadMa) / 1000) * 0.15;
-      const pvPol = (pvOk && pvMa >= 50) ? Math.min(0.32, (pvMa / 1000) * 0.40) : 0;
-      vocInst = rawBusV + irComp - pvPol;
+      const rawPvPol = (pvOk && pvMa >= 50) ? Math.min(0.32, (pvMa / 1000) * 0.40) : 0;
+      const netPvPol = Math.max(0, rawPvPol - sccLoadDropV);
+      const vocFromLoad = rawBusV + irComp - netPvPol;
+      vocInst = vocFromLoad;
+      if (pvOk && pvBusV <= 15.0 && pvMa >= 20 && Math.abs(loadMa) < 150) {
+        const vocFromPv = pvBusV - Math.min(0.45, 0.14 + (pvMa / 1000) * 0.45);
+        if (vocFromPv > vocInst) vocInst = vocFromPv;
+      }
     }
 
-    const nowMs = Date.now();
+    const nowMs = Number.isFinite(Number(nowMsOpt)) ? Number(nowMsOpt) : Date.now();
     const hasPrev = !!(prevState && Number.isFinite(prevState.emaV) && prevState.emaV >= 5.0);
     let emaV;
     if (!hasPrev) {
       emaV = vocInst;
     } else if (fwEffV >= 5.0 && fwEffV <= 15.0) {
-      emaV = prevState.emaV * 0.50 + vocInst * 0.50;
-    } else if (Math.abs(vocInst - prevState.emaV) <= 0.03) {
-      emaV = prevState.emaV * 0.96 + vocInst * 0.04;
+      emaV = prevState.emaV * 0.65 + vocInst * 0.35;
+    } else if (Math.abs(vocInst - prevState.emaV) <= 0.04) {
+      emaV = prevState.emaV * 0.97 + vocInst * 0.03;
     } else {
-      emaV = prevState.emaV * 0.88 + vocInst * 0.12;
+      emaV = prevState.emaV * 0.95 + vocInst * 0.05;
     }
 
     const targetSoc = Math.max(0, Math.min(100, Math.round(estimateVrlaSocExact(emaV))));
     let soc = targetSoc;
+    let lastSocStepTs = nowMs;
+    let socAnchorV = emaV;
     if (hasPrev && typeof prevState.soc === 'number') {
       const dtMs = Number.isFinite(prevState.lastTs) ? Math.max(0, nowMs - prevState.lastTs) : 1000;
-      const maxStep = dtMs > 30000 ? 15 : 2;
-      const diff = targetSoc - prevState.soc;
-      if (Math.abs(diff) > maxStep) {
-        soc = prevState.soc + Math.sign(diff) * maxStep;
+      const prevStepTs = Number.isFinite(prevState.lastSocStepTs) ? prevState.lastSocStepTs : prevState.lastTs;
+      const prevAnchorV = Number.isFinite(prevState.socAnchorV) ? prevState.socAnchorV : prevState.emaV;
+      if (dtMs > 30000) {
+        // Reconnect / long gap: allow catching up safely
+        const diff = targetSoc - prevState.soc;
+        soc = Math.abs(diff) > 15 ? (prevState.soc + Math.sign(diff) * 15) : targetSoc;
+        lastSocStepTs = nowMs;
+        socAnchorV = emaV;
+      } else {
+        const elapsedStepMs = Number.isFinite(prevStepTs) ? Math.max(0, nowMs - prevStepTs) : dtMs;
+        const diff = targetSoc - prevState.soc;
+        if (diff !== 0 && elapsedStepMs >= 5000 && (Math.abs(emaV - prevAnchorV) >= 0.015 || Math.abs(diff) >= 2)) {
+          soc = prevState.soc + Math.sign(diff);
+          lastSocStepTs = nowMs;
+          socAnchorV = emaV;
+        } else {
+          soc = prevState.soc;
+          lastSocStepTs = prevStepTs;
+          socAnchorV = prevAnchorV;
+        }
       }
     }
 
@@ -2290,7 +2312,7 @@
       isCharging,
       sccLoadDropV: Math.round(sccLoadDropV * 100) / 100,
       sccDropSuspected,
-      nextState: { emaV, soc, avgMaEma, lastTs: nowMs, state }
+      nextState: { emaV, soc, avgMaEma, lastTs: nowMs, lastSocStepTs, socAnchorV, state }
     };
   }
 
