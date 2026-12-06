@@ -191,9 +191,6 @@ export function getGoouuuPwrPinPos(pinName) {
 export function getUpsPadPos(padName) {
   const map = {
     'USBC_IN': [-0.068, 0.0046, 0.0],
-    '5V+':     [-0.043, 0.0022, -0.021],
-    '5V-':     [-0.043, 0.0022,  0.021],
-    'B+':      [-0.0410, 0.0026, 0.0135], // Exact domed silver positive (+) solder lug of 18650 holder!
     'UPS+':    [ 0.045, 0.0022, -0.020],
     'UPS-':    [ 0.045, 0.0022,  0.020],
     'BAT1':    [ 0.0,   UPS_GEO.cellYOffset, UPS_GEO.cellZOffsets[0]],
@@ -208,19 +205,6 @@ export function getUpsPadPos(padName) {
       BOARD_ORIGINS.ups.z + local[2]
     ]
   };
-}
-
-/**
- * Inline 1:1 voltage divider nodes (2x 10k ohm resistors each, no breadboard needed)
- * placed cleanly along the front deck edge between ESP32 and UPS QF-M6001-2 (Stage c6).
- */
-export function getUpsDividerPos(kind) {
-  const map = {
-    'BPLUS': [0.258, RIG_DIMS.deckY + 0.024, RIG_DIMS.deckZ + 0.062],
-    '5VIN':  [0.312, RIG_DIMS.deckY + 0.024, RIG_DIMS.deckZ + 0.062]
-  };
-  const world = map[kind] || map['BPLUS'];
-  return { world };
 }
 
 /**
@@ -294,7 +278,7 @@ export function getIna219ScrewPos(pinName) {
 }
 
 /**
- * INA219 #2 (0x41 · A0 bridged · Stage c8) high-side PV panel shunt sensor:
+ * INA219 #2 (0x41 · A0 bridged · Stage c7) high-side PV panel shunt sensor:
  * 6-pin front (+Z) header & 2-pin rear (-Z) blue screw terminal block.
  */
 export function getIna219PvPinPos(index) {
@@ -339,7 +323,7 @@ export function getTinyRtcPinPos(index) {
 }
 
 /**
- * Tiny RTC DS1307 soldered onto the brown phenolic perfboard in Stage c7
+ * Tiny RTC DS1307 soldered onto the brown phenolic perfboard in Stage c6
  * alongside INA219 and XL4015 (while ESP32 & UPS stay in their own separate places).
  */
 export function getTinyRtcPerfPinPos(index) {
@@ -390,7 +374,7 @@ export function getXl4015PinPos(pinName) {
 }
 
 /**
- * Red XL4015 #2 CC/CV 5A Buck Converter (Stage c8 · 12V -> 5.0V ±0.15V Off-Grid UPS Charger):
+ * Red XL4015 #2 CC/CV 5A Buck Converter (Stage c7 · PV Voltage Clamp):
  * Identical footprint to XL4015 #1, mounted cleanly between ESP32 and UPS QF-M6001-2.
  */
 export function getXl4015_2PinPos(pinName) {
@@ -456,10 +440,6 @@ export const ACTIVE_DUPONT_PLUGS = {
     { side: 'front', index: 5, row: 'S', label: 'GPIO35 (LDR2 AO)', wireColor: 0xa855f7, minStage: 1 },
     { side: 'front', index: 5, row: 'V', label: '3.3V (LDR2 VCC)',  wireColor: 0xef4444, minStage: 1 },
     { side: 'front', index: 5, row: 'G', label: 'GND (LDR2 GND)',   wireColor: 0x1e2229, minStage: 1 },
-    { side: 'front', index: 6, row: 'S', label: 'GPIO32 (UPS B+ ÷2)', wireColor: 0x38bdf8, minStage: 6 },
-    { side: 'front', index: 6, row: 'G', label: 'GND (R2 10kΩ B+)',   wireColor: 0x1e2229, minStage: 6 },
-    { side: 'front', index: 7, row: 'S', label: 'GPIO33 (UPS 5V IN ÷2)', wireColor: 0x10b981, minStage: 6 },
-    { side: 'front', index: 7, row: 'G', label: 'GND (R4 10kΩ 5V IN)',   wireColor: 0x1e2229, minStage: 6 },
     { side: 'front', index: 0, row: 'G', label: 'ESP32 GND → Common GND', wireColor: 0x1e2229, minStage: 2 },
     // Rear (-Z): Tiny RTC I2C (SCL 22, SDA 21, 3.3V, GND) & Servo PWM (GPIO18)
     { side: 'rear',  index: 2, row: 'S', label: 'GPIO22 (RTC SCL)', wireColor: 0x0ea5e9, minStage: 1 },
@@ -472,12 +452,12 @@ export const ACTIVE_DUPONT_PLUGS = {
     { pinName: 'D22', label: 'D22 (INA219 #1 & #2 SCL)', minStage: 3 },
     { pinName: 'D21', label: 'D21 (INA219 #1 & #2 SDA)', minStage: 3 },
     { pinName: 'VCC', label: 'VCC 3.3V (INA219 #1 VCC)', minStage: 3 },
-    { pinName: 'GND', label: 'GND (INA219 #2 PV GND)', minStage: 8 }
+    { pinName: 'GND', label: 'GND (INA219 #2 PV GND)', minStage: 7 }
   ],
   goouuuPwr: [
     { pinName: '5V',  label: '5V ← UPS+ (QF-M6001-2 5V)', minStage: 4 },
     { pinName: 'GND', label: 'GND ← UPS− (QF-M6001-2)', minStage: 4 },
-    { pinName: '3V',  label: '3.3V → INA219 #2 (0x41) VCC', minStage: 8 }
+    { pinName: '3V',  label: '3.3V → INA219 #2 (0x41) VCC', minStage: 7 }
   ],
   breadboard: [
     { slot: 0, label: 'Common GND ← XL4015 OUT−', minStage: 2 },
@@ -492,10 +472,10 @@ export const ACTIVE_DUPONT_PLUGS = {
     { index: 3, label: 'SDA → ESP32 GPIO21 (D21)', minStage: 3 }
   ],
   ina219Pv: [
-    { index: 0, label: 'VCC → ESP32 3.3V (Header 3V)', minStage: 8 },
-    { index: 1, label: 'GND → ESP32 Aux GND (Common)', minStage: 8 },
-    { index: 2, label: 'SCL → ESP32 GPIO22 (D22)', minStage: 8 },
-    { index: 3, label: 'SDA → ESP32 GPIO21 (D21 · 0x41)', minStage: 8 }
+    { index: 0, label: 'VCC → ESP32 3.3V (Header 3V)', minStage: 7 },
+    { index: 1, label: 'GND → ESP32 Aux GND (Common)', minStage: 7 },
+    { index: 2, label: 'SCL → ESP32 GPIO22 (D22)', minStage: 7 },
+    { index: 3, label: 'SDA → ESP32 GPIO21 (D21 · 0x41)', minStage: 7 }
   ],
   rtc: [
     { index: 2, label: 'SCL → ESP32 GPIO22', minStage: 1 },
@@ -586,13 +566,6 @@ export const WIRE_NET_META = {
     summary: 'Adaptor USB-C 5V masuk ke UPS QF-M6001-2 (isi 2×18650 paralel 4.2V), lalu UPS+ melewati Switch I/O (aman diputus saat flash USB) menuju GOOUUU V4 5V & UPS− ke GND.',
     pins: 'USB-C 5V IN → QF-M6001-2 → UPS+ → Switch 5V (I/O) → GOOUUU 5V · UPS− → GND'
   },
-  ups_sense: {
-    label: 'Sensor UPS (4× 10kΩ → GPIO32/33)',
-    colorHex: '#38bdf8',
-    preset: 'ups',
-    summary: '2 pembagi tegangan 1:1 inline (masing-masing 2× resistor 10kΩ, tanpa breadboard) dari UPS B+ ke GPIO32 (baca % 18650 real 1.5–2.1V) dan dari UPS 5V+ IN ke GPIO33 (deteksi CHARGING ~2.5V).',
-    pins: 'UPS B+ → 2×10kΩ → GPIO32 & GND P32  |  UPS 5V+ IN → 2×10kΩ → GPIO33 & GND P33'
-  },
   pv_ina2: {
     label: 'INA219 #2 PV (0x41 · A0 Disolder)',
     colorHex: '#f59e0b',
@@ -637,7 +610,7 @@ export function getWireNetMetaForStage(netKey, stage = FULL_BUILD_STAGE) {
       pins: 'Tiny RTC SDA/SCL/VCC/GND → ESP32 GPIO21 / GPIO22 / 3.3V / GND'
     };
   }
-  if (netKey === 'i2c' && s >= 8) {
+  if (netKey === 'i2c' && s >= 7) {
     return {
       ...base,
       label: 'Bus I2C (RTC + INA #1 0x40 + INA #2 0x41)',
@@ -645,7 +618,7 @@ export function getWireNetMetaForStage(netKey, stage = FULL_BUILD_STAGE) {
       pins: 'RTC (0x68) + INA #1 (0x40) + INA #2 (0x41) → ESP32 GPIO21 / GPIO22 / 3.3V'
     };
   }
-  if (netKey === 'pv' && s >= 8) {
+  if (netKey === 'pv' && s >= 7) {
     return {
       ...base,
       label: 'Panel → Watt → XL4015 #2 (17V) → INA219 #2 → SCC',
@@ -675,10 +648,6 @@ export function buildAllStageWireSpecs() {
   const esp35S = getGoouuuPinPos('front', 5, 'S').world;
   const esp35V = getGoouuuPinPos('front', 5, 'V').world;
   const esp35G = getGoouuuPinPos('front', 5, 'G').world;
-  const esp32S = getGoouuuPinPos('front', 6, 'S').world;
-  const esp32G = getGoouuuPinPos('front', 6, 'G').world;
-  const esp33S = getGoouuuPinPos('front', 7, 'S').world;
-  const esp33G = getGoouuuPinPos('front', 7, 'G').world;
   const espGndBb = getGoouuuPinPos('front', 0, 'G').world;
 
   const esp22S = getGoouuuPinPos('rear', 2, 'S').world;
@@ -696,13 +665,8 @@ export function buildAllStageWireSpecs() {
   const espPwrGnd = getGoouuuPwrPinPos('GND').world;
 
   const upsUsbIn = getUpsPadPos('USBC_IN').world;
-  const ups5vIn  = getUpsPadPos('5V+').world;
-  const ups5vNeg = getUpsPadPos('5V-').world;
-  const upsBPlus = getUpsPadPos('B+').world;
   const upsOutP  = getUpsPadPos('UPS+').world;
   const upsOutN  = getUpsPadPos('UPS-').world;
-  const divBPlus = getUpsDividerPos('BPLUS').world;
-  const div5vIn  = getUpsDividerPos('5VIN').world;
   const swUpsIn  = getUpsSwitchPinPos('IN').world;
   const swUpsOut = getUpsSwitchPinPos('OUT').world;
 
@@ -816,7 +780,7 @@ export function buildAllStageWireSpecs() {
     },
     {
       id: 'pv-watt-scc-pos',
-      maxStage: 7,
+      maxStage: 6,
       fromPin: 'Watt Meter LOAD+',
       toPin: 'SCC PV+',
       fromPinId: 'watt-load-p',
@@ -839,13 +803,13 @@ export function buildAllStageWireSpecs() {
     },
     {
       id: 'pv-watt-xl2-pos',
-      minStage: 8,
+      minStage: 7,
       fromPin: 'Watt Meter LOAD+',
       toPin: 'XL4015 #2 IN+ (PV ~25V)',
       fromPinId: 'watt-load-p',
       toPinId: 'xl2-in-p',
       voltage: '18–25V DC (Panel Voc)',
-      description: 'Tahap c8: output positif LOAD+ Watt Meter (~18–25V panel surya) masuk ke XL4015 #2 IN+ (max 36V) agar tegangan berlebih ditahan sebelum masuk INA219 #2.',
+      description: 'Tahap c7: output positif LOAD+ Watt Meter (~18–25V panel surya) masuk ke XL4015 #2 IN+ (max 36V) agar tegangan berlebih ditahan sebelum masuk INA219 #2.',
       category: 'pv',
       nets: ['pv', 'xl2_pv'],
       radius: 0.0038,
@@ -863,13 +827,13 @@ export function buildAllStageWireSpecs() {
     },
     {
       id: 'pv-watt-xl2-neg',
-      minStage: 8,
+      minStage: 7,
       fromPin: 'Watt Meter LOAD−',
       toPin: 'XL4015 #2 IN− (PV−)',
       fromPinId: 'watt-load-n',
       toPinId: 'xl2-in-n',
       voltage: '0V PV (Terisolasi)',
-      description: 'Tahap c8: output negatif LOAD− Watt Meter masuk ke XL4015 #2 IN− (TETAP TERISOLASI — JANGAN disambung ke Common GND ESP32!).',
+      description: 'Tahap c7: output negatif LOAD− Watt Meter masuk ke XL4015 #2 IN− (TETAP TERISOLASI — JANGAN disambung ke Common GND ESP32!).',
       category: 'pv',
       nets: ['pv', 'xl2_pv'],
       radius: 0.0036,
@@ -887,13 +851,13 @@ export function buildAllStageWireSpecs() {
     },
     {
       id: 'pv-xl2-ina2-pos',
-      minStage: 8,
+      minStage: 7,
       fromPin: 'XL4015 #2 OUT+ (~17.0V)',
       toPin: 'INA219 #2 (0x41) VIN+',
       fromPinId: 'xl2-out-p',
       toPinId: 'ina2-vin-p-term',
       voltage: '17.0V ±0.5V DC (Aman <26V)',
-      description: 'Tahap c8: keluaran XL4015 #2 OUT+ yang sudah ditahan aman di ~17.0V (±0.5V) masuk ke terminal sekrup VIN+ INA219 #2 (0x41) untuk ukur daya surya real tanpa risiko jebol 26V.',
+      description: 'Tahap c7: keluaran XL4015 #2 OUT+ yang sudah ditahan aman di ~17.0V (±0.5V) masuk ke terminal sekrup VIN+ INA219 #2 (0x41) untuk ukur daya surya real tanpa risiko jebol 26V.',
       category: 'pv',
       nets: ['pv', 'xl2_pv', 'pv_ina2'],
       radius: 0.0036,
@@ -911,13 +875,13 @@ export function buildAllStageWireSpecs() {
     },
     {
       id: 'pv-ina2-scc-pos',
-      minStage: 8,
+      minStage: 7,
       fromPin: 'INA219 #2 (0x41) VIN−',
       toPin: 'SCC PV+',
       fromPinId: 'ina2-vin-n-term',
       toPinId: 'scc-pv-p',
       voltage: '17.0V ±0.5V DC (PV Shunt Out)',
-      description: 'Tahap c8: keluaran shunt VIN− INA219 #2 (0x41) masuk ke terminal PV+ Solar Charge Controller (cukup >15V agar SCC tetap mengecas aki 12V hingga penuh 14.4V).',
+      description: 'Tahap c7: keluaran shunt VIN− INA219 #2 (0x41) masuk ke terminal PV+ Solar Charge Controller (cukup >15V agar SCC tetap mengecas aki 12V hingga penuh 14.4V).',
       category: 'pv',
       nets: ['pv', 'pv_ina2'],
       radius: 0.0038,
@@ -934,13 +898,13 @@ export function buildAllStageWireSpecs() {
     },
     {
       id: 'pv-xl2-scc-neg',
-      minStage: 8,
+      minStage: 7,
       fromPin: 'XL4015 #2 OUT− (PV−)',
       toPin: 'SCC PV−',
       fromPinId: 'xl2-out-n',
       toPinId: 'scc-pv-n',
       voltage: '0V PV (Terisolasi)',
-      description: 'Tahap c8: jalur balik PV negatif dari XL4015 #2 OUT− langsung menuju SCC PV− (TETAP TERISOLASI — JANGAN disambung ke Common GND ESP32!).',
+      description: 'Tahap c7: jalur balik PV negatif dari XL4015 #2 OUT− langsung menuju SCC PV− (TETAP TERISOLASI — JANGAN disambung ke Common GND ESP32!).',
       category: 'pv',
       nets: ['pv', 'xl2_pv'],
       radius: 0.0036,
@@ -959,7 +923,7 @@ export function buildAllStageWireSpecs() {
     },
     {
       id: 'pv-watt-scc-neg',
-      maxStage: 7,
+      maxStage: 6,
       fromPin: 'Watt Meter LOAD−',
       toPin: 'SCC PV−',
       fromPinId: 'watt-load-n',
@@ -1343,7 +1307,7 @@ export function buildAllStageWireSpecs() {
     {
       id: 'i2c-sda-21',
       minStage: 1,
-      maxStage: 6,
+      maxStage: 5,
       fromPin: 'ESP32 GPIO21 (SDA)',
       toPin: 'Tiny RTC SDA',
       fromPinId: 'esp-21',
@@ -1367,7 +1331,7 @@ export function buildAllStageWireSpecs() {
     {
       id: 'i2c-scl-22',
       minStage: 1,
-      maxStage: 6,
+      maxStage: 5,
       fromPin: 'ESP32 GPIO22 (SCL)',
       toPin: 'Tiny RTC SCL',
       fromPinId: 'esp-22',
@@ -1391,7 +1355,7 @@ export function buildAllStageWireSpecs() {
     {
       id: 'i2c-rtc-vcc',
       minStage: 1,
-      maxStage: 6,
+      maxStage: 5,
       fromPin: 'ESP32 3.3V (P21)',
       toPin: 'Tiny RTC VCC',
       fromPinId: 'esp-v33-rtc',
@@ -1415,7 +1379,7 @@ export function buildAllStageWireSpecs() {
     {
       id: 'i2c-rtc-gnd',
       minStage: 1,
-      maxStage: 6,
+      maxStage: 5,
       fromPin: 'ESP32 GND (P21)',
       toPin: 'Tiny RTC GND',
       fromPinId: 'esp-gnd-rtc',
@@ -1436,16 +1400,16 @@ export function buildAllStageWireSpecs() {
         rtcGnd
       ]
     },
-    // Stage c7: Tiny RTC soldered onto the brown phenolic perfboard (left-center deck), wired cleanly back to ESP32
+    // Stage c6: Tiny RTC soldered onto the brown phenolic perfboard (left-center deck), wired cleanly back to ESP32
     {
       id: 'i2c-sda-21-c7',
-      minStage: 7,
+      minStage: 6,
       fromPin: 'ESP32 GPIO21 (SDA)',
       toPin: 'Tiny RTC SDA (PCB Solder)',
       fromPinId: 'esp-21',
       toPinId: 'rtc-sda',
       voltage: '3.3V I2C',
-      description: 'Tahap c7: jalur SDA dari GPIO21 ESP32 menuju Tiny RTC yang disolder rapi di papan PCB bolong.',
+      description: 'Tahap c6: jalur SDA dari GPIO21 ESP32 menuju Tiny RTC yang disolder rapi di papan PCB bolong.',
       category: 'i2c',
       radius: 0.0019,
       baseColor: 0x10b981,
@@ -1462,13 +1426,13 @@ export function buildAllStageWireSpecs() {
     },
     {
       id: 'i2c-scl-22-c7',
-      minStage: 7,
+      minStage: 6,
       fromPin: 'ESP32 GPIO22 (SCL)',
       toPin: 'Tiny RTC SCL (PCB Solder)',
       fromPinId: 'esp-22',
       toPinId: 'rtc-scl',
       voltage: '3.3V I2C',
-      description: 'Tahap c7: jalur SCL dari GPIO22 ESP32 menuju Tiny RTC yang disolder rapi di papan PCB bolong.',
+      description: 'Tahap c6: jalur SCL dari GPIO22 ESP32 menuju Tiny RTC yang disolder rapi di papan PCB bolong.',
       category: 'i2c',
       radius: 0.0019,
       baseColor: 0x0ea5e9,
@@ -1485,13 +1449,13 @@ export function buildAllStageWireSpecs() {
     },
     {
       id: 'i2c-rtc-vcc-c7',
-      minStage: 7,
+      minStage: 6,
       fromPin: 'ESP32 3.3V (P21)',
       toPin: 'Tiny RTC VCC (PCB Solder)',
       fromPinId: 'esp-v33-rtc',
       toPinId: 'rtc-vcc',
       voltage: '3.3V DC',
-      description: 'Tahap c7: suplai 3.3V dari ESP32 menuju pin VCC Tiny RTC di papan PCB bolong.',
+      description: 'Tahap c6: suplai 3.3V dari ESP32 menuju pin VCC Tiny RTC di papan PCB bolong.',
       category: 'i2c',
       radius: 0.0018,
       baseColor: 0xdc2626,
@@ -1508,13 +1472,13 @@ export function buildAllStageWireSpecs() {
     },
     {
       id: 'i2c-rtc-gnd-c7',
-      minStage: 7,
+      minStage: 6,
       fromPin: 'ESP32 GND (P21)',
       toPin: 'Tiny RTC GND (PCB Solder)',
       fromPinId: 'esp-gnd-rtc',
       toPinId: 'rtc-gnd',
       voltage: '0V GND',
-      description: 'Tahap c7: jalur GND dari ESP32 menuju pin GND Tiny RTC di papan PCB bolong.',
+      description: 'Tahap c6: jalur GND dari ESP32 menuju pin GND Tiny RTC di papan PCB bolong.',
       category: 'i2c',
       radius: 0.0018,
       baseColor: 0x1e2229,
@@ -1778,146 +1742,16 @@ export function buildAllStageWireSpecs() {
       ]
     },
 
-    // --- J. STAGE c6: UPS BATTERY % (B+ -> 2x10k -> GPIO32) & CHARGING DETECT (5V+ IN -> 2x10k -> GPIO33) ---
-    {
-      id: 'ups-bplus-div',
-      minStage: 6,
-      fromPin: 'UPS B+ (18650 3.0–4.2V)',
-      toPin: 'Divider R1/R2 10kΩ (B+)',
-      fromPinId: 'ups-bat-plus',
-      toPinId: 'ups-div-bplus',
-      voltage: '3.0–4.2V Li-Ion (In R1)',
-      description: 'Kabel dari pad B+ baterai 18650 (paralel 1S2P) masuk ke kaki atas resistor R1 (10kΩ) untuk menurunkan tegangan jadi setengahnya (1.5–2.1V) sebelum ke GPIO32.',
-      category: 'ups_sense',
-      radius: 0.0018,
-      baseColor: 0x0284c7,
-      highlightHex: 0x38bdf8,
-      points: [
-        upsBPlus,
-        [upsBPlus[0] - 0.004, upsBPlus[1] + 0.012, upsBPlus[2] + 0.014],
-        [0.370, 0.648, 0.176],
-        [0.310, 0.642, 0.180],
-        [divBPlus[0] + 0.012, divBPlus[1] + 0.004, divBPlus[2]],
-        divBPlus
-      ]
-    },
-    {
-      id: 'div-bplus-g32',
-      minStage: 6,
-      fromPin: 'Divider R1/R2 10kΩ (Mid B+)',
-      toPin: 'ESP32 GPIO32 (S)',
-      fromPinId: 'ups-div-bplus',
-      toPinId: 'esp-32',
-      voltage: '1.5–2.1V ADC (Aman)',
-      description: 'Titik tengah antara R1 (10kΩ) dan R2 (10kΩ) menuju GPIO32 ESP32 untuk membaca % baterai pack 2×18650 secara real.',
-      category: 'ups_sense',
-      radius: 0.0018,
-      baseColor: 0x38bdf8,
-      highlightHex: 0x7dd3fc,
-      points: [
-        divBPlus,
-        [divBPlus[0] - 0.012, divBPlus[1] + 0.006, divBPlus[2]],
-        [0.165, 0.645, 0.176],
-        lift(esp32S, 0.014, 0.008),
-        esp32S
-      ]
-    },
-    {
-      id: 'div-bplus-gnd',
-      minStage: 6,
-      fromPin: 'Divider R2 10kΩ (GND B+)',
-      toPin: 'ESP32 GND (P32)',
-      fromPinId: 'ups-div-bplus',
-      toPinId: 'esp-gnd-32',
-      voltage: '0V GND (R2 10kΩ)',
-      description: 'Kaki bawah resistor R2 (10kΩ) pembagi B+ langsung ke pin G (GND) persis di sebelah GPIO32 pada board ungu ESP32 (tanpa breadboard).',
-      category: 'ups_sense',
-      radius: 0.0016,
-      baseColor: 0x262a33,
-      highlightHex: 0x94a3b8,
-      points: [
-        divBPlus,
-        [divBPlus[0] - 0.010, divBPlus[1] + 0.002, divBPlus[2] - 0.008],
-        [0.165, 0.639, 0.165],
-        lift(esp32G, 0.012, 0.005),
-        esp32G
-      ]
-    },
-    {
-      id: 'ups-5vin-div',
-      minStage: 6,
-      fromPin: 'UPS Pad 5V+ (USB-C IN)',
-      toPin: 'Divider R3/R4 10kΩ (5V IN)',
-      fromPinId: 'ups-in-5vp',
-      toPinId: 'ups-div-5vin',
-      voltage: '5.0V USB-C Charger In',
-      description: 'Kabel dari pad solder 5V+ (paralel input USB-C charger UPS) masuk ke kaki atas resistor R3 (10kΩ) untuk deteksi otomatis status CHARGING.',
-      category: 'ups_sense',
-      radius: 0.0018,
-      baseColor: 0xd97706,
-      highlightHex: 0xfbbf24,
-      points: [
-        ups5vIn,
-        [ups5vIn[0] - 0.004, ups5vIn[1] + 0.014, ups5vIn[2] + 0.010],
-        [0.376, 0.652, 0.145],
-        [0.348, 0.646, 0.175],
-        [div5vIn[0] + 0.012, div5vIn[1] + 0.004, div5vIn[2]],
-        div5vIn
-      ]
-    },
-    {
-      id: 'div-5vin-g33',
-      minStage: 6,
-      fromPin: 'Divider R3/R4 10kΩ (Mid 5V IN)',
-      toPin: 'ESP32 GPIO33 (S)',
-      fromPinId: 'ups-div-5vin',
-      toPinId: 'esp-33',
-      voltage: '~2.5V saat Cas / 0V',
-      description: 'Titik tengah antara R3 (10kΩ) dan R4 (10kΩ) menuju GPIO33 ESP32: terbaca ~2.5V (HIGH) saat kabel cas USB SCC dicolok, dan 0V (LOW) saat dicabut.',
-      category: 'ups_sense',
-      radius: 0.0018,
-      baseColor: 0x10b981,
-      highlightHex: 0x34d399,
-      points: [
-        div5vIn,
-        [div5vIn[0] - 0.012, div5vIn[1] + 0.010, div5vIn[2] + 0.006],
-        [0.180, 0.651, 0.182],
-        lift(esp33S, 0.017, 0.009),
-        esp33S
-      ]
-    },
-    {
-      id: 'div-5vin-gnd',
-      minStage: 6,
-      fromPin: 'Divider R4 10kΩ (GND 5V IN)',
-      toPin: 'ESP32 GND (P33)',
-      fromPinId: 'ups-div-5vin',
-      toPinId: 'esp-gnd-33',
-      voltage: '0V GND (R4 10kΩ)',
-      description: 'Kaki bawah resistor R4 (10kΩ) pembagi 5V IN langsung ke pin G (GND) persis di sebelah GPIO33 pada board ungu ESP32 (tanpa breadboard).',
-      category: 'ups_sense',
-      radius: 0.0016,
-      baseColor: 0x262a33,
-      highlightHex: 0x94a3b8,
-      points: [
-        div5vIn,
-        [div5vIn[0] - 0.010, div5vIn[1] + 0.004, div5vIn[2] - 0.006],
-        [0.180, 0.642, 0.168],
-        lift(esp33G, 0.014, 0.006),
-        esp33G
-      ]
-    },
-
-    // --- K. STAGE c8: INA219 #2 (0x41 PV) LOGIC/I2C & XL4015 #2 (12V -> 5.0V OFF-GRID UPS CHARGER) ---
+    // --- K. STAGE c7: INA219 #2 (0x41 PV) LOGIC/I2C ---
     {
       id: 'ina2-vcc-3v3',
-      minStage: 8,
+      minStage: 7,
       fromPin: 'ESP32 3.3V (Header 3V)',
       toPin: 'INA219 #2 (0x41) VCC',
       fromPinId: 'esp-pwr-3v',
       toPinId: 'ina2-vcc',
       voltage: '3.3V DC',
-      description: 'Tahap c8: suplai chip 3.3V dari header 3V GOOUUU V4 menuju pin VCC INA219 #2 (0x41 PV).',
+      description: 'Tahap c7: suplai chip 3.3V dari header 3V GOOUUU V4 menuju pin VCC INA219 #2 (0x41 PV).',
       category: 'pv_ina2',
       nets: ['pv_ina2', 'i2c'],
       radius: 0.0018,
@@ -1935,13 +1769,13 @@ export function buildAllStageWireSpecs() {
     },
     {
       id: 'ina2-gnd-esp',
-      minStage: 8,
+      minStage: 7,
       fromPin: 'ESP32 Aux GND',
       toPin: 'INA219 #2 (0x41) GND',
       fromPinId: 'esp-aux-gnd',
       toPinId: 'ina2-gnd',
       voltage: '0V Common GND',
-      description: 'Tahap c8: jalur GND INA219 #2 (0x41) menuju pin Aux GND ESP32 (sudah satu referensi Common GND dengan Aki/SCC BAT−/LOAD−).',
+      description: 'Tahap c7: jalur GND INA219 #2 (0x41) menuju pin Aux GND ESP32 (sudah satu referensi Common GND dengan Aki/SCC BAT−/LOAD−).',
       category: 'pv_ina2',
       nets: ['pv_ina2', 'gnd'],
       radius: 0.0018,
@@ -1959,13 +1793,13 @@ export function buildAllStageWireSpecs() {
     },
     {
       id: 'ina2-scl-22',
-      minStage: 8,
+      minStage: 7,
       fromPin: 'ESP32 GPIO22 (D22 Aux)',
       toPin: 'INA219 #2 (0x41) SCL',
       fromPinId: 'esp-aux-d22',
       toPinId: 'ina2-scl',
       voltage: '3.3V I2C (0x41)',
-      description: 'Tahap c8: jalur clock I2C SCL dari GPIO22 (D22) paralel ke INA219 #2 (alamat 0x41 karena pad A0 disolder).',
+      description: 'Tahap c7: jalur clock I2C SCL dari GPIO22 (D22) paralel ke INA219 #2 (alamat 0x41 karena pad A0 disolder).',
       category: 'pv_ina2',
       nets: ['pv_ina2', 'i2c'],
       radius: 0.0018,
@@ -1983,13 +1817,13 @@ export function buildAllStageWireSpecs() {
     },
     {
       id: 'ina2-sda-21',
-      minStage: 8,
+      minStage: 7,
       fromPin: 'ESP32 GPIO21 (D21 Aux)',
       toPin: 'INA219 #2 (0x41) SDA',
       fromPinId: 'esp-aux-d21',
       toPinId: 'ina2-sda',
       voltage: '3.3V I2C (0x41)',
-      description: 'Tahap c8: jalur data I2C SDA dari GPIO21 (D21) paralel ke INA219 #2 (alamat 0x41 dengan pad A0 disolder, bebas konflik dengan 0x40 & 0x68).',
+      description: 'Tahap c7: jalur data I2C SDA dari GPIO21 (D21) paralel ke INA219 #2 (alamat 0x41 dengan pad A0 disolder, bebas konflik dengan 0x40 & 0x68).',
       category: 'pv_ina2',
       nets: ['pv_ina2', 'i2c'],
       radius: 0.0018,
@@ -2023,15 +1857,15 @@ export function resolvePinForStage(basePin, stage = FULL_BUILD_STAGE) {
 
   let out = { ...basePin, stageVisible: true };
 
-  // Stage c7+ perfboard relocation for Tiny RTC & Common GND solder bus
-  if (s >= 7) {
+  // Stage c6+ perfboard relocation for Tiny RTC & Common GND solder bus
+  if (s >= 6) {
     switch (basePin.id) {
       case 'rtc-sq':  out = { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(0).world }; break;
       case 'rtc-ds':  out = { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(1).world }; break;
-      case 'rtc-scl': out = { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(2).world, wireIds: ['i2c-scl-22-c7'], detail: 'Tahap c7+: Tiny RTC disolder di papan PCB bolong, jalur SCL terhubung ke GPIO22 ESP32.' }; break;
-      case 'rtc-sda': out = { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(3).world, wireIds: ['i2c-sda-21-c7'], detail: 'Tahap c7+: Tiny RTC disolder di papan PCB bolong, jalur SDA terhubung ke GPIO21 ESP32.' }; break;
-      case 'rtc-vcc': out = { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(4).world, wireIds: ['i2c-rtc-vcc-c7'], detail: 'Tahap c7+: Tiny RTC disolder di papan PCB bolong, menerima 3.3V dari ESP32.' }; break;
-      case 'rtc-gnd': out = { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(5).world, wireIds: ['i2c-rtc-gnd-c7'], detail: 'Tahap c7+: Tiny RTC disolder di papan PCB bolong, terhubung ke GND ESP32.' }; break;
+      case 'rtc-scl': out = { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(2).world, wireIds: ['i2c-scl-22-c7'], detail: 'Tahap c6+: Tiny RTC disolder di papan PCB bolong, jalur SCL terhubung ke GPIO22 ESP32.' }; break;
+      case 'rtc-sda': out = { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(3).world, wireIds: ['i2c-sda-21-c7'], detail: 'Tahap c6+: Tiny RTC disolder di papan PCB bolong, jalur SDA terhubung ke GPIO21 ESP32.' }; break;
+      case 'rtc-vcc': out = { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(4).world, wireIds: ['i2c-rtc-vcc-c7'], detail: 'Tahap c6+: Tiny RTC disolder di papan PCB bolong, menerima 3.3V dari ESP32.' }; break;
+      case 'rtc-gnd': out = { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(5).world, wireIds: ['i2c-rtc-gnd-c7'], detail: 'Tahap c6+: Tiny RTC disolder di papan PCB bolong, terhubung ke GND ESP32.' }; break;
       case 'rtc-bat': out = { ...out, board: 'Tiny RTC (PCB Solder)', pos: getTinyRtcPerfPinPos(6).world }; break;
       case 'esp-22':      out = { ...out, wireIds: ['i2c-scl-22-c7'], connectedTo: ['Tiny RTC SCL (PCB Solder)'] }; break;
       case 'esp-21':      out = { ...out, wireIds: ['i2c-sda-21-c7'], connectedTo: ['Tiny RTC SDA (PCB Solder)'] }; break;
@@ -2041,18 +1875,18 @@ export function resolvePinForStage(basePin, stage = FULL_BUILD_STAGE) {
       case 'bb-gnd-srv':
       case 'bb-gnd-esp':
       case 'bb-gnd-ina':
-        out = { ...out, board: 'PCB Matriks (Rel Common GND)', detail: 'Tahap c7+: disolder permanen ke rel timah Common GND di papan PCB bolong (pengganti breadboard).' };
+        out = { ...out, board: 'PCB Matriks (Rel Common GND)', detail: 'Tahap c6+: disolder permanen ke rel timah Common GND di papan PCB bolong (pengganti breadboard).' };
         break;
       default:
         break;
     }
   }
 
-  if (s >= 8) {
+  if (s >= 7) {
     return out;
   }
 
-  // Stage c1..c7 overrides (before c8 XL4015 #2 PV Clamp & INA219 #2 PV)
+  // Stage c1..c6 overrides (before c7 XL4015 #2 PV Clamp & INA219 #2 PV)
   switch (basePin.id) {
     case 'watt-load-p':
       return { ...out, status: 'AKTIF', wireIds: ['pv-watt-scc-pos'], connectedTo: ['SCC PV+'], detail: 'Nyambung ke terminal PV+ Charge Controller.' };
@@ -2063,12 +1897,7 @@ export function resolvePinForStage(basePin, stage = FULL_BUILD_STAGE) {
     case 'scc-pv-n':
       return { ...out, status: 'AKTIF', wireIds: ['pv-watt-scc-neg'], connectedTo: ['Watt Meter LOAD−'], detail: 'Nyambung dari LOAD− Watt Meter.' };
     case 'esp-pwr-3v':
-      return { ...out, status: 'KOSONG', wireIds: [], connectedTo: ['Kosong (dipakai INA219 #2 0x41 di Tahap c8)'], detail: 'Pin 3.3V cadangan pada header power GOOUUU V4.' };
-    case 'ups-in-5vp':
-      if (s < 6) {
-        return { ...out, status: 'KOSONG', wireIds: [], connectedTo: ['Paralel dengan USB-C 5V IN (dipakai di Tahap c6)'], detail: 'Pad solder alternatif input 5V+ (paralel dengan port USB Type-C di sisi kiri PCB QF-M6001-2; disambung ke divider 10kΩ → GPIO33 di Tahap c6).' };
-      }
-      return out;
+      return { ...out, status: 'KOSONG', wireIds: [], connectedTo: ['Kosong (dipakai INA219 #2 0x41 di Tahap c7)'], detail: 'Pin 3.3V cadangan pada header power GOOUUU V4.' };
     case 'esp-aux-d22':
       if (s < 3) {
         return { ...out, status: 'KOSONG', wireIds: [], connectedTo: ['Kosong (INA219 belum dipasang · Tahap c3)'], detail: 'Header ekspansi I2C/3.3V untuk modul INA219 pada Tahap c3.' };
@@ -2088,12 +1917,12 @@ export function resolvePinForStage(basePin, stage = FULL_BUILD_STAGE) {
       if (s < 3) {
         return { ...out, status: 'KOSONG', wireIds: [], connectedTo: ['Kosong (INA219 belum dipasang · Tahap c3)'], detail: 'Pin aux GND cadangan pada header belakang GOOUUU V4 (INA219 dipasang di Tahap c3).' };
       }
-      return { ...out, status: 'KOSONG', wireIds: [], connectedTo: ['Kosong (INA219 #1 GND terhubung ke Common GND; dipakai INA219 #2 di c8)'], detail: 'Pin aux GND cadangan pada header belakang GOOUUU V4.' };
+      return { ...out, status: 'KOSONG', wireIds: [], connectedTo: ['Kosong (INA219 #1 GND terhubung ke Common GND; dipakai INA219 #2 di c7)'], detail: 'Pin aux GND cadangan pada header belakang GOOUUU V4.' };
     default:
       break;
   }
 
-  if (s >= 6) {
+  if (s >= 5) {
     return out;
   }
 
@@ -2245,34 +2074,6 @@ export function buildClickablePinRegistry(stage = FULL_BUILD_STAGE) {
       detail: 'Nyambung langsung ke pin GND LDR 2 (Barat).'
     },
     {
-      id: 'esp-32', board: 'ESP32', pinName: 'GPIO32 (UPS B+ ÷2)', minStage: 6,
-      pos: getGoouuuPinPos('front', 6, 'S').world, color: '#38bdf8', status: 'AKTIF',
-      voltage: '1.5–2.1V Analog (÷2)', wireIds: ['div-bplus-g32'],
-      connectedTo: ['Divider R1/R2 10kΩ (dari UPS B+)'],
-      detail: 'Membaca tegangan setengah dari pack 2×18650 (3.0–4.2V → 1.5–2.1V) lewat 2× resistor 10kΩ untuk % baterai UPS real.'
-    },
-    {
-      id: 'esp-gnd-32', board: 'ESP32', pinName: 'GND (P32 · R2 10kΩ)', minStage: 6,
-      pos: getGoouuuPinPos('front', 6, 'G').world, color: '#94a3b8', status: 'AKTIF',
-      voltage: '0V GND', wireIds: ['div-bplus-gnd'],
-      connectedTo: ['Kaki bawah R2 10kΩ (Divider B+)'],
-      detail: 'Pin GND tepat di sebelah GPIO32 — menjadi referensi kaki bawah resistor R2 (10kΩ) tanpa butuh breadboard.'
-    },
-    {
-      id: 'esp-33', board: 'ESP32', pinName: 'GPIO33 (UPS 5V IN ÷2)', minStage: 6,
-      pos: getGoouuuPinPos('front', 7, 'S').world, color: '#10b981', status: 'AKTIF',
-      voltage: '~2.5V Cas / 0V', wireIds: ['div-5vin-g33'],
-      connectedTo: ['Divider R3/R4 10kΩ (dari UPS 5V+ IN)'],
-      detail: 'Mendeteksi kabel cas USB-C 5V masuk ke UPS (~2.5V saat sedang cas, 0V saat tidak dicas) lewat 2× resistor 10kΩ.'
-    },
-    {
-      id: 'esp-gnd-33', board: 'ESP32', pinName: 'GND (P33 · R4 10kΩ)', minStage: 6,
-      pos: getGoouuuPinPos('front', 7, 'G').world, color: '#94a3b8', status: 'AKTIF',
-      voltage: '0V GND', wireIds: ['div-5vin-gnd'],
-      connectedTo: ['Kaki bawah R4 10kΩ (Divider 5V IN)'],
-      detail: 'Pin GND tepat di sebelah GPIO33 — menjadi referensi kaki bawah resistor R4 (10kΩ) tanpa butuh breadboard.'
-    },
-    {
       id: 'esp-gnd-bb', board: 'ESP32', pinName: 'GND (Common)',
       pos: getGoouuuPinPos('front', 0, 'G').world, color: '#00d4ff', status: 'AKTIF',
       voltage: '0V Common GND', wireIds: ['gnd-esp-bb', 'gnd-xl-bb', 'gnd-servo-bb', 'ina-gnd-bb'],
@@ -2305,7 +2106,7 @@ export function buildClickablePinRegistry(stage = FULL_BUILD_STAGE) {
       pos: getGoouuuAuxPinPos('GND').world, color: '#00d4ff', status: 'AKTIF',
       voltage: '0V Common GND', wireIds: ['ina2-gnd-esp'],
       connectedTo: ['INA219 #2 (0x41 PV) GND'],
-      detail: 'Tahap c8: pin aux GND menyambungkan referensi GND INA219 #2 (0x41 PV) ke Common GND sistem.'
+      detail: 'Tahap c7: pin aux GND menyambungkan referensi GND INA219 #2 (0x41 PV) ke Common GND sistem.'
     },
     {
       id: 'esp-22', board: 'ESP32', pinName: 'GPIO22 (SCL)',
@@ -2382,7 +2183,7 @@ export function buildClickablePinRegistry(stage = FULL_BUILD_STAGE) {
       pos: getGoouuuPwrPinPos('3V').world, color: '#ef4444', status: 'AKTIF',
       voltage: '3.3V DC', wireIds: ['ina2-vcc-3v3'],
       connectedTo: ['INA219 #2 (0x41 PV) VCC'],
-      detail: 'Tahap c8: pin header 3.3V GOOUUU V4 menyuplai chip INA219 #2 (0x41 PV) secara bersih.'
+      detail: 'Tahap c7: pin header 3.3V GOOUUU V4 menyuplai chip INA219 #2 (0x41 PV) secara bersih.'
     },
     {
       id: 'esp-pwr-gnd', board: 'GOOUUU V4 (Power)', pinName: 'Pin GND (dari UPS−)',
@@ -2412,42 +2213,7 @@ export function buildClickablePinRegistry(stage = FULL_BUILD_STAGE) {
       pos: getUpsPadPos('USBC_IN').world, color: '#38bdf8', status: 'AKTIF',
       voltage: '5V USB-C Input', wireIds: ['usb-ups-5v-in'],
       connectedTo: ['Adaptor / Charger USB-C 5V'],
-      detail: 'Input USB Type-C 5V pada modul UPS QF-M6001-2 untuk mengisi 2 baterai 18650 paralel (4.2V) sekaligus menyuplai konverter boost 5V (tetap dipakai di c4–c8).'
-    },
-    {
-      id: 'ups-in-5vp', board: 'UPS QF-M6001-2', pinName: 'Pad Solder 5V+ (USB-C IN)', minStage: 4,
-      pos: getUpsPadPos('5V+').world, color: '#d97706', status: 'AKTIF',
-      voltage: '5.0V USB-C Charger In', wireIds: ['ups-5vin-div'],
-      connectedTo: ['Divider R3/R4 10kΩ → ESP32 GPIO33'],
-      detail: 'Pad input 5V+ (paralel USB-C charger): disambung ke divider 2×10kΩ → GPIO33 agar ESP32 tahu otomatis kapan UPS sedang dicas.'
-    },
-    {
-      id: 'ups-bat-plus', board: 'UPS QF-M6001-2', pinName: 'Pad B+ (Pack 2×18650)', minStage: 6,
-      pos: getUpsPadPos('B+').world, color: '#0284c7', status: 'AKTIF',
-      voltage: '3.0–4.2V Li-Ion (1S2P)', wireIds: ['ups-bplus-div'],
-      connectedTo: ['Divider R1/R2 10kΩ → ESP32 GPIO32'],
-      detail: 'Kutub positif B+ gabungan 2 baterai 18650 paralel: masuk ke divider 2×10kΩ (turun jadi 1.5–2.1V) → GPIO32 untuk baca % baterai real.'
-    },
-    {
-      id: 'ups-div-bplus', board: 'Divider 10kΩ #1 (B+)', pinName: 'R1 + R2 (2× 10kΩ Inline)', minStage: 6,
-      pos: getUpsDividerPos('BPLUS').world, color: '#38bdf8', status: 'AKTIF',
-      voltage: '4.2V → 2.1V (÷2 · 5kΩ)', wireIds: ['ups-bplus-div', 'div-bplus-g32', 'div-bplus-gnd'],
-      connectedTo: ['UPS B+', 'ESP32 GPIO32', 'ESP32 GND (P32)'],
-      detail: 'Pembagi tegangan 1:1 inline (2× resistor 10kΩ Cokelat-Hitam-Oranye-Emas): membagi 3.0–4.2V menjadi 1.5–2.1V aman untuk ADC ESP32.'
-    },
-    {
-      id: 'ups-div-5vin', board: 'Divider 10kΩ #2 (5V IN)', pinName: 'R3 + R4 (2× 10kΩ Inline)', minStage: 6,
-      pos: getUpsDividerPos('5VIN').world, color: '#10b981', status: 'AKTIF',
-      voltage: '5.0V → 2.5V (÷2 · Cas)', wireIds: ['ups-5vin-div', 'div-5vin-g33', 'div-5vin-gnd'],
-      connectedTo: ['UPS 5V+ IN', 'ESP32 GPIO33', 'ESP32 GND (P33)'],
-      detail: 'Pembagi tegangan 1:1 inline (2× resistor 10kΩ Cokelat-Hitam-Oranye-Emas): membagi 5.0V charger USB-C menjadi ~2.5V aman untuk deteksi CHARGING di GPIO33.'
-    },
-    {
-      id: 'ups-in-5vn', board: 'UPS QF-M6001-2', pinName: 'Pad Solder 5V− (Opsional)', minStage: 4,
-      pos: getUpsPadPos('5V-').world, color: '#94a3b8', status: 'KOSONG',
-      voltage: 'Paralel USB-C GND', wireIds: [],
-      connectedTo: ['Paralel dengan USB-C GND'],
-      detail: 'Pad solder negatif input 5V− di pojok kiri bawah PCB QF-M6001-2 (cadangan paralel port USB-C).'
+      detail: 'Input USB Type-C 5V pada modul UPS QF-M6001-2 untuk mengisi 2 baterai 18650 paralel (4.2V) sekaligus menyuplai konverter boost 5V (tetap dipakai di c4–c7).'
     },
     {
       id: 'ups-out-p', board: 'UPS QF-M6001-2', pinName: 'UPS+ (Output 5V)', minStage: 4,
@@ -2566,58 +2332,58 @@ export function buildClickablePinRegistry(stage = FULL_BUILD_STAGE) {
       detail: 'Pin header VIN+ paralel secara internal dengan terminal sekrup biru VIN+; jalur arus utama memakai terminal sekrup.'
     },
 
-    // --- INA219 #2 (0x41 · A0 Disolder · Stage c8 High-Side PV Panel Shunt Sensor) ---
+    // --- INA219 #2 (0x41 · A0 Disolder · Stage c7 High-Side PV Panel Shunt Sensor) ---
     {
-      id: 'ina2-vin-p-term', board: 'INA219 #2 PV (0x41)', pinName: 'VIN+ (Sekrup PV In)', minStage: 8,
+      id: 'ina2-vin-p-term', board: 'INA219 #2 PV (0x41)', pinName: 'VIN+ (Sekrup PV In)', minStage: 7,
       pos: getIna219PvScrewPos('VIN+').world, color: '#ec4899', status: 'AKTIF',
       voltage: '17.0V ±0.5V DC (dari XL4015 #2)', wireIds: ['pv-xl2-ina2-pos'],
       connectedTo: ['XL4015 #2 OUT+ (~17.0V)'],
       detail: 'Terminal sekrup sisi tinggi VIN+ INA219 #2 menerima tegangan PV yang sudah distabilkan oleh XL4015 #2 (~17.0V aman jauh di bawah batas 26V INA219).'
     },
     {
-      id: 'ina2-vin-n-term', board: 'INA219 #2 PV (0x41)', pinName: 'VIN− (Sekrup PV Out)', minStage: 8,
+      id: 'ina2-vin-n-term', board: 'INA219 #2 PV (0x41)', pinName: 'VIN− (Sekrup PV Out)', minStage: 7,
       pos: getIna219PvScrewPos('VIN-').world, color: '#fbbf24', status: 'AKTIF',
       voltage: '17.0V ±0.5V DC (PV Shunt Out)', wireIds: ['pv-ina2-scc-pos'],
       connectedTo: ['SCC PV+'],
       detail: 'Terminal sekrup VIN− keluar dari shunt R100 menuju terminal PV+ Solar Charge Controller. Kabel PV− JANGAN disambung ke GND ESP32!'
     },
     {
-      id: 'ina2-vcc', board: 'INA219 #2 PV (0x41)', pinName: 'VCC (3.3V)', minStage: 8,
+      id: 'ina2-vcc', board: 'INA219 #2 PV (0x41)', pinName: 'VCC (3.3V)', minStage: 7,
       pos: getIna219PvPinPos(0).world, color: '#ef4444', status: 'AKTIF',
       voltage: '3.3V DC', wireIds: ['ina2-vcc-3v3'],
       connectedTo: ['ESP32 3.3V (Header 3V)'],
       detail: 'Suplai chip INA219 #2 (0x41) dari pin 3V GOOUUU V4 (terpisah dari tegangan bus 12–21V PV pada VIN+/VIN−).'
     },
     {
-      id: 'ina2-gnd', board: 'INA219 #2 PV (0x41)', pinName: 'GND (Common)', minStage: 8,
+      id: 'ina2-gnd', board: 'INA219 #2 PV (0x41)', pinName: 'GND (Common)', minStage: 7,
       pos: getIna219PvPinPos(1).world, color: '#00d4ff', status: 'AKTIF',
       voltage: '0V Common GND', wireIds: ['ina2-gnd-esp'],
       connectedTo: ['ESP32 Aux GND'],
       detail: 'Terhubung ke Aux GND ESP32 (Common GND sistem) sebagai referensi ukur tegangan bus PV 0–26V.'
     },
     {
-      id: 'ina2-scl', board: 'INA219 #2 PV (0x41)', pinName: 'SCL (I2C · 0x41)', minStage: 8,
+      id: 'ina2-scl', board: 'INA219 #2 PV (0x41)', pinName: 'SCL (I2C · 0x41)', minStage: 7,
       pos: getIna219PvPinPos(2).world, color: '#06b6d4', status: 'AKTIF',
       voltage: '3.3V I2C', wireIds: ['ina2-scl-22'],
       connectedTo: ['ESP32 GPIO22 (D22 Aux)'],
       detail: 'Jalur clock I2C paralel ke GPIO22 (D22) ESP32.'
     },
     {
-      id: 'ina2-sda', board: 'INA219 #2 PV (0x41)', pinName: 'SDA (I2C · 0x41)', minStage: 8,
+      id: 'ina2-sda', board: 'INA219 #2 PV (0x41)', pinName: 'SDA (I2C · 0x41)', minStage: 7,
       pos: getIna219PvPinPos(3).world, color: '#10b981', status: 'AKTIF',
       voltage: '3.3V I2C', wireIds: ['ina2-sda-21'],
       connectedTo: ['ESP32 GPIO21 (D21 Aux)'],
       detail: 'Jalur data I2C paralel ke GPIO21 (D21) ESP32. WAJIB solder pad A0 di PCB INA219 #2 agar alamatnya 0x41!'
     },
     {
-      id: 'ina2-vin-n-hdr', board: 'INA219 #2 PV (0x41)', pinName: 'VIN− (Pin Header)', minStage: 8,
+      id: 'ina2-vin-n-hdr', board: 'INA219 #2 PV (0x41)', pinName: 'VIN− (Pin Header)', minStage: 7,
       pos: getIna219PvPinPos(4).world, color: '#eab308', status: 'KOSONG',
       voltage: 'Paralel Sekrup VIN−', wireIds: [],
       connectedTo: ['Kosong (jalur PV lewat terminal sekrup VIN−)'],
       detail: 'Pin header VIN− paralel internal dengan sekrup VIN−; arus panel surya wajib lewat terminal sekrup biru.'
     },
     {
-      id: 'ina2-vin-p-hdr', board: 'INA219 #2 PV (0x41)', pinName: 'VIN+ (Pin Header)', minStage: 8,
+      id: 'ina2-vin-p-hdr', board: 'INA219 #2 PV (0x41)', pinName: 'VIN+ (Pin Header)', minStage: 7,
       pos: getIna219PvPinPos(5).world, color: '#eab308', status: 'KOSONG',
       voltage: 'Paralel Sekrup VIN+', wireIds: [],
       connectedTo: ['Kosong (jalur PV lewat terminal sekrup VIN+)'],
@@ -2654,30 +2420,30 @@ export function buildClickablePinRegistry(stage = FULL_BUILD_STAGE) {
       detail: 'Nyambung ke Common GND (satu jalur dengan Servo, ESP32, & INA219).'
     },
 
-    // --- Red XL4015 #2 CC/CV 5A Screw Terminals (Stage c8 · PV Voltage Clamp 25V -> 17.0V ±0.5V) ---
+    // --- Red XL4015 #2 CC/CV 5A Screw Terminals (Stage c7 · PV Voltage Clamp 25V -> 17.0V ±0.5V) ---
     {
-      id: 'xl2-in-p', board: 'XL4015 #2 (Clamp PV 17V)', pinName: 'IN+ (PV ~25V)', minStage: 8,
+      id: 'xl2-in-p', board: 'XL4015 #2 (Clamp PV 17V)', pinName: 'IN+ (PV ~25V)', minStage: 7,
       pos: getXl4015_2PinPos('IN+').world, color: '#dc2626', status: 'AKTIF',
       voltage: '18–25V DC (Max 36V)', wireIds: ['pv-watt-xl2-pos'],
       connectedTo: ['Watt Meter LOAD+'],
       detail: 'Menerima tegangan Panel Surya (~18–25V Voc) dari Watt Meter LOAD+. Rating input XL4015 sampai 36V sehingga aman melindungi INA219 #2 (max 26V).'
     },
     {
-      id: 'xl2-in-n', board: 'XL4015 #2 (Clamp PV 17V)', pinName: 'IN− (PV−)', minStage: 8,
+      id: 'xl2-in-n', board: 'XL4015 #2 (Clamp PV 17V)', pinName: 'IN− (PV−)', minStage: 7,
       pos: getXl4015_2PinPos('IN-').world, color: '#94a3b8', status: 'AKTIF',
       voltage: '0V PV (Terisolasi)', wireIds: ['pv-watt-xl2-neg'],
       connectedTo: ['Watt Meter LOAD−'],
       detail: 'Menerima jalur balik PV− dari Watt Meter LOAD−. TETAP TERISOLASI — JANGAN sambung ke Common GND ESP32!'
     },
     {
-      id: 'xl2-out-p', board: 'XL4015 #2 (Clamp PV 17V)', pinName: 'OUT+ (~17.0V ±0.5V)', minStage: 8,
+      id: 'xl2-out-p', board: 'XL4015 #2 (Clamp PV 17V)', pinName: 'OUT+ (~17.0V ±0.5V)', minStage: 7,
       pos: getXl4015_2PinPos('OUT+').world, color: '#ec4899', status: 'AKTIF',
       voltage: '17.0V ±0.5V DC', wireIds: ['pv-xl2-ina2-pos'],
       connectedTo: ['INA219 #2 (0x41) VIN+'],
       detail: 'WAJIB atur trimpot ke ~17.0V (±0.5V, aman 16.0–18.0V) via multimeter SEBELUM disambung ke INA219 #2! Jangan set 6.5V atau 12.6V karena SCC butuh >15V untuk cas aki 12V sampai 14.4V!'
     },
     {
-      id: 'xl2-out-n', board: 'XL4015 #2 (Clamp PV 17V)', pinName: 'OUT− (PV−)', minStage: 8,
+      id: 'xl2-out-n', board: 'XL4015 #2 (Clamp PV 17V)', pinName: 'OUT− (PV−)', minStage: 7,
       pos: getXl4015_2PinPos('OUT-').world, color: '#64748b', status: 'AKTIF',
       voltage: '0V PV (Terisolasi)', wireIds: ['pv-xl2-scc-neg'],
       connectedTo: ['SCC PV−'],
@@ -2793,13 +2559,13 @@ export function buildClickablePinRegistry(stage = FULL_BUILD_STAGE) {
       id: 'scc-pv-p', board: 'Charge Controller', pinName: '+PV',
       pos: getSccTerminalPos(0).world, color: '#ff3b30', status: 'AKTIF',
       voltage: '17.0V ±0.5V DC', wireIds: ['pv-ina2-scc-pos'],
-      connectedTo: ['INA219 #2 (0x41) VIN−'], detail: 'Tahap c8: menerima jalur positif PV (~17.0V dari XL4015 #2) via keluaran shunt INA219 #2 (0x41).'
+      connectedTo: ['INA219 #2 (0x41) VIN−'], detail: 'Tahap c7: menerima jalur positif PV (~17.0V dari XL4015 #2) via keluaran shunt INA219 #2 (0x41).'
     },
     {
       id: 'scc-pv-n', board: 'Charge Controller', pinName: '−PV',
       pos: getSccTerminalPos(1).world, color: '#94a3b8', status: 'AKTIF',
       voltage: '0V PV (Terisolasi)', wireIds: ['pv-xl2-scc-neg'],
-      connectedTo: ['XL4015 #2 OUT−'], detail: 'Tahap c8: menerima jalur balik PV− dari XL4015 #2 OUT− (jangan sambung ke GND ESP32!).'
+      connectedTo: ['XL4015 #2 OUT−'], detail: 'Tahap c7: menerima jalur balik PV− dari XL4015 #2 OUT− (jangan sambung ke GND ESP32!).'
     },
     {
       id: 'scc-bat-p', board: 'Charge Controller', pinName: '+BAT',
@@ -2843,13 +2609,13 @@ export function buildClickablePinRegistry(stage = FULL_BUILD_STAGE) {
       id: 'watt-load-p', board: 'Watt Meter', pinName: 'LOAD+',
       pos: getWattMeterPinPos('LOAD+').world, color: '#dc2626', status: 'AKTIF',
       voltage: '18–25V DC (PV Voc)', wireIds: ['pv-watt-xl2-pos'],
-      connectedTo: ['XL4015 #2 IN+ (Max 36V)'], detail: 'Tahap c8: masuk dulu ke XL4015 #2 IN+ untuk menahan tegangan PV ~25V menjadi ~17.0V aman sebelum masuk INA219 #2.'
+      connectedTo: ['XL4015 #2 IN+ (Max 36V)'], detail: 'Tahap c7: masuk dulu ke XL4015 #2 IN+ untuk menahan tegangan PV ~25V menjadi ~17.0V aman sebelum masuk INA219 #2.'
     },
     {
       id: 'watt-load-n', board: 'Watt Meter', pinName: 'LOAD−',
       pos: getWattMeterPinPos('LOAD-').world, color: '#94a3b8', status: 'AKTIF',
       voltage: '0V PV', wireIds: ['pv-watt-xl2-neg'],
-      connectedTo: ['XL4015 #2 IN− (PV−)'], detail: 'Tahap c8: masuk ke XL4015 #2 IN− (tetap terisolasi dari Common GND ESP32!).'
+      connectedTo: ['XL4015 #2 IN− (PV−)'], detail: 'Tahap c7: masuk ke XL4015 #2 IN− (tetap terisolasi dari Common GND ESP32!).'
     },
 
     // --- Servo MG996R 3-Pin Connector ---
@@ -2869,7 +2635,7 @@ export function buildClickablePinRegistry(stage = FULL_BUILD_STAGE) {
       id: 'servo-gnd', board: 'Servo MG996R', pinName: 'Cokelat (GND)',
       pos: SERVO_PLUG_PINS.GND, color: '#00d4ff', status: 'AKTIF',
       voltage: '0V Common GND', wireIds: ['gnd-servo-bb'],
-      connectedTo: ['Common GND (Breadboard c2–c6 / PCB Solder c7–c8)'], detail: 'Nyambung ke Common GND (Breadboard c2–c6 / PCB Solder c7–c8) bersama XL4015 #1 OUT− & ESP32.'
+      connectedTo: ['Common GND (Breadboard c2–c5 / PCB Solder c6–c7)'], detail: 'Nyambung ke Common GND (Breadboard c2–c5 / PCB Solder c6–c7) bersama XL4015 #1 OUT− & ESP32.'
     },
 
     // --- Battery Clips ---
@@ -2899,7 +2665,7 @@ export function buildMacroPinCallouts(stage = FULL_BUILD_STAGE) {
   const pAux22 = getGoouuuAuxPinPos('D22').world;
   const p18 = getGoouuuPinPos('rear', 8, 'S').world;
   const pBb = getBreadboardGndPinPos(1).world;
-  const pRtc = s >= 7 ? getTinyRtcPerfPinPos(3).world : getTinyRtcPinPos(3).world;
+  const pRtc = s >= 6 ? getTinyRtcPerfPinPos(3).world : getTinyRtcPinPos(3).world;
   const pInaVin = getIna219ScrewPos('VIN+').world;
   const pInaHdr = getIna219PinPos(2).world;
   const pIna2Vin = getIna219PvScrewPos('VIN+').world;
@@ -2924,7 +2690,7 @@ export function buildMacroPinCallouts(stage = FULL_BUILD_STAGE) {
     { id: 'pin-esp-5v',  minStage: 4, label: s === 4 ? '5V & GND ← UPS+ / UPS− (Langsung)' : '5V & GND ← UPS QF-M6001-2', pos: [pEsp5v[0] - 0.004, pEsp5v[1] + 0.014, pEsp5v[2] + 0.015], color: '#22c55e', group: 'esp' },
     { id: 'pin-ports',   minStage: 1, label: 'Port: DC6.5-16V · Micro-USB · USB5V Type-C', pos: [BOARD_ORIGINS.esp.x + 0.072, BOARD_ORIGINS.esp.y + 0.018, BOARD_ORIGINS.esp.z - 0.008], color: '#38bdf8', group: 'esp' },
     { id: 'pin-i2c',     minStage: 1, label: 'Tiny RTC → ESP32 (21 · 22 · 3.3V · GND)', pos: [p22[0] - 0.008, p22[1] + 0.018, p22[2] - 0.008], color: '#2ecc71', group: 'esp' },
-    { id: 'pin-aux-i2c', minStage: 3, label: s >= 8 ? 'Aux I2C: D22 · D21 · VCC · GND (INA #1 & #2)' : 'Aux INA219: D22 · D21 · VCC 3.3V', pos: [pAux22[0] + 0.006, pAux22[1] + 0.020, pAux22[2] - 0.014], color: '#06b6d4', group: 'esp' },
+    { id: 'pin-aux-i2c', minStage: 3, label: s >= 7 ? 'Aux I2C: D22 · D21 · VCC · GND (INA #1 & #2)' : 'Aux INA219: D22 · D21 · VCC 3.3V', pos: [pAux22[0] + 0.006, pAux22[1] + 0.020, pAux22[2] - 0.014], color: '#06b6d4', group: 'esp' },
     { id: 'pin-18',      minStage: 2, label: 'GPIO18 → Servo Oranye (PWM)',         pos: [p18[0] + 0.026, p18[1] + 0.028, p18[2] - 0.006], color: '#ff9f0a', group: 'esp' },
     { id: 'pin-rtc-i2c', minStage: 1, label: 'Tiny RTC: SCL·SDA·VCC·GND',           pos: [pRtc[0] + 0.018, pRtc[1] + 0.022, pRtc[2] - 0.010], color: '#38bdf8', group: 'esp' },
     { id: 'pin-ups-in',  minStage: 4, label: 'USB-C 5V IN → Charger U1 + Q1-Q4', pos: [pUpsIn[0] + 0.006, pUpsIn[1] + 0.010, pUpsIn[2] + 0.022], color: '#38bdf8', group: 'ups' },
@@ -2932,22 +2698,21 @@ export function buildMacroPinCallouts(stage = FULL_BUILD_STAGE) {
     { id: 'pin-ups-sw',  minStage: 5, label: 'Switch 5V (I/O): Putus UPS+ saat Flash USB', pos: [BOARD_ORIGINS.upsSwitch.x - 0.024, BOARD_ORIGINS.upsSwitch.y + 0.034, BOARD_ORIGINS.upsSwitch.z - 0.012], color: '#ef4444', group: 'ups' },
     { id: 'pin-ups-out', minStage: 4, label: s === 4 ? 'UPS+ → ESP32 5V · UPS− → GND' : 'UPS+ → Switch → ESP32 5V · UPS− → GND', pos: [pUpsOut[0] - 0.034, pUpsOut[1] + 0.016, pUpsOut[2] + 0.008], color: '#ef4444', group: 'ups' },
     { id: 'pin-ups-bat', minStage: 4, label: '2× Baterai 18650 (4.2V Paralel)',     pos: [pUpsBat[0], pUpsBat[1] - 0.008, pUpsBat[2] + 0.022], color: '#0ea5e9', group: 'ups' },
-    { id: 'pin-ups-sense', minStage: 6, label: '4× Resistor 10kΩ: B+→GPIO32 (2.1V) · 5V IN→GPIO33 (2.5V)', pos: [0.285, RIG_DIMS.deckY + 0.044, RIG_DIMS.deckZ + 0.068], color: '#38bdf8', group: 'ups' },
     { id: 'pin-ina-vin', minStage: 3, label: 'VIN+ ← SCC LOAD+ · VIN− → XL4015 #1 IN+', pos: [pInaVin[0] + 0.007, pInaVin[1] + 0.025, pInaVin[2] - 0.015], color: '#ff5722', group: 'ina219' },
     { id: 'pin-ina-ic',  minStage: 3, label: 'IC INA219A #1 (0x40) · Shunt R100 (0.1Ω)', pos: [BOARD_ORIGINS.ina219.x - 0.026, BOARD_ORIGINS.ina219.y + 0.018, BOARD_ORIGINS.ina219.z + 0.003], color: '#06b6d4', group: 'ina219' },
     { id: 'pin-ina-hdr', minStage: 3, label: 'VCC(3.3V) · GND · SCL(22) · SDA(21)', pos: [pInaHdr[0], pInaHdr[1] - 0.006, pInaHdr[2] + 0.018], color: '#2ecc71', group: 'ina219' },
-    { id: 'pin-ina2-vin', minStage: 8, label: 'VIN+ ← XL4015 #2 OUT+ (~17V) · VIN− → SCC PV+', pos: [pIna2Vin[0] + 0.007, pIna2Vin[1] + 0.026, pIna2Vin[2] - 0.016], color: '#f59e0b', group: 'ina219_pv' },
-    { id: 'pin-ina2-a0',  minStage: 8, label: 'INA219 #2 (0x41) · SOLDER PAD A0! · Shunt PV R100', pos: [BOARD_ORIGINS.ina219Pv.x + 0.014, BOARD_ORIGINS.ina219Pv.y + 0.020, BOARD_ORIGINS.ina219Pv.z + 0.002], color: '#fde047', group: 'ina219_pv' },
-    { id: 'pin-ina2-hdr', minStage: 8, label: 'VCC(3V) · GND(Aux) · SCL(22) · SDA(21)', pos: [pIna2Hdr[0], pIna2Hdr[1] - 0.005, pIna2Hdr[2] + 0.018], color: '#2ecc71', group: 'ina219_pv' },
-    { id: 'pin-bb-gnd',  minStage: 2, label: s >= 7 ? 'Rel Timah Common GND (PCB Bolong · 4 Jalur)' : (s < 3 ? 'Common GND (3 Kabel: XL4015 · Servo · ESP32)' : 'Common GND (4 Kabel: XL4015 · Servo · ESP32 · INA219)'), pos: [pBb[0], pBb[1] + 0.028, pBb[2] - 0.008], color: '#00d4ff', group: s >= 7 ? 'perfboard' : 'breadboard' },
-    { id: 'pin-perfboard', minStage: 7, label: 'PCB Bolong Cokelat: INA219 #1 · XL4015 #1 · Tiny RTC · Rel GND', pos: [BOARD_ORIGINS.perfboard.x, BOARD_ORIGINS.perfboard.y + 0.040, BOARD_ORIGINS.perfboard.z - 0.036], color: '#f59e0b', group: 'perfboard' },
+    { id: 'pin-ina2-vin', minStage: 7, label: 'VIN+ ← XL4015 #2 OUT+ (~17V) · VIN− → SCC PV+', pos: [pIna2Vin[0] + 0.007, pIna2Vin[1] + 0.026, pIna2Vin[2] - 0.016], color: '#f59e0b', group: 'ina219_pv' },
+    { id: 'pin-ina2-a0',  minStage: 7, label: 'INA219 #2 (0x41) · SOLDER PAD A0! · Shunt PV R100', pos: [BOARD_ORIGINS.ina219Pv.x + 0.014, BOARD_ORIGINS.ina219Pv.y + 0.020, BOARD_ORIGINS.ina219Pv.z + 0.002], color: '#fde047', group: 'ina219_pv' },
+    { id: 'pin-ina2-hdr', minStage: 7, label: 'VCC(3V) · GND(Aux) · SCL(22) · SDA(21)', pos: [pIna2Hdr[0], pIna2Hdr[1] - 0.005, pIna2Hdr[2] + 0.018], color: '#2ecc71', group: 'ina219_pv' },
+    { id: 'pin-bb-gnd',  minStage: 2, label: s >= 6 ? 'Rel Timah Common GND (PCB Bolong · 4 Jalur)' : (s < 3 ? 'Common GND (3 Kabel: XL4015 · Servo · ESP32)' : 'Common GND (4 Kabel: XL4015 · Servo · ESP32 · INA219)'), pos: [pBb[0], pBb[1] + 0.028, pBb[2] - 0.008], color: '#00d4ff', group: s >= 6 ? 'perfboard' : 'breadboard' },
+    { id: 'pin-perfboard', minStage: 6, label: 'PCB Bolong Cokelat: INA219 #1 · XL4015 #1 · Tiny RTC · Rel GND', pos: [BOARD_ORIGINS.perfboard.x, BOARD_ORIGINS.perfboard.y + 0.040, BOARD_ORIGINS.perfboard.z - 0.036], color: '#f59e0b', group: 'perfboard' },
     { id: 'pin-xl-in',   minStage: 2, label: s < 3 ? 'XL4015 IN+ ← SCC LOAD+ · IN− ← LOAD−' : 'XL4015 #1 IN+ (12.6V) ← INA219 VIN− · IN− ← LOAD−', pos: [pXlIn[0] - 0.008, pXlIn[1] + 0.024, pXlIn[2] - 0.010], color: '#ff5722', group: 'xl4015' },
     { id: 'pin-xl-out',  minStage: 2, label: 'XL4015 #1 OUT+ ~6.5V (±0.3V) · OUT− GND', pos: [pXlOut[0] + 0.008, pXlOut[1] + 0.024, pXlOut[2] + 0.012], color: '#ff69b4', group: 'xl4015' },
-    { id: 'pin-xl2-in',  minStage: 8, label: 'XL4015 #2 IN+/IN− ← Watt LOAD (~25V PV · Max 36V)', pos: [pXl2In[0] - 0.006, pXl2In[1] + 0.026, pXl2In[2] - 0.012], color: '#dc2626', group: 'xl4015_2' },
-    { id: 'pin-xl2-out', minStage: 8, label: 'XL4015 #2 OUT+ SET ~17.0V (±0.5V) → INA2 · OUT− → SCC PV−', pos: [pXl2Out[0] + 0.006, pXl2Out[1] + 0.026, pXl2Out[2] + 0.012], color: '#ec4899', group: 'xl4015_2' },
+    { id: 'pin-xl2-in',  minStage: 7, label: 'XL4015 #2 IN+/IN− ← Watt LOAD (~25V PV · Max 36V)', pos: [pXl2In[0] - 0.006, pXl2In[1] + 0.026, pXl2In[2] - 0.012], color: '#dc2626', group: 'xl4015_2' },
+    { id: 'pin-xl2-out', minStage: 7, label: 'XL4015 #2 OUT+ SET ~17.0V (±0.5V) → INA2 · OUT− → SCC PV−', pos: [pXl2Out[0] + 0.006, pXl2Out[1] + 0.026, pXl2Out[2] + 0.012], color: '#ec4899', group: 'xl4015_2' },
     { id: 'pin-ldr1',    minStage: 1, label: 'LDR 1 → ESP32 (DO kosong)',           pos: [pLdr1[0] - 0.008, pLdr1[1] + 0.008, pLdr1[2] + 0.010], color: '#facc15', group: 'ldr' },
     { id: 'pin-ldr2',    minStage: 1, label: 'LDR 2 → ESP32 (DO kosong)',           pos: [pLdr2[0] + 0.008, pLdr2[1] + 0.008, pLdr2[2] + 0.010], color: '#c084fc', group: 'ldr' },
-    { id: 'pin-watt',    minStage: 1, label: s >= 8 ? 'Watt Meter: Panel (~25V) → XL4015 #2 → INA2 → SCC' : 'Watt Meter: Panel → SCC', pos: [pWatt[0] + 0.074, pWatt[1] + 0.048, pWatt[2] + 0.022], color: '#38bdf8', group: 'watt_scc' },
+    { id: 'pin-watt',    minStage: 1, label: s >= 7 ? 'Watt Meter: Panel (~25V) → XL4015 #2 → INA2 → SCC' : 'Watt Meter: Panel → SCC', pos: [pWatt[0] + 0.074, pWatt[1] + 0.048, pWatt[2] + 0.022], color: '#38bdf8', group: 'watt_scc' },
     { id: 'pin-scc-trm', minStage: 1, label: 'SCC: +PV− · +BAT− · +LOAD−',          pos: [pScc[0] + 0.015, pScc[1] - 0.016, pScc[2] + 0.016], color: '#ff5722', group: 'watt_scc' }
   ];
   return allCallouts.filter((c) => isStageRangeActive(s, c.minStage, c.maxStage));
@@ -2963,10 +2728,10 @@ export const HOTSPOT_WIRE_NET_MAP = {
   xl4015_2:   ['xl2_pv', 'pv', 'pv_ina2'],
   breadboard: ['gnd'],
   perfboard:  ['buck12v', 'ina219', 'servo6v', 'gnd', 'i2c'],
-  esp32:      ['usb', 'ups_sense', 'i2c', 'pv_ina2', 'ldr', 'pwm', 'gnd'],
+  esp32:      ['usb', 'i2c', 'pv_ina2', 'ldr', 'pwm', 'gnd'],
   rtc:        ['i2c'],
   ups_switch: ['usb'],
-  ups:        ['usb', 'ups_sense'],
+  ups:        ['usb'],
   ldr:        ['ldr'],
   servo:      ['servo6v', 'pwm', 'gnd'],
   battery:    ['bat']

@@ -7,7 +7,7 @@
  */
 
 export const MIN_BUILD_STAGE = 1;
-export const FULL_BUILD_STAGE = 8;
+export const FULL_BUILD_STAGE = 7;
 
 export const BUILD_STAGES = [
   {
@@ -138,35 +138,11 @@ export const BUILD_STAGES = [
   {
     index: 6,
     code: 'c6',
-    id: 'ups_sense',
-    title: 'Sensor Baterai & Status Cas UPS (4× Resistor 10kΩ → GPIO32/33)',
-    shortLabel: 'Sensor UPS',
-    modulesLabel: '+ 4× Resistor 10kΩ Inline (Cokelat-Hitam-Oranye-Emas) · B+→GPIO32 · 5V IN→GPIO33',
-    wireDeltaLabel: '+6 kabel sensor (38 kabel total)',
-    focusPreset: 'ups',
-    summary: 'Menambahkan 2 pembagi tegangan 1:1 (masing-masing 2× resistor 10kΩ, arus bocor hanya 0.21mA & impedansi ADC 5kΩ ideal) langsung inline tanpa breadboard agar ESP32 membaca % pack 2×18650 (GPIO32) dan status CHARGING USB-C (GPIO33) secara real.',
-    wiringRows: [
-      { from: 'UPS B+ (18650 3.0–4.2V)', to: 'R1/R2 10kΩ → ESP32 GPIO32 (1.5–2.1V) & GND P32' },
-      { from: 'UPS 5V+ IN (Charger USB-C)', to: 'R3/R4 10kΩ → ESP32 GPIO33 (~2.5V saat cas) & GND P33' },
-      { from: 'R2 & R4 kaki bawah (10kΩ)', to: 'Pin G (GND) persis di sebelah GPIO32 & GPIO33' }
-    ],
-    safetyTitle: 'Wajib Cek Multimeter Sebelum Colok GPIO32 & GPIO33',
-    safetyWarning: 'JANGAN pernah colok B+ (4.2V) atau 5V+ IN (5.0V) langsung ke pin GPIO ESP32 tanpa 2× resistor 10kΩ! Batas aman pin ADC ESP32 maksimal 3.3V.',
-    safetySteps: [
-      '1. Cek continuity (UPS mati): pastikan B− 18650 nyambung 0Ω ke UPS− / GND ESP32.',
-      '2. Pasang R1 (10kΩ) dari B+ ke titik tengah, dan R2 (10kΩ) dari titik tengah ke GND P32.',
-      '3. Ukur titik tengah R1–R2 dengan multimeter: wajib ~1.5–2.1V (setengah tegangan 18650), baru colok ke GPIO32.',
-      '4. Pasang R3 (10kΩ) dari 5V+ IN ke titik tengah, dan R4 (10kΩ) ke GND P33; ukur wajib ~2.5V saat kabel cas dicolok, baru colok ke GPIO33.'
-    ]
-  },
-  {
-    index: 7,
-    code: 'c7',
     id: 'perfboard',
     title: 'Papan PCB Matriks Solder (XL4015 + INA219 + Tiny RTC)',
     shortLabel: 'PCB Solder',
     modulesLabel: '+ Papan PCB Bolong Cokelat · INA219 + XL4015 + Tiny RTC Disolder · Rel Timah Common GND (Ganti Breadboard) · ESP32 & UPS Terpisah',
-    wireDeltaLabel: '38 kabel (modul kecil pindah ke PCB solder)',
+    wireDeltaLabel: '32 kabel (modul kecil pindah ke PCB solder)',
     focusPreset: 'perfboard',
     summary: 'Breadboard putih digantikan papan PCB bolong (perfboard) cokelat untuk menyolder modul-modul kecil (INA219, XL4015, dan Tiny RTC DS1307) beserta rel timah Common GND dalam satu papan kuat, sementara ESP32 GOOUUU V4, Switch 5V, dan modul UPS tetap berada di tempatnya sendiri.',
     wiringRows: [
@@ -186,15 +162,15 @@ export const BUILD_STAGES = [
     ]
   },
   {
-    index: 8,
-    code: 'c8',
+    index: 7,
+    code: 'c7',
     id: 'dual_ina_xl',
     title: 'XL4015 #2 (Proteksi PV 25V→17.0V) + INA219 #2 (0x41 PV)',
     shortLabel: 'Dual INA+XL (HEAD)',
-    modulesLabel: '+ XL4015 #2 (Clamp PV 25V→17.0V ±0.5V · Input Max 36V) · INA219 #2 (0x41, A0 Disolder · Sensor PV) · 45 Kabel',
+    modulesLabel: '+ XL4015 #2 (Clamp PV 25V→17.0V ±0.5V · Input Max 36V) · INA219 #2 (0x41, A0 Disolder · Sensor PV) · 39 Kabel',
     wireDeltaLabel: '+7 bersih (+9 baru, ganti 2 PV)',
     focusPreset: 'overview',
-    summary: 'Panel surya bisa tembus ~25V Voc (mepet batas 26V INA219). Tahap c8 menyisipkan XL4015 #2 (max 36V) setelah Watt Meter untuk menahan tegangan PV aman di ~17.0V (±0.5V) agar INA219 #2 (pad A0 disolder → 0x41) aman total sementara SCC tetap bisa mengecas aki 12V hingga 14.4V. XL4015 #1 tetap 12.6V→6.5V (±0.3V) khusus Servo & UPS tetap via USB-C 5V.',
+    summary: 'Panel surya bisa tembus ~25V Voc (mepet batas 26V INA219). Tahap c7 menyisipkan XL4015 #2 (max 36V) setelah Watt Meter untuk menahan tegangan PV aman di ~17.0V (±0.5V) agar INA219 #2 (pad A0 disolder → 0x41) aman total sementara SCC tetap bisa mengecas aki 12V hingga 14.4V. XL4015 #1 tetap 12.6V→6.5V (±0.3V) khusus Servo & UPS tetap via USB-C 5V.',
     wiringRows: [
       { from: 'Watt Meter LOAD+ & LOAD− (PV ~18–25V)', to: 'XL4015 #2 IN+ & IN− (Input Rating Max 36V!)' },
       { from: 'XL4015 #2 OUT+ (~17.0V ±0.5V)', to: 'INA219 #2 (0x41) sekrup VIN+ → VIN− → SCC PV+' },
@@ -206,7 +182,7 @@ export const BUILD_STAGES = [
     safetyWarning: 'JANGAN samakan XL4015 #2 ke 6.5V atau 12.6V! SCC 12V butuh minimal 15.5–17.5V agar aki 12V bisa dicas penuh (14.4V). Putar trimpot XL4015 #2 ke ~17.0V (±0.5V, aman 9V di bawah batas 26V INA219) SEBELUM menyambung ke INA219 #2 & SCC! Jangan pernah gabungkan PV− (XL4015 #2 IN−/OUT−) ke Common GND ESP32!',
     safetySteps: [
       '1. Setel XL4015 #2 terpisah lebih dulu: hubungkan IN+/IN− ke panel/adaptor 20–25V, ukur OUT+/OUT− pakai multimeter, putar trimpot CV sampai ~17.0V (rentang aman 16.0–18.0V). JANGAN disetel ke 6.5V atau 12.6V!',
-      '2. Biarkan XL4015 #1 tetap di setting semula (~12.6V → ~6.5V ±0.3V untuk Servo MG996R) dan UPS 18650 tetap memakai charger USB-C 5V seperti c4–c7.',
+      '2. Biarkan XL4015 #1 tetap di setting semula (~12.6V → ~6.5V ±0.3V untuk Servo MG996R) dan UPS 18650 tetap memakai charger USB-C 5V seperti c4–c6.',
       '3. Solder jembatan timah pada pad A0 di PCB INA219 #2 agar alamat I2C berubah dari 0x40 menjadi 0x41 (bebas konflik dengan INA219 #1 0x40 & RTC 0x68).',
       '4. Sambung jalur PV: Watt Meter LOAD+/− → XL4015 #2 IN+/IN− → XL4015 #2 OUT+ → INA219 #2 VIN+ → VIN− → SCC PV+, dan XL4015 #2 OUT− → SCC PV− (JANGAN hubungkan PV− ke GND ESP32!).',
       '5. Sambung logika I2C INA219 #2 ke ESP32: VCC→3V (header 3.3V), GND→Aux GND, SCL→D22, SDA→D21. Opsional catat tegangan nyata lewat serial `buck 6.5 17.0`.'
@@ -228,13 +204,13 @@ export const HOTSPOT_MIN_STAGE = {
   ina219: 3,
   ups: 4,
   ups_switch: 5,
-  perfboard: 7,
-  ina219_pv: 8,
-  xl4015_2: 8
+  perfboard: 6,
+  ina219_pv: 7,
+  xl4015_2: 7
 };
 
 export const HOTSPOT_MAX_STAGE = {
-  breadboard: 6
+  breadboard: 5
 };
 
 export const PRESET_MIN_STAGE = {
@@ -251,13 +227,13 @@ export const PRESET_MIN_STAGE = {
   ina219: 3,
   ups: 4,
   ups_switch: 5,
-  perfboard: 7,
-  ina219_pv: 8,
-  xl4015_2: 8
+  perfboard: 6,
+  ina219_pv: 7,
+  xl4015_2: 7
 };
 
 export const PRESET_MAX_STAGE = {
-  breadboard: 6
+  breadboard: 5
 };
 
 export const WIRE_NET_MIN_STAGE = {
@@ -271,9 +247,8 @@ export const WIRE_NET_MIN_STAGE = {
   pwm: 2,
   ina219: 3,
   usb: 4,
-  ups_sense: 6,
-  pv_ina2: 8,
-  xl2_pv: 8
+  pv_ina2: 7,
+  xl2_pv: 7
 };
 
 export function clampBuildStage(stage) {

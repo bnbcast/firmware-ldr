@@ -12,7 +12,6 @@ const {
   sumBucketsSince,
   computeEnergyRates,
   estimateVrlaSocExact,
-  estimateLiIon18650Soc,
   estimateVrlaStoredWh,
   vrlaStoredWhToVoltage,
   computeStableBatteryView,
@@ -259,39 +258,22 @@ test('buildEnergyDebugDiagnostics reports provenance, formulas, accuracyAudit wa
   assert.equal(diag.rawTelemetryRecent.length, 1);
 });
 
-test('estimateLiIon18650Soc matches 18650 discharge curve and charging polarization offset', () => {
-  assert.equal(estimateLiIon18650Soc(0), 0);
-  assert.equal(estimateLiIon18650Soc(3.00), 0);
-  assert.equal(estimateLiIon18650Soc(3.30), 10);
-  assert.equal(estimateLiIon18650Soc(3.70), 50);
-  assert.equal(estimateLiIon18650Soc(4.00), 85);
-  assert.equal(estimateLiIon18650Soc(4.18), 100);
-  assert.equal(estimateLiIon18650Soc(4.25), 100);
-  // Charging polarization subtracts 0.08V before mapping
-  assert.equal(estimateLiIon18650Soc(3.78, true), 50);
-  assert.ok(estimateLiIon18650Soc(3.92, true) < estimateLiIon18650Soc(3.92, false));
-});
-
-test('buildEnergyDebugDiagnostics reports MEASURED_VOLTAGE_GPIO32_33 when UPS hardware ADC is detected', () => {
+test('buildEnergyDebugDiagnostics reports fixed ESTIMATED_5V_RAIL provenance for ESP32 5V rail', () => {
   const diag = buildEnergyDebugDiagnostics({
     horizon: '1h',
     status: {
       sourceMode: 'usb',
       pv: { ok: true, busV: 18.2, shuntMv: 25, ma: 500 },
       ina: { ok: true, busV: 12.8, shuntMv: 5, ma: 50, idleMa: 45 },
-      ups: { hw: true, est: false, batV: 3.92, vinV: 5.02, chg: true, ma: 145 },
       ldr1: { raw: 2100, mv: 1700, pct: 60, sd: 5, health: 'OK', bih: true },
       ldr2: { raw: 2110, mv: 1710, pct: 61, sd: 5, health: 'OK', bih: true },
       cal: { calibrated: true, dark1: 500, bright1: 3500, dark2: 500, bright2: 3500 }
     }
   });
   const upsProv = diag.measurementProvenance.ups5vRail;
-  assert.equal(upsProv.mode, 'MEASURED_VOLTAGE_GPIO32_33');
-  assert.equal(upsProv.hardwareVoltageSensorPresent, true);
+  assert.equal(upsProv.mode, 'ESTIMATED_5V_RAIL');
   assert.equal(upsProv.hardwareCurrentSensorPresent, false);
-  assert.equal(upsProv.batV, 3.92);
-  assert.equal(upsProv.vinV, 5.02);
-  assert.equal(upsProv.charging, true);
+  assert.equal(upsProv.assumedUpsMa, 145);
 });
 
 test('energy-math handles NaN/non-finite inputs and invalid timestamps without NaN propagation or crashes', () => {
@@ -346,14 +328,14 @@ test('buildInaLaymanExplanations builds plain-Indonesian provenance & formulas w
     astro: { eff: 96.5, aoi: 15.2 },
     light: { lux: 65000, wm2: 591 }
   });
-  assert.equal(measured.items.length, 6);
-  assert.match(measured.previewBadge, /6 Penjelasan Singkat/);
+  assert.equal(measured.items.length, 5);
+  assert.match(measured.previewBadge, /5 Penjelasan Singkat/);
   const pvMeasuredItem = measured.items.find((x) => x.key === 'pv');
   assert.equal(pvMeasuredItem.sourceKind, 'measured');
   assert.match(pvMeasuredItem.liveCalc, /17\.00 V × 0\.40 A = 6\.80 W/);
   const loadItem = measured.items.find((x) => x.key === 'load');
   assert.match(loadItem.liveCalc, /12\.60 V × 0\.05 A = 0\.63 W/);
-  for (const k of ['watt_meter', 'status', 'aki', 'pv', 'load', 'net', 'chart', 'car', 'tracking', 'ups']) {
+  for (const k of ['watt_meter', 'status', 'aki', 'pv', 'load', 'net', 'chart', 'car', 'tracking']) {
     assert.ok(measured.byKey[k], `Missing byKey.${k}`);
     assert.ok(measured.byKey[k].origin && measured.byKey[k].formula && measured.byKey[k].liveCalc && measured.byKey[k].analogy);
   }
@@ -365,7 +347,6 @@ test('buildInaLaymanExplanations builds plain-Indonesian provenance & formulas w
   const estimated = buildInaLaymanExplanations({
     ina: { ok: true, busV: 12.35, ma: 45, w: 0.56, tWh: 0.80, sunW: 4.5, sunWh: 3.20, soc: 62, isChg: false },
     pv: { ok: false, w: 4.5, tWh: 3.20 },
-    ups: { hw: false, est: true, pct: 95, ma: 145, capMah: 4400, usedMah: 220, remH: 28.8 },
     astro: { eff: 92, aoi: 23 },
     light: { lux: 26400, wm2: 240 }
   });
@@ -373,11 +354,9 @@ test('buildInaLaymanExplanations builds plain-Indonesian provenance & formulas w
   assert.equal(pvEstItem.sourceKind, 'estimated');
   assert.match(pvEstItem.origin, /cahaya/i);
   assert.match(pvEstItem.liveCalc, /26400 lux/);
-  const upsEstItem = estimated.items.find((x) => x.key === 'ups');
-  assert.equal(upsEstItem.sourceKind, 'estimated');
 
-  const offline = buildInaLaymanExplanations({ ina: { ok: false, busV: NaN }, pv: null, ups: { ma: NaN } });
-  assert.equal(offline.items.length, 6);
+  const offline = buildInaLaymanExplanations({ ina: { ok: false, busV: NaN }, pv: null });
+  assert.equal(offline.items.length, 5);
   const serialized = JSON.stringify(offline);
   assert.ok(!serialized.includes('NaN'), `Unexpected NaN in offline explanation: ${serialized}`);
   assert.ok(!serialized.includes('undefined'), `Unexpected undefined in offline explanation: ${serialized}`);
@@ -503,19 +482,7 @@ test('computeWattMeterReadout formats PV and 12V Load channels like the physical
   assert.ok(!serialized.includes('NaN') && !serialized.includes('undefined'));
 });
 
-test('computeUpsMetrics and extended layman explanations cover LDR, Kesehatan Perangkat, UPS charge/discharge, and Tab 2 mode tabs', () => {
-  const { computeUpsMetrics } = require('./energy-math');
-  const disch = computeUpsMetrics({ pct: 72, ma: 145, chg: false, usedMah: 1232, capMah: 4400, todayUsedMah: 480, todayUsedWh: 1.78, chgMin: 25, lastChg: '2026-11-30 09:00:00', lastFull: '2026-11-30 08:30:00' });
-  assert.equal(disch.mode, 'DISCHARGING');
-  assert.equal(disch.pillLabel, 'Dipakai');
-  assert.ok(disch.usePerHourWh > 0.7 && disch.usePerDayWh > 18 && disch.usePerWeekWh > 120);
-  assert.ok(disch.chgNeedPerDayWh > disch.usePerDayWh);
-
-  const chgState = computeUpsMetrics({ pct: 64, ma: 145, chg: true, chgW: 2.5, todayChgWh: 3.4, chgMin: 40 });
-  assert.equal(chgState.mode, 'CHARGING');
-  assert.equal(chgState.pillLabel, 'Sedang Cas');
-  assert.ok(chgState.estChgRemH > 0);
-
+test('extended layman explanations cover LDR, Kesehatan Perangkat, and Tab 2 mode tabs', () => {
   const exp = buildInaLaymanExplanations({
     ldr1: { raw: 2150, mv: 1733, pct: 55, min: 2138, max: 2162, sd: 8, bih: true },
     ldr2: { raw: 2096, mv: 1689, pct: 53, min: 2084, max: 2108, sd: 7, bih: true },
@@ -527,14 +494,12 @@ test('computeUpsMetrics and extended layman explanations cover LDR, Kesehatan Pe
     pwr: { baseMv: 3308, sagMv: 12 },
     servo: { moves: 14, pwmS: 22, pwm: false, locked: false },
     stats: { trackS: 120, holdS: 340, satS: 5 },
-    ups: { pct: 72, ma: 145, chg: false, usedMah: 1232, capMah: 4400, todayUsedMah: 480, todayUsedWh: 1.78, chgMin: 25 },
     ina: { ok: true, busV: 12.6, ma: 50, w: 0.63, soc: 80, tWh: 1.1 },
     pv: { ok: true, busV: 17.0, ma: 300, w: 5.1, tWh: 4.5 }
   });
   for (const k of [
     'ldr_voltage', 'ldr_stability', 'ldr_polarity',
     'dev_temp', 'dev_wifi', 'dev_uptime', 'dev_power', 'dev_moves', 'dev_track',
-    'ups_state', 'ups_last_chg', 'ups_daily_used', 'ups_chg_time', 'ups_usage_rates', 'ups_chg_rates',
     'en_comp_ledger', 'en_waste_ledger',
     'en_mode_flow', 'en_mode_components', 'en_mode_battery', 'en_mode_waste', 'en_mode_raw'
   ]) {
@@ -543,7 +508,6 @@ test('computeUpsMetrics and extended layman explanations cover LDR, Kesehatan Pe
   }
   assert.match(exp.byKey.ldr_voltage.liveCalc, /1733 mV/);
   assert.match(exp.byKey.dev_temp.liveCalc, /39\.2°C/);
-  assert.match(exp.byKey.ups_usage_rates.liveCalc, /Wh\/hari/);
 });
 
 test('buildSimpleEnergyGuide returns 4 plain-language cards without Hal Penting, Tanya-Jawab Dosen, or alien symbols', () => {
@@ -591,7 +555,7 @@ test('sanitizeSensorReadings clamps impossible spikes and rejects NaN/Infinity g
   assert.equal(safe.inaBusV, 0);
   assert.equal(safe.inaMa, 100000);
   assert.equal(safe.inaW, 0);
-  assert.equal(safe.upsMa, 5000);
+  assert.equal(safe.upsMa, 145);
   assert.equal(safe.tempC, 110);
   assert.equal(safe.servoDeg, 180);
   assert.equal(safe.cosEff, 5);
@@ -700,41 +664,33 @@ test('computeStableBatteryView detects SCC LOAD+ voltage drop and smooths passin
   assert.equal(offView.nextState, null);
 });
 
-test('computeStablePowerView smooths PV PWM jitter, rejects glitch spikes, and rate-limits UPS 18650 pct', () => {
+test('computeStablePowerView smooths PV PWM jitter and rejects impossible I2C glitch spikes', () => {
   const t0 = 100000;
   const s1 = computeStablePowerView(
     { ok: true, busV: 17.2, ma: 600, w: 10.32 },
-    { hw: true, batV: 3.92, pct: 78 },
     null,
     t0
   );
   assert.equal(s1.pv.busV, 17.2);
   assert.equal(s1.pv.ma, 600);
-  assert.equal(s1.ups.pct, 78);
-  assert.equal(s1.ups.needPct, 22);
 
-  // Impossible I2C glitch spike (4800mA / 85W) on PV must be ignored; UPS ADC noise jump (78 -> 71% in 1s) must stay pinned
+  // Impossible I2C glitch spike (4800mA / 85W) on PV must be ignored
   const s2 = computeStablePowerView(
     { ok: true, busV: 22.0, ma: 4800, w: 85.0 },
-    { hw: true, batV: 3.80, pct: 71 },
     s1.nextState,
     t0 + 1000
   );
   assert.equal(s2.pv.ma, 600);
   assert.equal(s2.pv.w, 10.32);
-  assert.equal(s2.ups.pct, 78);
 
-  // After 4+ seconds, UPS pct steps by at most +-1%
+  // Night cutoff resets PV immediately to 0
   const s3 = computeStablePowerView(
-    { ok: true, busV: 0.4, ma: 0, w: 0 }, // Night cutoff resets PV immediately to 0
-    { hw: true, batV: 3.80, pct: 71 },
+    { ok: true, busV: 0.4, ma: 0, w: 0 },
     s2.nextState,
     t0 + 5000
   );
   assert.equal(s3.pv.busV, 0);
   assert.equal(s3.pv.w, 0);
-  assert.equal(s3.ups.pct, 77);
-  assert.equal(s3.ups.needPct, 23);
 });
 
 test('computeStableBatteryView eliminates Dec 6 SCC-drop cliff jumps, enforces 5s gate, and ignores open-circuit PV', () => {

@@ -547,12 +547,12 @@
             </div>
           </div>
 
-          <!-- Layer 3: Progressive Disclosure Accordion (Detailed Readings & Backup Battery) -->
+          <!-- Layer 3: Progressive Disclosure Accordion (Detailed Readings) -->
           <div class="ina-v2-accordion">
             <button type="button" id="btnInaDetailsToggle" class="ina-v2-acc-trigger" aria-expanded="false" aria-controls="inaDetailsBody">
               <span class="ina-v2-acc-left">
-                <span class="ina-v2-acc-label">Detail Lengkap &amp; Baterai Cadangan</span>
-                <span id="inaDetailsPreview" class="ina-v2-acc-preview mono">Isi Aki --% · Arah Panel --% · Baterai 5V 100%</span>
+                <span class="ina-v2-acc-label">Detail Lengkap Aki &amp; Panel</span>
+                <span id="inaDetailsPreview" class="ina-v2-acc-preview mono">Aki 12V --% · Serap Cas --%</span>
               </span>
               <svg class="ina-v2-acc-chevron" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M5 7.5L10 12.5L15 7.5"/>
@@ -614,7 +614,7 @@
                   </div>
                 </div>
 
-                <!-- Group B & C: Panel Surya & Arah Matahari + Baterai Cadangan 5V -->
+                <!-- Group B: Panel Surya & Arah Matahari -->
                 <div class="ina-v2-tech-col">
                   <div class="ina-v2-tech-head">
                     <span class="ina-v2-tech-title">Detail Panel Surya &amp; Arah Matahari</span>
@@ -625,48 +625,6 @@
                     <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Volt &amp; Arus Panel <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="pv" aria-label="Penjelasan voltase dan arus panel surya">i</button></span><strong class="mono"><span id="pvVolt">-- V</span> · <span class="muted-sm" id="pvMaSub">Menunggu sensor panel</span></strong></div>
                     <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Ketepatan Arah Panel <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="tracking" aria-label="Penjelasan ketepatan arah panel">i</button></span><strong class="mono"><span id="pvCosEff">--% tepat</span> · <span class="muted-sm" id="pvTrackSub">Meleset --°</span></strong></div>
                     <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Pemakaian &amp; Gerak <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="mwh_step" aria-label="Penjelasan pemakaian harian dan listrik per gerak">i</button></span><strong class="mono" id="pvNetSub">Dipakai -- Wh · -- mWh/gerak</strong></div>
-                  </div>
-
-                  <div class="ina-v2-divider"></div>
-
-                  <div class="ina-v2-tech-head">
-                    <span class="ina-v2-tech-title">Baterai Cadangan ESP32 (5V) <span id="upsSourceTag" class="eff-mini-tag">Perkiraan</span></span>
-                    <div class="ina-v2-tech-head-right">
-                      <span id="upsModePill" class="status-pill st-neutral ups-mode-pill"><span class="status-dot"></span><span id="upsModeText">Dipakai</span></span>
-                      <button type="button" class="ina-info-btn" data-help="ups" aria-label="Penjelasan baterai cadangan 5V untuk ESP32">i</button>
-                      <button type="button" class="btn btn-secondary" data-csv-section="ups" style="padding:2px 8px;font-size:0.72rem" title="Unduh CSV Baterai Cadangan UPS 5V">CSV UPS</button>
-                      <button id="btnUpsFull" class="btn btn-secondary admin-only" style="padding:2px 8px;font-size:0.72rem" title="Tandai baterai cadangan 5V penuh 100%">Baterai 100%</button>
-                    </div>
-                  </div>
-
-                  <div class="ups-hero-row">
-                    <div class="ups-pct-big mono" id="upsPctBig">100%</div>
-                    <div class="ups-bar-wrap">
-                      <div class="ups-bar-shell">
-                        <div id="upsBarFill" class="ups-bar-fill" style="width:100%"></div>
-                      </div>
-                      <div class="ups-bar-cap"></div>
-                    </div>
-                  </div>
-                  <div class="ina-v2-ups-stats">
-                    <div><span class="ina-v2-ups-lbl">Arus ESP32</span><strong class="mono" id="upsMaVal">~145 mA</strong></div>
-                    <div><span class="ina-v2-ups-lbl">Sisa Waktu</span><strong class="mono" id="upsRemHVal">~19.0 jam</strong></div>
-                    <div><span class="ina-v2-ups-lbl">Butuh Penuh</span><strong class="mono" id="upsNeedVal">+0%</strong></div>
-                  </div>
-                  <div class="ups-chart-wrap">
-                    <div class="ups-chart-head">
-                      <span>Tren Mini · Baterai 5V (%) &amp; Pakai 12V (W)</span>
-                      <span class="mono" id="upsUsedTxt">0 / 4400 mAh</span>
-                    </div>
-                    <canvas id="upsPowerChart" width="300" height="54" class="ups-spark-canvas"></canvas>
-                  </div>
-                  <div class="ina-v2-kv-inline ups-detail-kv">
-                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Status Cas / Pakai <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ups_state" aria-label="Penjelasan status cas dan dipakai baterai cadangan 5V">i</button></span><strong class="mono" id="upsStateDetailVal">Dipakai · ~0.85 W</strong></div>
-                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Terakhir cas / penuh <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ups_last_chg" aria-label="Penjelasan waktu terakhir cas dan penuh baterai 5V">i</button></span><strong class="mono"><span id="upsLastChgVal">--</span> · <span class="muted-sm" id="upsLastFullVal">--</span></strong></div>
-                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Pemakaian hari ini <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ups_daily_used" aria-label="Penjelasan pemakaian baterai 5V hari ini">i</button></span><strong class="mono" id="upsDailyUsedVal">0.0 mAh · 0.00 Wh</strong></div>
-                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Lama cas <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ups_chg_time" aria-label="Penjelasan lama cas dan perkiraan waktu penuh baterai 5V">i</button></span><strong class="mono" id="upsChgMinVal">0 mnt · penuh ~0.0 jam</strong></div>
-                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Dipakai (Jam / Hari / Mgg) <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ups_usage_rates" aria-label="Penjelasan energi baterai 5V dipakai per jam, hari, dan minggu">i</button></span><strong class="mono" id="upsUsageRatesVal">0.85 / 20.5 / 143 Wh</strong></div>
-                    <div class="ina-v2-kv"><span class="ina-v2-kv-lbl">Cas masuk / butuh per hari <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="ups_chg_rates" aria-label="Penjelasan energi cas masuk dan kebutuhan cas baterai 5V per hari">i</button></span><strong class="mono" id="upsChgRatesVal">0.00 Wh · butuh ~24.1 Wh/hr</strong></div>
                   </div>
                 </div>
               </div>
@@ -707,7 +665,7 @@
         </div>
       </div>
       <div class="card" style="margin-top:12px;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-        <span class="label" style="margin:0">Unduh Data CSV (Monitor · Servo · Energi · UPS)</span>
+        <span class="label" style="margin:0">Unduh Data CSV (Monitor · Servo · Energi)</span>
         <div class="btn-group" style="flex-wrap:wrap">
           <button type="button" class="btn btn-secondary" data-csv-section="all" data-csv-range="live" style="padding:4px 10px;font-size:0.74rem">Live (15m)</button>
           <button type="button" class="btn btn-secondary" data-csv-section="all" data-csv-range="1h" style="padding:4px 10px;font-size:0.74rem">1 Jam</button>
@@ -741,7 +699,7 @@
             </div>
             <button type="button" class="ina-info-btn" data-help="en_horizon" aria-label="Penjelasan perbedaan rentang waktu Watt sesaat dan Wh akumulasi">i</button>
             <button type="button" id="btnEnCsv" class="btn btn-secondary" data-csv-section="energy" style="padding:5px 10px;font-size:0.74rem" title="Unduh CSV Energi & Efisiensi sesuai rentang waktu terpilih (Saat Ini – 1 Bulan)">CSV Energi</button>
-            <button type="button" id="btnEnCsvAll" class="btn btn-primary" data-csv-section="all" style="padding:5px 10px;font-size:0.74rem" title="Unduh semua data lengkap (Monitor, Energi, Servo, UPS) sesuai rentang waktu">CSV Semua</button>
+            <button type="button" id="btnEnCsvAll" class="btn btn-primary" data-csv-section="all" style="padding:5px 10px;font-size:0.74rem" title="Unduh semua data lengkap (Monitor, Energi, Servo) sesuai rentang waktu">CSV Semua</button>
           </div>
         </div>
 
@@ -1098,7 +1056,6 @@
               <option value="monitor">Monitor &amp; Cahaya</option>
               <option value="energy">Energi &amp; Efisiensi</option>
               <option value="servo">Kontrol Servo</option>
-              <option value="ups">Baterai UPS 5V</option>
             </select>
             <select id="csvRangeSelect" class="select-pill" aria-label="Pilih Rentang Waktu CSV" title="Rentang waktu data CSV">
               <option value="live">Live (15 Menit)</option>
@@ -1108,7 +1065,7 @@
               <option value="30d">1 Bulan (30 Hari)</option>
             </select>
             <button id="btnCsv" class="btn btn-secondary">Unduh CSV</button>
-            <button id="btnCsvBundle" class="btn btn-secondary" title="Unduh terpisah 5 file CSV sekaligus (Lengkap, Monitor, Energi, Servo, UPS)">Unduh Semua (5 File)</button>
+            <button id="btnCsvBundle" class="btn btn-secondary" title="Unduh terpisah 4 file CSV sekaligus (Lengkap, Monitor, Energi, Servo)">Unduh Semua (4 File)</button>
             <button id="btnJsonl" class="btn btn-secondary admin-only">Unduh Catatan Lengkap</button>
             <button id="btnSelfTest" class="btn btn-secondary admin-only">Tes Mandiri 8 Titik</button>
             <button id="btnWebSerial" class="btn btn-secondary admin-only">Hubungkan USB (Browser)</button>
@@ -1299,7 +1256,7 @@
             <div class="stage-bar-step" role="group" aria-label="Navigasi Tahap Rakit">
               <button id="btnStagePrev" class="stage-bar-btn stage-step-btn" type="button" title="Mundur satu tahap" aria-label="Tahap sebelumnya">‹ Mundur</button>
               <button id="btnStageBadge" class="stage-bar-pill" type="button" title="Buka tab Tahap Rakit di Kontrol 3D">
-                <span id="stageBarCode" class="stage-code mono">c8/8</span>
+                <span id="stageBarCode" class="stage-code mono">c7/7</span>
                 <span id="stageBarLabel" class="stage-label">Dual INA+XL (HEAD)</span>
               </button>
               <button id="btnStageNext" class="stage-bar-btn stage-step-btn" type="button" title="Lanjut satu tahap" aria-label="Tahap berikutnya" disabled>Lanjut ›</button>
@@ -1388,8 +1345,8 @@
                 <button class="dock-btn" type="button" data-3d-cam="power">Aki INCOE 12V</button>
                 <button class="dock-btn" type="button" data-3d-cam="ina219">INA219 #1 (12V)</button>
                 <button class="dock-btn" type="button" data-3d-cam="xl4015">XL4015 #1 (6.5V)</button>
-                <button class="dock-btn" type="button" data-3d-cam="xl4015_2">XL4015 #2 PV (c8)</button>
-                <button class="dock-btn" type="button" data-3d-cam="ina219_pv">INA219 #2 PV (c8)</button>
+                <button class="dock-btn" type="button" data-3d-cam="xl4015_2">XL4015 #2 PV (c7)</button>
+                <button class="dock-btn" type="button" data-3d-cam="ina219_pv">INA219 #2 PV (c7)</button>
                 <button class="dock-btn side-span-2" type="button" data-3d-cam="rear">Servo MG996R</button>
               </div>
 
@@ -1422,7 +1379,6 @@
                 <button type="button" class="wire-chip" data-wire-net="i2c"><span class="wire-dot" style="background:#2ecc71"></span>Bus I2C (RTC &amp; Dual INA219)</button>
                 <button type="button" class="wire-chip" data-wire-net="ldr"><span class="wire-dot" style="background:#a855f7"></span>LDR 1 &amp; 2 ↔ ESP32</button>
                 <button type="button" class="wire-chip" data-wire-net="usb"><span class="wire-dot" style="background:#22c55e"></span>UPS 5V → Switch → ESP32</button>
-                <button type="button" class="wire-chip" data-wire-net="ups_sense"><span class="wire-dot" style="background:#38bdf8"></span>Sensor UPS (4×10kΩ → GPIO32/33)</button>
               </div>
               <div class="side-tip-note">Klik salah satu jalur untuk menyorot kabelnya, lalu klik ujung pin <strong>DARI → KE</strong> untuk menelusuri sambungan.</div>
             </div>
@@ -1431,7 +1387,7 @@
               <div class="stage-panel-actions">
                 <button id="btnPanelStageUndo" class="dock-btn" type="button" disabled title="Undo tahap (Ctrl+Z)">↶ Undo</button>
                 <button id="btnPanelStageRedo" class="dock-btn" type="button" disabled title="Redo tahap (Ctrl+Y)">↷ Redo</button>
-                <button id="btnPanelStageHead" class="dock-btn" type="button" title="Lompat ke Rig Lengkap (c8)">Rig Lengkap</button>
+                <button id="btnPanelStageHead" class="dock-btn" type="button" title="Lompat ke Rig Lengkap (c7)">Rig Lengkap</button>
               </div>
               <div class="side-group-lbl">Riwayat Tahap Rakit (Git Timeline)</div>
               <div id="rig3dStageRail" class="stage-commit-rail" role="list" aria-label="Daftar Tahap Rakit 3D"></div>
@@ -1551,8 +1507,8 @@
   <div id="macToast" class="mac-toast" role="status" aria-live="polite" hidden></div>
 
   <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"></script>
-  <script src="./energy-math.js?v=9"></script>
-  <script src="./app.js?v=53"></script>
-  <script type="module" src="./rig3d.js?v=22"></script>
+  <script src="./energy-math.js?v=10"></script>
+  <script src="./app.js?v=54"></script>
+  <script type="module" src="./rig3d.js?v=23"></script>
 </body>
 </html>

@@ -53,7 +53,6 @@
     const d = src || {};
     const pv = d.pv || {};
     const ina = d.ina || {};
-    const ups = d.ups || {};
     const servo = d.servo || {};
     const astro = d.astro || {};
 
@@ -64,7 +63,7 @@
       inaBusV: clampFinite(ina.busV, 0, 60, 0),
       inaMa: clampFinite(ina.ma, 0, 100000, 0),
       inaW: clampFinite(ina.w, 0, 6000, 0),
-      upsMa: clampFinite(ups.ma, 20, 5000, 145),
+      upsMa: 145,
       tempC: (typeof d.tempC === 'number' && Number.isFinite(d.tempC))
         ? clampFinite(d.tempC, -10, 110, 0)
         : null,
@@ -261,21 +260,6 @@
     if (v < 12.20) return 25 + ((v - 11.90) / 0.30) * 25;
     if (v < 12.50) return 50 + ((v - 12.20) / 0.30) * 25;
     return 75 + ((v - 12.50) / 0.25) * 25;
-  }
-
-  // Empirical 18650 Li-ion discharge curve matching ESP32 firmware Stage c6 (GPIO32 B+ /2)
-  function estimateLiIon18650Soc(voltage, isCharging = false) {
-    let v = Number(voltage || 0);
-    if (!Number.isFinite(v) || v <= 0) return 0;
-    if (isCharging) v -= 0.08;
-    if (v <= 3.00) return 0;
-    if (v >= 4.18) return 100;
-    if (v < 3.30) return Math.round(((v - 3.00) / 0.30) * 10);
-    if (v < 3.55) return Math.round(10 + ((v - 3.30) / 0.25) * 15);
-    if (v < 3.70) return Math.round(25 + ((v - 3.55) / 0.15) * 25);
-    if (v < 3.85) return Math.round(50 + ((v - 3.70) / 0.15) * 20);
-    if (v < 4.00) return Math.round(70 + ((v - 3.85) / 0.15) * 15);
-    return Math.round(85 + ((v - 4.00) / 0.18) * 15);
   }
 
   function estimateVrlaStoredWh(voltage, usableWh = 138.6) {
@@ -558,7 +542,6 @@
     const pwr = status.pwr || {};
     const astro = status.astro || {};
     const light = status.light || {};
-    const ups = status.ups || {};
 
     const liveEff = computePvLoadEfficiency({
       pvWh: horizon === '1s' ? inst.pvW : bucket.pvWh,
@@ -628,7 +611,7 @@
       'UPS_5V_ESTIMATED_NO_CURRENT_SENSOR',
       'INFO',
       'ups5vRail',
-      `Konsumsi ESP32 (${Number(inst.esp32W || 0).toFixed(2)}W) dan sensor (${Number(inst.sensorsW || 0).toFixed(3)}W) menggunakan estimasi model arus (~${ups.ma || 145}mA @ 5V).`,
+      `Konsumsi ESP32 (${Number(inst.esp32W || 0).toFixed(2)}W) dan sensor (${Number(inst.sensorsW || 0).toFixed(3)}W) menggunakan estimasi model arus (~145mA @ 5V).`,
       'Modul UPS 5V QF-M6001-2 tidak memiliki sensor arus INA219 terpisah menuju ESP32.',
       'Jika ESP32 memakai WiFi Tx burst atau aksesori tambahan, konsumsi riil dapat berbeda ±20–60mA dari baseline 145mA.'
     );
@@ -758,13 +741,9 @@
           buckStandbyW: Number(inst.idle12vW || 0)
         },
         ups5vRail: {
-          mode: (ups.hw || ups.est === false) ? 'MEASURED_VOLTAGE_GPIO32_33' : 'ESTIMATED_SOFTWARE_MODEL',
-          hardwareVoltageSensorPresent: !!(ups.hw || ups.est === false),
+          mode: 'ESTIMATED_5V_RAIL',
           hardwareCurrentSensorPresent: false,
-          batV: Number(ups.batV || 0),
-          vinV: Number(ups.vinV || 0),
-          charging: !!ups.chg,
-          assumedUpsMa: Number(ups.ma || 145),
+          assumedUpsMa: 145,
           esp32W: Number(inst.esp32W || 0),
           sensorsFixedW: Number(inst.sensorsW || 0.039),
           boostLossW: Number(inst.lossUpsW || 0)
@@ -852,7 +831,6 @@
     const d = (status && typeof status === 'object') ? status : {};
     const ina = (d.ina && typeof d.ina === 'object') ? d.ina : {};
     const pv = (d.pv && typeof d.pv === 'object') ? d.pv : {};
-    const ups = (d.ups && typeof d.ups === 'object') ? d.ups : {};
     const astro = (d.astro && typeof d.astro === 'object') ? d.astro : {};
     const light = (d.light && typeof d.light === 'object') ? d.light : {};
     const pwr = (d.pwr && typeof d.pwr === 'object') ? d.pwr : {};
@@ -914,17 +892,7 @@
     const carStoredWh = Math.max(0, num(carObj.storedWh, 0));
     const carPvWh = Math.max(0, num(carObj.pvInWh, 0));
     const carDv = num(carObj.deltaV, 0);
-
-    const upsHw = !!(ups.hw || ups.est === false);
-    const upsBatV = Math.max(0, num(ups.batV, 0));
-    const upsVinV = Math.max(0, num(ups.vinV, 0));
-    const upsChg = !!ups.chg;
-    const upsPct = Math.max(0, Math.min(100, Math.round(num(ups.pct, 100))));
-    const upsMa = Math.max(20, Math.round(num(ups.ma, 145)));
-    const upsCapMah = Math.max(100, Math.round(num(ups.capMah, 4400)));
-    const upsUsedMah = Math.max(0, Math.round(num(ups.usedMah, 0)));
-    const upsRemMah = Math.max(0, upsCapMah - upsUsedMah);
-    const upsRemH = Math.max(0, num(ups.remH, upsRemMah / upsMa));
+    const upsMa = 145;
 
     const akiItem = {
       key: 'aki',
@@ -998,29 +966,11 @@
       normalRange: 'Isi aki baik: > 75% saat cas stabil · Ketepatan arah ideal: 90% – 100%.'
     };
 
-    const upsItem = {
-      key: 'ups',
-      title: 'Baterai Cadangan ESP32 (5V)',
-      sourceTag: upsHw ? 'Sensor Baterai 5V' : 'Perkiraan Lama Nyala',
-      sourceKind: upsHw ? 'measured' : 'estimated',
-      origin: upsHw
-        ? 'Voltase baterai cadangan 5V (2 baterai 18650) dibaca langsung oleh ESP32.'
-        : 'Dihitung dari kapasitas baterai cadangan 5V (4400 mAh) dikurangi lama alat menyala (rata-rata ~145 mA).',
-      analogy: 'Seperti powerbank kecil khusus untuk otak alat (ESP32 & WiFi) supaya tetap online meskipun aki utama 12V dilepas.',
-      formula: upsHw
-        ? 'Persen Baterai dilihat dari voltase (3.00 V kosong s/d 4.18 V penuh) · Sisa waktu = sisa kapasitas ÷ arus pakai.'
-        : `Sisa Kapasitas = ${upsCapMah} mAh − (lama menyala × ${upsMa} mA) · Sisa waktu = sisa kapasitas ÷ ${upsMa} mA.`,
-      liveCalc: upsHw && upsBatV > 0
-        ? `Baterai ${upsBatV.toFixed(2)} V (input USB ${upsVinV.toFixed(2)} V) → ${upsPct}% · ${upsChg ? 'Sedang dicas' : `sisa ~${upsRemH.toFixed(1)} jam`}.`
-        : `Terpakai ${upsUsedMah} dari ${upsCapMah} mAh (${upsPct}%) → perkiraan sisa ~${upsRemH.toFixed(1)} jam.`,
-      normalRange: 'Aman: di atas 30% (atau lebih dari 5 jam sisa).'
-    };
-
-    const items = [akiItem, pvItem, loadItem, netItem, carTrackItem, upsItem];
+    const items = [akiItem, pvItem, loadItem, netItem, carTrackItem];
 
     const previewBadge = no12v
-      ? '6 Penjelasan Singkat · Menunggu Aki 12V'
-      : (pvMeasured ? '6 Penjelasan Singkat · Kedua Sensor Aktif' : '6 Penjelasan Singkat · Bahasa Sehari-hari');
+      ? '5 Penjelasan Singkat · Menunggu Aki 12V'
+      : (pvMeasured ? '5 Penjelasan Singkat · Kedua Sensor Aktif' : '5 Penjelasan Singkat · Bahasa Sehari-hari');
 
     // Live Tab 2 context (optional — falls back smoothly to computeInstantPowerFlows(d))
     const eCtx = (energyCtx && typeof energyCtx === 'object') ? energyCtx : {};
@@ -1050,7 +1000,6 @@
 
     const wmPv = computeWattMeterReadout(d, 'pv');
     const wmLoad = computeWattMeterReadout(d, 'load');
-    const upsM = computeUpsMetrics(ups);
 
     const ldr1 = (d.ldr1 && typeof d.ldr1 === 'object') ? d.ldr1 : {};
     const ldr2 = (d.ldr2 && typeof d.ldr2 === 'object') ? d.ldr2 : {};
@@ -1292,62 +1241,6 @@
         liveCalc: `Terbit ${clkStartStr} · Terbenam ${clkEndStr} · Koreksi ±${clkBias}° · Langkah ${astroStep}° · Lokasi (${astroLat.toFixed(2)}, ${astroLon.toFixed(2)}).`,
         range: 'Standar Indonesia (Jakarta/WIB): Terbit 06:00, Terbenam 18:00, Koreksi ±15°, Langkah 4°, Lintang -6.20, Bujur 106.82.'
       },
-      ups_state: {
-        title: 'Status Cas / Dipakai Baterai Cadangan 5V',
-        desc: 'Menunjukkan apakah baterai cadangan 2×18650 (khusus ESP32 & sensor) sedang mengisi lewat USB 5V (Sedang Cas), sudah penuh 100%, atau sedang dipakai menopang ESP32 (Discharge).',
-        origin: upsM.hw
-          ? 'Dibaca langsung dari sensor tegangan baterai 18650 (GPIO32) dan input cas USB 5V (GPIO33).'
-          : 'Diperkirakan dari arus kerja ESP32 (~145 mA) dan kapasitas 2×18650 (4400 mAh).',
-        analogy: 'Persis seperti ikon baterai laptop: ada tanda petir hijau saat sedang dicas, dan status dipakai saat mencabut charger.',
-        formula: 'Sedang Cas = tegangan masuk USB > 4.5V dan baterai < 100% · Dipakai = baterai mengalirkan ~0.85 W ke ESP32.',
-        liveCalc: `Status: ${upsM.modeLabel} · ${upsM.chg ? `Daya masuk ~${upsM.chgW.toFixed(2)} W` : `Daya dipakai ~${upsM.useW.toFixed(2)} W (${upsM.ma} mA)`} · Sisa ${upsM.pct}%.`,
-        range: 'Jika status Dipakai dan sisa di bawah 25%, colok charger USB 5V agar ESP32 tidak mati.'
-      },
-      ups_last_chg: {
-        title: 'Terakhir Cas & Terakhir Penuh Baterai 5V',
-        desc: 'Mencatat kapan terakhir kali baterai cadangan 5V menerima pengisian daya (Terakhir Cas) dan kapan terakhir mencapai 100% penuh (Terakhir Penuh).',
-        origin: 'Diperbarui otomatis saat charger USB 5V terdeteksi aktif atau saat tombol "Baterai 100%" ditekan.',
-        analogy: 'Seperti catatan riwayat terakhir kali Anda mengisi penuh powerbank.',
-        formula: 'Waktu mengikuti jam RTC / WIB pada perangkat.',
-        liveCalc: `Terakhir cas: ${upsM.lastChg} · Terakhir penuh 100%: ${upsM.lastFull}.`,
-        range: 'Disarankan mengisi penuh kembali setiap 18–24 jam bila beroperasi tanpa cas USB permanen.'
-      },
-      ups_daily_used: {
-        title: 'Pemakaian Baterai 5V Hari Ini',
-        desc: 'Jumlah muatan (mAh) dan energi listrik (Wh) yang sudah keluar dari baterai cadangan 5V sejak awal hari untuk menyalakan ESP32, WiFi, dan sensor.',
-        origin: 'Akumulasi arus & daya pemakaian ESP32 setiap detik selama baterai dalam mode Dipakai (Discharge).',
-        analogy: 'Seperti meteran pemakaian air harian khusus untuk otak alat ESP32.',
-        formula: 'Pemakaian (Wh) = penjumlahan (Daya pakai 5V × lama jam) · Kapasitas penuh 2×18650 ≈ 16.3 Wh (4400 mAh).',
-        liveCalc: `Terpakai hari ini: ${upsM.todayUsedMah.toFixed(1)} mAh (${upsM.todayUsedWh.toFixed(2)} Wh) · Total sesi: ${upsM.usedMah} / ${upsM.capMah} mAh.`,
-        range: 'Pemakaian penuh 24 jam ESP32 normalnya sekitar 20.5 Wh (jadi 1 set baterai penuh tahan ~19 jam).'
-      },
-      ups_chg_time: {
-        title: 'Lama Cas & Perkiraan Waktu Hingga Penuh',
-        desc: 'Menampilkan sudah berapa lama baterai cadangan 5V dicas (menit) serta perkiraan berapa jam lagi dibutuhkan untuk kembali mencapai 100%.',
-        origin: 'Dihitung dari durasi status cas aktif serta sisa energi (Wh) yang belum terisi dibagi kecepatan cas modul USB 5V (~2.5 W).',
-        analogy: 'Seperti indikator "45 menit lagi penuh" pada layar HP saat sedang dicas.',
-        formula: 'Sisa Waktu Cas (jam) = Energi Belum Terisi (Wh) ÷ (Daya Cas 2.5 W × 85% efisiensi).',
-        liveCalc: `Lama cas tercatat: ${upsM.chgMin.toFixed(0)} menit · Butuh ${upsM.needWh.toFixed(2)} Wh (${upsM.needPct}%) → perkiraan cas penuh ~${upsM.estChgRemH.toFixed(1)} jam.`,
-        range: 'Cas dari kosong (0%) sampai penuh (100%) pada 4400 mAh biasanya memakan waktu ~6–8 jam.'
-      },
-      ups_usage_rates: {
-        title: 'Energi Baterai 5V Digunakan (Jam / Hari / Minggu)',
-        desc: 'Memperlihatkan kebutuhan listrik otak alat ESP32 & sensor per 1 jam, per 1 hari (24 jam), dan per 1 minggu (7 hari) agar mudah menghitung kapasitas baterai atau jadwal isi ulang.',
-        origin: `Dihitung dari pemakaian nyata jalur 5V (~${upsM.ma} mA × 5V ÷ 85% efisiensi penaik tegangan = ${upsM.useW.toFixed(2)} W).`,
-        analogy: 'Seperti menghitung konsumsi BBM per jam, per hari, dan per minggu agar tahu berapa liter harus disiapkan.',
-        formula: 'Per Jam = Daya (W) × 1 jam · Per Hari = × 24 jam · Per Minggu = × 168 jam.',
-        liveCalc: `Dipakai: ${upsM.usePerHourWh.toFixed(2)} Wh/jam · ${upsM.usePerDayWh.toFixed(1)} Wh/hari · ${upsM.usePerWeekWh.toFixed(0)} Wh/minggu.`,
-        range: 'Stabil di kisaran ~0.85 Wh/jam (~20.5 Wh/hari · ~143 Wh/minggu).'
-      },
-      ups_chg_rates: {
-        title: 'Energi Cas Masuk & Kebutuhan Cas per Hari',
-        desc: 'Menunjukkan berapa Wh energi cas yang sudah masuk hari ini dibanding berapa Wh cas yang dibutuhkan setiap hari agar baterai cadangan 5V selalu penuh dan tidak pernah kehabisan daya.',
-        origin: 'Memperhitungkan efisiensi pengisian baterai lithium (~85% masuk bersih, ~15% jadi hangat ringan di modul charger).',
-        analogy: 'Seperti jumlah uang yang harus ditabung tiap hari supaya saldo rekening tidak pernah turun.',
-        formula: 'Kebutuhan Cas/Hari (Wh) = Pemakaian/Hari ÷ 0.85 · Kebutuhan/Minggu = × 7 hari.',
-        liveCalc: `Masuk cas hari ini: ${upsM.todayChgWh.toFixed(2)} Wh · Butuh cas ~${upsM.chgNeedPerDayWh.toFixed(1)} Wh/hari (~${upsM.chgNeedPerWeekWh.toFixed(0)} Wh/minggu).`,
-        range: 'Cukup ~1× cas penuh per hari (atau suplai 5V permanen) agar ESP32 menyala 24 jam non-stop.'
-      },
       watt_meter: {
         title: 'Layar Watt Meter Aktual (Spek Alat Fisik 0–60V 100A)',
         desc: 'Kiri atas Arus (A), kanan atas Tegangan (V), dan kanan bawah Daya sesaat (W) tampil tetap. Khusus kiri bawah (Data Queue) di alat fisik berputar otomatis tiap ~2 detik menampilkan 5 nilai selama durasi alat menyala (bukan per hari): Ah (total arus × durasi), Wh (total energi), Ap (arus puncak), Vm (tegangan terendah), dan Wp (daya puncak).',
@@ -1432,15 +1325,6 @@
         formula: 'Makin kecil sudut melesetnya, makin dekat ke 100%.',
         liveCalc: `Sudut meleset ${aoiDeg.toFixed(1)}° → ketepatan tangkap cahaya ${cosEff.toFixed(1)}%.`,
         range: 'Sangat baik: 90% – 100%.'
-      },
-      ups: {
-        title: upsItem.title,
-        desc: 'Baterai cadangan 5V khusus untuk otak alat (ESP32 & WiFi) agar tetap menyala meski aki 12V dilepas.',
-        origin: upsItem.origin,
-        analogy: upsItem.analogy,
-        formula: upsItem.formula,
-        liveCalc: upsItem.liveCalc,
-        range: upsItem.normalRange
       },
 
       // --- Extra Layman Calculation Tooltips inside #inaPowerCard ---
@@ -2095,87 +1979,6 @@
   }
 
   /**
-   * Single Source of Truth for 5V ESP32 Backup Battery (2x18650 UPS) metrics:
-   * charge/discharge state, today usage, charge duration, and hourly/daily/weekly projections.
-   */
-  function computeUpsMetrics(upsObj) {
-    const u = (upsObj && typeof upsObj === 'object') ? upsObj : {};
-    const hw = !!(u.hw || u.est === false);
-    const pct = Math.max(0, Math.min(100, Math.round(num(u.pct, 100))));
-    const batV = Math.max(0, num(u.batV, 0));
-    const vinV = Math.max(0, num(u.vinV, 0));
-    const chg = !!u.chg;
-    const ma = Math.max(0, Math.round(num(u.ma, 145)));
-    const capMah = Math.max(100, Math.round(num(u.capMah, 4400)));
-    const usedMah = Math.max(0, Math.round(num(u.usedMah, Math.round(((100 - pct) / 100) * capMah))));
-    const capWh = Number(((capMah * 3.7) / 1000).toFixed(2));
-    const needPct = Math.max(0, Math.min(100, Math.round(num(u.needPct, 100 - pct))));
-    const needWh = Number(((needPct / 100) * capWh).toFixed(2));
-    const useW = Number(Math.max(0.05, num(u.useW, ((ma * 5.0) / 1000) / 0.85)).toFixed(2));
-    const chgW = chg && pct < 100 ? Number(Math.max(0.5, num(u.chgW, 2.5)).toFixed(2)) : 0;
-    const remH = Number(Math.max(0, num(u.remH, ((Math.max(0, capMah - usedMah) / Math.max(1, ma)) * 0.63))).toFixed(1));
-    const estChgRemH = needWh > 0 ? Number((needWh / (Math.max(1.0, chgW || 2.5) * 0.85)).toFixed(1)) : 0;
-    const todayUsedMah = Number(Math.max(0, num(u.todayUsedMah, usedMah)).toFixed(1));
-    const todayUsedWh = Number(Math.max(0, num(u.todayUsedWh, (todayUsedMah * 3.7) / 1000)).toFixed(2));
-    const todayChgWh = Number(Math.max(0, num(u.todayChgWh, 0)).toFixed(2));
-    const chgMin = Number(Math.max(0, num(u.chgMin, 0)).toFixed(1));
-    const usePerHourWh = useW;
-    const usePerDayWh = Number((useW * 24).toFixed(1));
-    const usePerWeekWh = Number((useW * 168).toFixed(1));
-    const chgNeedPerDayWh = Number((usePerDayWh / 0.85).toFixed(1));
-    const chgNeedPerWeekWh = Number((usePerWeekWh / 0.85).toFixed(1));
-
-    let mode = 'DISCHARGING';
-    let modeLabel = 'Dipakai (Discharge)';
-    let pillLabel = 'Dipakai';
-    let pillCls = pct < 25 ? 'st-err' : (pct < 50 ? 'st-warn' : 'st-neutral');
-    if (chg && pct >= 100) {
-      mode = 'FULL_USB';
-      modeLabel = 'Penuh · USB Siaga';
-      pillLabel = 'Penuh (USB)';
-      pillCls = 'st-ok';
-    } else if (chg) {
-      mode = 'CHARGING';
-      modeLabel = 'Sedang Cas (Charge)';
-      pillLabel = 'Sedang Cas';
-      pillCls = 'st-ok';
-    }
-
-    return {
-      hw,
-      pct,
-      batV,
-      vinV,
-      chg,
-      ma,
-      capMah,
-      usedMah,
-      capWh,
-      needPct,
-      needWh,
-      useW,
-      chgW,
-      remH,
-      estChgRemH,
-      todayUsedMah,
-      todayUsedWh,
-      todayChgWh,
-      chgMin,
-      lastFull: (u.lastFull && String(u.lastFull).trim()) ? String(u.lastFull) : '--',
-      lastChg: (u.lastChg && String(u.lastChg).trim()) ? String(u.lastChg) : '--',
-      usePerHourWh,
-      usePerDayWh,
-      usePerWeekWh,
-      chgNeedPerDayWh,
-      chgNeedPerWeekWh,
-      mode,
-      modeLabel,
-      pillLabel,
-      pillCls
-    };
-  }
-
-  /**
    * Stabilized 12V VRLA (INCOE SA-20) battery estimation that uses a continuous cliff-free
    * OCV envelope across SCC LOAD+ drops, smooths transient cloud/servo polarization swings,
    * and rate-limits SoC steps (+-1% per >=5s with voltage hysteresis) so readings never bounce.
@@ -2316,15 +2119,13 @@
     };
   }
 
-  // Smooths Panel Surya (PV) and 5V 18650 UPS live readings across noisy PWM/ADC packets
+  // Smooths Panel Surya (PV) live readings across noisy PWM/ADC packets
   // so Tab 1 KPIs, Watt Meter, and Tab 2 stay mutually consistent without sudden spikes.
-  function computeStablePowerView(pvRaw, upsRaw, prevState, nowMs) {
+  function computeStablePowerView(pvRaw, prevState, nowMs) {
     const pv = (pvRaw && typeof pvRaw === 'object') ? pvRaw : {};
-    const ups = (upsRaw && typeof upsRaw === 'object') ? upsRaw : {};
     const prev = (prevState && typeof prevState === 'object') ? prevState : {};
-    const ts = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
 
-    // 1. Panel Surya (PV) responsive EMA + glitch spike guard (<= 3500mA, <= 60W)
+    // Panel Surya (PV) responsive EMA + glitch spike guard (<= 3500mA, <= 60W)
     const pvOk = !!pv.ok;
     const rawPvV = Math.max(0, Math.min(32, num(pv.busV, 0)));
     const rawPvMa = Math.max(0, num(pv.ma, 0));
@@ -2344,43 +2145,12 @@
       pvW    = hasPrevPv ? (prev.pvW    * 0.65 + rawPvW * 0.35) : rawPvW;
     }
 
-    // 2. UPS 5V (2x 18650) smooth batV + rate-limited pct when hardware divider is active
-    const upsHw = !!(ups.hw || ups.est === false);
-    const rawBatV = Math.max(0, Math.min(4.5, num(ups.batV, 0)));
-    const rawUpsPct = Math.max(0, Math.min(100, Math.round(num(ups.pct, 100))));
-    let upsBatV = rawBatV;
-    let upsPct = rawUpsPct;
-    let lastUpsStepTs = Number.isFinite(prev.lastUpsStepTs) ? prev.lastUpsStepTs : ts;
-    if (upsHw && rawBatV >= 2.0) {
-      const hasPrevBat = Number.isFinite(prev.upsBatV) && prev.upsBatV >= 2.0;
-      upsBatV = hasPrevBat ? (prev.upsBatV * 0.85 + rawBatV * 0.15) : rawBatV;
-      if (Number.isFinite(prev.upsPct) && prev.upsHw) {
-        if (rawUpsPct === prev.upsPct) {
-          upsPct = prev.upsPct;
-        } else if ((ts - lastUpsStepTs) >= 4000) {
-          upsPct = prev.upsPct + (rawUpsPct > prev.upsPct ? 1 : -1);
-          lastUpsStepTs = ts;
-        } else {
-          upsPct = prev.upsPct;
-        }
-      } else {
-        upsPct = rawUpsPct;
-        lastUpsStepTs = ts;
-      }
-    } else {
-      upsBatV = 0;
-      upsPct = rawUpsPct;
-      lastUpsStepTs = ts;
-    }
-
     const rPvV = Math.round(pvBusV * 100) / 100;
     const rPvMa = Math.round(pvMa);
     const rPvW = Math.round(pvW * 100) / 100;
-    const rUpsBatV = Math.round(upsBatV * 100) / 100;
     return {
       pv: { ok: pvOk, busV: rPvV, ma: rPvMa, w: rPvW },
-      ups: { hw: upsHw, batV: rUpsBatV, pct: upsPct, needPct: Math.max(0, 100 - upsPct) },
-      nextState: { pvBusV, pvMa, pvW, upsHw, upsBatV, upsPct, lastUpsStepTs }
+      nextState: { pvBusV, pvMa, pvW }
     };
   }
 
@@ -2394,7 +2164,6 @@
     sumBucketsSince,
     computeEnergyRates,
     estimateVrlaSocExact,
-    estimateLiIon18650Soc,
     estimateVrlaStoredWh,
     vrlaStoredWhToVoltage,
     computeStableBatteryView,
@@ -2404,7 +2173,6 @@
     buildEnergyDebugDiagnostics,
     buildInaLaymanExplanations,
     computeWattMeterReadout,
-    computeUpsMetrics,
     buildSimpleEnergyGuide,
     evaluateMqttConnMessage,
     summarizeRawTelemetry,

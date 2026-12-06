@@ -90,12 +90,12 @@ const HOTSPOT_META = {
   wattmeter: {
     title: 'Watt Meter Digital Biru (0–60V / 0–100A)',
     preset: 'watt_scc',
-    wiring: 'Posisi depan atas (di atas SCC): SOURCE (+/−) dari Panel Surya (~18–25V) → LOAD (+/−) ke XL4015 #2 (c8) atau langsung ke SCC (c1–c7)'
+    wiring: 'Posisi depan atas (di atas SCC): SOURCE (+/−) dari Panel Surya (~18–25V) → LOAD (+/−) ke XL4015 #2 (c7) atau langsung ke SCC (c1–c6)'
   },
   scc: {
     title: 'Solar Charge Controller PWM Biru',
     preset: 'watt_scc',
-    wiring: 'Posisi depan tengah (di bawah Watt Meter): +PV− (dari INA219 #2 & XL4015 #2 di c8) · +BAT− (Aki INCOE 12.6V) · LOAD+ → INA219 #1 VIN+ · LOAD− → XL4015 #1 IN−'
+    wiring: 'Posisi depan tengah (di bawah Watt Meter): +PV− (dari INA219 #2 & XL4015 #2 di c7) · +BAT− (Aki INCOE 12.6V) · LOAD+ → INA219 #1 VIN+ · LOAD− → XL4015 #1 IN−'
   },
   ina219: {
     title: 'INA219 #1 Sensor Beban 12V (0x40)',
@@ -105,7 +105,7 @@ const HOTSPOT_META = {
   ina219_pv: {
     title: 'INA219 #2 Sensor Panel Surya PV (0x41 · A0 Disolder)',
     preset: 'ina219_pv',
-    wiring: 'Tahap c8: WAJIB solder pad A0 → alamat 0x41! XL4015 #2 OUT+ (~17.0V aman <26V) → VIN+ → Shunt R100 → VIN− → SCC PV+. Logika: VCC→3V · GND→Aux GND · SCL→D22 · SDA→D21. JANGAN sambung PV− ke GND ESP32!'
+    wiring: 'Tahap c7: WAJIB solder pad A0 → alamat 0x41! XL4015 #2 OUT+ (~17.0V aman <26V) → VIN+ → Shunt R100 → VIN− → SCC PV+. Logika: VCC→3V · GND→Aux GND · SCL→D22 · SDA→D21. JANGAN sambung PV− ke GND ESP32!'
   },
   xl4015: {
     title: 'XL4015 #1 Servo Buck (12.6V → 6.5V)',
@@ -115,7 +115,7 @@ const HOTSPOT_META = {
   xl4015_2: {
     title: 'XL4015 #2 Proteksi PV (25V → ~17.0V)',
     preset: 'xl4015_2',
-    wiring: 'Tahap c8: input max 36V dari Watt Meter LOAD+/− (~25V Voc panel) → atur trimpot ke ~17.0V (±0.5V, aman 9V di bawah batas 26V INA219 #2 & cukup >15V agar SCC cas aki 12V sampai 14.4V!). OUT+ → INA219 #2 VIN+ · OUT− → SCC PV− (terisolasi, JANGAN ke GND ESP32!).'
+    wiring: 'Tahap c7: input max 36V dari Watt Meter LOAD+/− (~25V Voc panel) → atur trimpot ke ~17.0V (±0.5V, aman 9V di bawah batas 26V INA219 #2 & cukup >15V agar SCC cas aki 12V sampai 14.4V!). OUT+ → INA219 #2 VIN+ · OUT− → SCC PV− (terisolasi, JANGAN ke GND ESP32!).'
   },
   breadboard: {
     title: 'Breadboard Common GND (4 Kabel)',
@@ -125,7 +125,7 @@ const HOTSPOT_META = {
   perfboard: {
     title: 'Papan PCB Matriks Solder (INA219 #1 + XL4015 #1 + Tiny RTC)',
     preset: 'perfboard',
-    wiring: 'Tahap c7+: papan PCB bolong cokelat untuk menyolder modul kecil (INA219 #1, XL4015 #1 Buck 6.5V, Tiny RTC DS1307) dan rel timah Common GND (ganti breadboard), sementara ESP32 & UPS 5V tetap di tempatnya sendiri.'
+    wiring: 'Tahap c6+: papan PCB bolong cokelat untuk menyolder modul kecil (INA219 #1, XL4015 #1 Buck 6.5V, Tiny RTC DS1307) dan rel timah Common GND (ganti breadboard), sementara ESP32 & UPS 5V tetap di tempatnya sendiri.'
   },
   esp32: {
     title: 'ESP32 NodeMCU-32S + GOOUUU V4',
@@ -2323,7 +2323,7 @@ class SolarTrackerDigitalTwin {
 
   flyToPreset(name) {
     if (!this.sceneReady) this.ensureSceneReady();
-    const p = (name === 'tiny_rtc' && this.currentStage >= 7)
+    const p = (name === 'tiny_rtc' && this.currentStage >= 6)
       ? { pos: [-0.088, 0.748, 0.184], target: [-0.092, 0.624, 0.107] }
       : (CAMERA_PRESETS[name] || CAMERA_PRESETS.overview);
     this.camVelocity.set(0, 0, 0);

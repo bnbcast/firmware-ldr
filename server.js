@@ -90,7 +90,6 @@ const state = {
   light: { lux: 0, wm2: 0, deg: -1, offDeg: 0, reg: 'DARK', cm: 0 },
   ina: { ok: false, st: 'OFFLINE', busV: 0, loadV: 0, shuntMv: 0, ma: 0, avgMa: 0, idleMa: 45, peakMa: 0, w: 0, peakW: 0, soc: 0, mah: 0, wh: 0, minV: 0, maxV: 0, sagMv: 0, srv6Ma: 0, runH: 0, ovf: false, tMah: 0, tWh: 0, chgMin: 0, mwhMv: 0, sunW: 0, sunWh: 0, stall: false, bSave: false, isChg: false, needPct: 100, needWh: 0, lastChg: '--', xl1V: 6.5, car: { startV: 0, currentV: 0, deltaV: 0, storedWh: 0, pvInWh: 0, acceptancePct: 0, rawRatioPct: 0, overNominal: false, grade: 'OFFLINE', isCharging: false, usableWh: 138.6 } },
   pv: { ok: false, src: 'EST_OPTIC', st: 'DARK', busV: 0, shuntMv: 0, ma: 0, avgMa: 0, peakMa: 0, w: 0, peakW: 0, minV: 0, maxV: 0, mah: 0, wh: 0, tMah: 0, tWh: 0, netWh: 0, effPct: 0, dropV: 0, parPct: 0, xl2V: 17.0 },
-  ups: { est: true, hw: false, batV: 0, vinV: 0, chg: false, pct: 100, needPct: 0, ma: 145, usedMah: 0, capMah: 4400, remH: 19, lastFull: '--', lastChg: '--', chgMin: 0, todayUsedMah: 0, todayUsedWh: 0, todayChgWh: 0, chgW: 0, useW: 0.85 },
   faults: [],
   faultHistory: {},
   events: [],
@@ -789,10 +788,6 @@ function pushHistorySnapshot() {
     v33BaseMv: state.pwr?.baseMv || 0,
     sag3v3: state.pwr?.sagMv || 0,
     emiSd: state.pwr?.emiSd || 0,
-    upsHw: state.ups?.hw ? 1 : 0,
-    upsBatV: state.ups?.batV ?? 0,
-    upsPct: state.ups?.pct ?? 100,
-    upsUseW: state.ups?.useW ?? 0.85,
     tempC: state.tempC ?? 0,
     rssi: state.wifi?.ok ? (state.wifi.rssi || 0) : 0,
     bo: state.brownoutCount || 0,
@@ -995,37 +990,6 @@ function tickSimulator() {
     dropV: simSunOk ? Number(Math.max(0, simPvBusV - loadBusV).toFixed(2)) : 0,
     parPct: simParPct,
     xl2V: 17.0
-  };
-
-  const prevUpsUsed = Number(state.ups?.usedMah || 0);
-  const simUpsChg = false;
-  const simUpsMa = 145;
-  const simUpsUseW = Number((((simUpsMa * 5.0) / 1000) / 0.85).toFixed(2));
-  const simUpsDeltaMah = simUpsChg ? 0 : (simUpsMa * (0.25 / 3600));
-  const nextUpsUsed = Math.min(4400, prevUpsUsed + simUpsDeltaMah);
-  const nextUpsTodayMah = Number((Number(state.ups?.todayUsedMah || 0) + simUpsDeltaMah).toFixed(2));
-  const nextUpsTodayWh = Number((Number(state.ups?.todayUsedWh || 0) + (simUpsChg ? 0 : simUpsUseW * (0.25 / 3600))).toFixed(3));
-  const simUpsPct = Math.max(0, Math.min(100, Math.round(((4400 - nextUpsUsed) / 4400) * 100)));
-  state.ups = {
-    est: true,
-    hw: false,
-    batV: 0,
-    vinV: 0,
-    chg: simUpsChg,
-    pct: simUpsPct,
-    needPct: 100 - simUpsPct,
-    ma: simUpsMa,
-    usedMah: Math.round(nextUpsUsed),
-    capMah: 4400,
-    remH: Number(((Math.max(0, 4400 - nextUpsUsed) / simUpsMa) * 0.63).toFixed(1)),
-    lastFull: state.ups?.lastFull && state.ups.lastFull !== '--' ? state.ups.lastFull : formatRtc(),
-    lastChg: simUpsChg ? formatRtc() : (state.ups?.lastChg || '--'),
-    chgMin: Number((Number(state.ups?.chgMin || 0) + (simUpsChg ? (0.25 / 60) : 0)).toFixed(2)),
-    todayUsedMah: nextUpsTodayMah,
-    todayUsedWh: nextUpsTodayWh,
-    todayChgWh: Number((Number(state.ups?.todayChgWh || 0) + (simUpsChg ? (2.5 * (0.25 / 3600)) : 0)).toFixed(3)),
-    chgW: simUpsChg ? 2.5 : 0,
-    useW: simUpsUseW
   };
 
   state.pwr = {
@@ -1277,44 +1241,6 @@ function parseEsp32SerialLine(line) {
           effPct: 0, dropV: 0,
           parPct: estWh >= 0.05 ? Number(Math.min(999, (loadWh / estWh) * 100).toFixed(1)) : 0,
           xl2V: state.pv.xl2V ?? 17.0
-        };
-      }
-      if (t.ups) {
-        const hwDetected = !!(t.ups.hw || t.ups.est === false);
-        const pct = Math.max(0, Math.min(100, Math.round(safeNum(t.ups.pct, 100))));
-        const maVal = Math.max(0, Math.round(safeNum(t.ups.ma, 145)));
-        const isChg = !!t.ups.chg;
-        const useW = Number(safeNum(t.ups.useW, ((maVal * 5.0) / 1000) / 0.85).toFixed(2));
-        const chgW = isChg && pct < 100 ? Number(safeNum(t.ups.chgW, 2.5).toFixed(2)) : 0;
-        const nowMs = Date.now();
-        const prevUpsMs = Number(state.ups?._lastTickMs || 0);
-        const dtSec = prevUpsMs > 0 ? Math.min(10, Math.max(0, (nowMs - prevUpsMs) / 1000)) : 1.0;
-        const dtH = dtSec / 3600;
-        const prevChgMin = Number(state.ups?.chgMin || 0);
-        const prevTodayMah = Number(state.ups?.todayUsedMah || 0);
-        const prevTodayWh = Number(state.ups?.todayUsedWh || 0);
-        const prevTodayChgWh = Number(state.ups?.todayChgWh || 0);
-        state.ups = {
-          est: !hwDetected,
-          hw: hwDetected,
-          batV: Number(safeNum(t.ups.batV, 0).toFixed(2)),
-          vinV: Number(safeNum(t.ups.vinV, 0).toFixed(2)),
-          chg: isChg,
-          pct,
-          needPct: Math.max(0, Math.min(100, Math.round(safeNum(t.ups.needPct, 100 - pct)))),
-          ma: maVal,
-          usedMah: Math.max(0, Math.round(safeNum(t.ups.usedMah, 0))),
-          capMah: Math.max(100, Math.round(safeNum(t.ups.capMah, 4400))),
-          remH: Number(Math.max(0, safeNum(t.ups.remH, 0)).toFixed(1)),
-          lastFull: t.ups.lastFull || state.ups?.lastFull || '--',
-          lastChg: t.ups.lastChg || (isChg ? formatRtc() : (state.ups?.lastChg || '--')),
-          chgMin: Number(safeNum(t.ups.chgMin, prevChgMin + (isChg ? (dtSec / 60) : 0)).toFixed(2)),
-          todayUsedMah: Number(safeNum(t.ups.todayUsedMah, prevTodayMah + (isChg ? 0 : maVal * dtH)).toFixed(2)),
-          todayUsedWh: Number(safeNum(t.ups.todayUsedWh, prevTodayWh + (isChg ? 0 : useW * dtH)).toFixed(3)),
-          todayChgWh: Number(safeNum(t.ups.todayChgWh, prevTodayChgWh + (chgW * dtH)).toFixed(3)),
-          chgW,
-          useW,
-          _lastTickMs: nowMs
         };
       }
       // ERP Sensor Sanity Guard: clamp impossible hardware spikes or NaN glitches at ingestion
@@ -1654,7 +1580,7 @@ const server = http.createServer(async (req, res) => {
       rawDiff: state.rawDiff, i2cAddresses: state.i2cAddresses, calibrated: state.calibrated,
       cal: { dark1: state.dark1, bright1: state.bright1, bih1: state.bih1, dark2: state.dark2, bright2: state.bright2, bih2: state.bih2 },
       ldr1: { ...state.ldr1, bih: state.bih1 }, ldr2: { ...state.ldr2, bih: state.bih2 },
-      servo: state.servo, sun: state.sun, park: state.park, clk: state.clk, astro: state.astro, light: state.light, ina: state.ina, pv: state.pv, ups: state.ups, wifi: state.wifi, mqtt: state.mqtt, stats: state.stats, lastCmd: state.lastCmd, faults: state.faults, events: state.events.slice(-80),
+      servo: state.servo, sun: state.sun, park: state.park, clk: state.clk, astro: state.astro, light: state.light, ina: state.ina, pv: state.pv, wifi: state.wifi, mqtt: state.mqtt, stats: state.stats, lastCmd: state.lastCmd, faults: state.faults, events: state.events.slice(-80),
       sessionStats: state.sessionStats,
       delta: state.delta, deadband: DEADBAND_PCT, decision: state.decision,
       explain: buildExplain(), checklist: buildChecklist(),
@@ -1699,7 +1625,6 @@ const server = http.createServer(async (req, res) => {
         avgCosEff: rows.length ? Math.round((sumCos / rows.length) * 10) / 10 : 0,
         maxPvW: Math.round(maxPvW * 100) / 100,
         latestNetWh: last ? Math.round(Number(last.netWh || 0) * 100) / 100 : 0,
-        latestUpsPct: last ? Number(last.upsPct ?? 100) : 100,
         maxTemp: Math.round(maxTemp * 10) / 10,
         maxBo
       },
@@ -1710,8 +1635,7 @@ const server = http.createServer(async (req, res) => {
         el: r.el ?? 0, az: r.az ?? 90, aoi: r.aoi ?? 0, cosEff: r.cosEff ?? 100,
         pvOk: !!r.pvOk, pvV: r.pvV ?? 0, pvMa: r.pvMa ?? 0, pvW: r.pvW ?? 0, pvTWh: r.pvTWh ?? 0,
         loadV: r.loadV ?? 0, loadMa: r.loadMa ?? 0, loadW: r.loadW ?? 0, loadTWh: r.loadTWh ?? 0,
-        netWh: r.netWh ?? 0, soc: r.soc ?? 0, battSt: r.battSt || 'OFFLINE',
-        upsHw: !!r.upsHw, upsBatV: r.upsBatV ?? 0, upsPct: r.upsPct ?? 100, upsUseW: r.upsUseW ?? 0.85
+        netWh: r.netWh ?? 0, soc: r.soc ?? 0, battSt: r.battSt || 'OFFLINE'
       }))
     });
   }
@@ -1811,11 +1735,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: sendSerialCommand(cmd) });
     }
     // Apply simulator parity when USB is not active so Web UI buttons update state immediately
-    if (cmd === 'ups full') {
-      state.ups.usedMah = 0; state.ups.pct = 100; state.ups.needPct = 0; state.ups.lastFull = formatRtc();
-    } else if (cmd === 'ups reset') {
-      state.ups.todayUsedMah = 0; state.ups.todayUsedWh = 0; state.ups.todayChgWh = 0; state.ups.chgMin = 0;
-    } else if (cmd === 'energy reset') {
+    if (cmd === 'energy reset') {
       state.ina.tMah = 0; state.ina.tWh = 0; state.ina.mah = 0; state.ina.wh = 0; state.ina.sunWh = 0; state.ina.chgMin = 0;
       state.pv.tMah = 0; state.pv.tWh = 0; state.pv.mah = 0; state.pv.wh = 0; state.pv.netWh = 0;
     } else if (cmd === 'resetstats') {
@@ -1934,18 +1854,13 @@ const server = http.createServer(async (req, res) => {
       ['load_v', pt => pt.loadV ?? 0], ['load_ma', pt => pt.loadMa ?? 0], ['load_w', pt => pt.loadW ?? 0], ['load_today_wh', pt => pt.loadTWh ?? 0],
       ['net_wh', pt => pt.netWh ?? 0], ['batt_soc', pt => pt.soc ?? 0], ['batt_state', pt => pt.battSt || 'OFFLINE'],
       ['mwh_per_move', pt => pt.mwhMv ?? 0],
-      ['ups_hw', pt => pt.upsHw ? 1 : 0], ['ups_bat_v', pt => pt.upsBatV ?? 0], ['ups_vin_v', pt => pt.upsVinV ?? 0],
-      ['ups_chg', pt => pt.upsChg ? 1 : 0], ['ups_pct', pt => pt.upsPct ?? 100], ['ups_ma', pt => pt.upsMa ?? 145],
-      ['ups_use_w', pt => pt.upsUseW ?? 0.85], ['ups_chg_w', pt => pt.upsChgW ?? 0],
-      ['ups_today_wh', pt => pt.upsTodayWh ?? 0], ['ups_chg_min', pt => pt.upsChgMin ?? 0],
       ['rail3v3_sag_mv', pt => pt.sag3v3 ?? 0], ['emi_sd', pt => pt.emiSd ?? 0],
       ['rssi', pt => pt.rssi ?? 0], ['temp_c', pt => pt.tempC ?? 0], ['bo', pt => pt.bo ?? 0], ['faults', pt => pt.faults || '']
     ];
     const SECTION_ALLOW = {
       monitor: new Set(['ts_iso', 'dev', 'uptime_ms', 'ldr1_raw', 'ldr1_mv', 'ldr1_pct', 'ldr2_raw', 'ldr2_mv', 'ldr2_pct', 'lux', 'ldr_irr_wm2', 'clear_sky_wm2', 'astro_el_deg', 'astro_az_deg', 'aoi_deg', 'cos_eff_pct', 'rail3v3_sag_mv', 'emi_sd', 'rssi', 'temp_c', 'bo', 'faults']),
       servo: new Set(['ts_iso', 'dev', 'servo_deg', 'servo_mode', 'servo_moves', 'decision', 'delta_pct', 'ldr1_pct', 'ldr2_pct', 'cos_eff_pct', 'mwh_per_move', 'load_ma', 'load_w', 'faults']),
-      energy: new Set(['ts_iso', 'dev', 'pv_ok', 'pv_src', 'pv_st', 'pv_v', 'pv_ma', 'pv_w', 'pv_today_wh', 'load_v', 'load_ma', 'load_w', 'load_today_wh', 'net_wh', 'batt_soc', 'batt_state', 'mwh_per_move', 'lux', 'clear_sky_wm2', 'cos_eff_pct']),
-      ups: new Set(['ts_iso', 'dev', 'ups_hw', 'ups_bat_v', 'ups_vin_v', 'ups_chg', 'ups_pct', 'ups_ma', 'ups_use_w', 'ups_chg_w', 'ups_today_wh', 'ups_chg_min', 'rail3v3_sag_mv', 'bo'])
+      energy: new Set(['ts_iso', 'dev', 'pv_ok', 'pv_src', 'pv_st', 'pv_v', 'pv_ma', 'pv_w', 'pv_today_wh', 'load_v', 'load_ma', 'load_w', 'load_today_wh', 'net_wh', 'batt_soc', 'batt_state', 'mwh_per_move', 'lux', 'clear_sky_wm2', 'cos_eff_pct'])
     };
     const section = SECTION_ALLOW[rawSection] ? rawSection : 'all';
     const cols = section === 'all' ? ALL_COLS : ALL_COLS.filter(([name]) => SECTION_ALLOW[section].has(name));

@@ -56,14 +56,13 @@ function createMockD1() {
           if (/^INSERT INTO energy_hourly/i.test(normalized)) {
             const tbl = tables.get('energy_hourly');
             if (!tbl) throw new Error('no such table: energy_hourly');
-            const [dev, hr, pvW, , loadW, cosEff, pvOk, pvV, pvMa, loadV, upsMa, upsUseW, tsMin, tsMax] = boundArgs;
+            const [dev, hr, pvW, , loadW, cosEff, pvOk, pvV, pvMa, loadV, tsMin, tsMax] = boundArgs;
             let row = tbl.rows.find(r => r.dev === dev && r.hr === hr);
             if (!row) {
               row = {
                 dev, hr, cnt: 1, sum_pv_w: pvW, max_pv_w: pvW, sum_load_w: loadW,
                 sum_cos: cosEff, max_pv_ok: pvOk, sum_pv_v: pvV, sum_pv_ma: pvMa,
-                sum_load_v: loadV, sum_ups_ma: upsMa, sum_ups_use_w: upsUseW,
-                min_ts: tsMin, max_ts: tsMax
+                sum_load_v: loadV, min_ts: tsMin, max_ts: tsMax
               };
               tbl.rows.push(row);
             } else {
@@ -76,8 +75,6 @@ function createMockD1() {
               row.sum_pv_v += pvV;
               row.sum_pv_ma += pvMa;
               row.sum_load_v += loadV;
-              row.sum_ups_ma += upsMa;
-              row.sum_ups_use_w += upsUseW;
               row.min_ts = Math.min(row.min_ts, tsMin);
               row.max_ts = Math.max(row.max_ts, tsMax);
             }
@@ -147,8 +144,6 @@ function createMockD1() {
                 avg_pv_v: r.sum_pv_v / Math.max(1, r.cnt),
                 avg_pv_ma: r.sum_pv_ma / Math.max(1, r.cnt),
                 avg_load_v: r.sum_load_v / Math.max(1, r.cnt),
-                avg_ups_ma: r.sum_ups_ma / Math.max(1, r.cnt),
-                avg_ups_use_w: r.sum_ups_use_w / Math.max(1, r.cnt),
                 min_ts: r.min_ts,
                 max_ts: r.max_ts
               }));
@@ -194,8 +189,6 @@ function createMockD1() {
                   avg_pv_v: avg(arr, 'pv_v'),
                   avg_pv_ma: avg(arr, 'pv_ma'),
                   avg_load_v: avg(arr, 'load_v'),
-                  avg_ups_ma: avg(arr, 'ups_ma'),
-                  avg_ups_use_w: avg(arr, 'ups_use_w'),
                   min_ts: min(arr, 'ts'),
                   max_ts: max(arr, 'ts')
                 }));
@@ -225,11 +218,11 @@ function makeEnv(db) {
   };
 }
 
-test('Worker bootstraps brand-new D1 schema, ingests v0.7.1 UPS telemetry, logs admin events, and computes energy/CSV', async () => {
+test('Worker bootstraps brand-new D1 schema, ingests telemetry (ignoring legacy j.ups), logs admin events, and computes energy/CSV', async () => {
   const db = createMockD1();
   const env = makeEnv(db);
 
-  // 1. Ingest into brand-new empty D1 DB must auto-create telemetry_history & admin_events
+  // 1. Ingest into brand-new empty D1 DB must auto-create telemetry_history & admin_events (even if an older ESP32 includes j.ups)
   const ingestReq = new Request('https://example.workers.dev/api/ingest', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Ingest-Key': 'test-ingest-key' },
@@ -245,7 +238,7 @@ test('Worker bootstraps brand-new D1 schema, ingests v0.7.1 UPS telemetry, logs 
       astro: { el: 52, az: 110, aoi: 4, eff: 99.8, clrWm2: 720 },
       ina: { busV: 12.82, ma: 48, w: 0.62, tWh: 0.45, soc: 88, st: 'CHARGING', mwhMv: 37.5 },
       pv: { ok: true, src: 'INA219_0x41', st: 'PRODUCING', busV: 17.01, ma: 410, w: 6.97, tWh: 4.21, netWh: 3.76 },
-      ups: { hw: true, batV: 3.92, vinV: 5.04, chg: true, pct: 76, ma: 160, useW: 0.94, chgW: 2.5, todayUsedWh: 1.2, chgMin: 25 },
+      ups: { hw: true, batV: 3.92, vinV: 5.04, chg: true, pct: 76, ma: 160, useW: 0.94 },
       pwr: { sagMv: 18, emiSd: 7 },
       faults: []
     })
@@ -258,33 +251,35 @@ test('Worker bootstraps brand-new D1 schema, ingests v0.7.1 UPS telemetry, logs 
   assert.ok(db._tables.has('admin_events'));
   assert.ok(db._indexes.has('idx_telem_dev_ts'));
   assert.ok(db._indexes.has('idx_events_ts'));
+  assert.ok(!db._tables.get('telemetry_history').cols.some((c) => c.startsWith('ups_')), 'No ups_* columns in D1 schema');
 
-  // 2. Query /api/history and verify UPS + PV sync fields
+  // 2. Query /api/history and verify PV sync without UPS fields
   const histRes = await worker.fetch(new Request('https://example.workers.dev/api/history?dev=rig1&range=24h'), env);
   assert.equal(histRes.status, 200);
   const histData = await histRes.json();
   assert.equal(histData.total, 1);
-  assert.equal(histData.summary.latestUpsPct, 76);
-  assert.equal(histData.points[0].upsHw, true);
-  assert.equal(histData.points[0].upsBatV, 3.92);
-  assert.equal(histData.points[0].upsUseW, 0.94);
+  assert.equal(histData.summary.latestUpsPct, undefined);
+  assert.equal(histData.points[0].upsHw, undefined);
+  assert.equal(histData.points[0].upsBatV, undefined);
+  assert.equal(histData.points[0].upsUseW, undefined);
+  assert.equal(histData.points[0].pvW, 6.97);
 
-  // 3. Query /api/history.csv and check header/row column match + UPS fields
+  // 3. Query /api/history.csv and check header/row column match without UPS columns
   const csvRes = await worker.fetch(new Request('https://example.workers.dev/api/history.csv?dev=rig1&range=7d'), env);
   assert.equal(csvRes.status, 200);
   const csvText = await csvRes.text();
   const lines = csvText.trim().split('\n');
   assert.equal(lines.length, 2);
-  assert.match(lines[0], /ups_hw,ups_bat_v,ups_vin_v,ups_chg,ups_pct,ups_ma,ups_use_w,ups_chg_w,ups_today_wh,ups_chg_min/);
+  assert.ok(!/ups_hw|ups_bat_v|ups_pct/.test(lines[0]), 'CSV export must omit ups_* columns');
   assert.equal(lines[0].split(',').length, lines[1].split(',').length);
 
-  // 4. Query /api/energy and verify stored UPS power (0.94W out, 160mA @ 5V = 0.80W) is reflected
+  // 4. Query /api/energy and verify fixed ESP32 5V baseline (145mA @ 5V = 0.725W, ~0.853W w/ boost) is reflected
   const energyRes = await worker.fetch(new Request('https://example.workers.dev/api/energy?dev=rig1&horizon=24h'), env);
   assert.equal(energyRes.status, 200);
   const energyData = await energyRes.json();
   assert.equal(energyData.ok, true);
-  assert.equal(energyData.instant.ups5vW, 0.8);
-  assert.equal(energyData.instant.upsOutW, 0.94);
+  assert.equal(energyData.instant.ups5vW, 0.725);
+  assert.equal(energyData.instant.upsOutW, 0.853);
   assert.equal(energyData.instant.pvW, 6.97);
 
   // 5. Auth + /api/events audit flow
@@ -307,7 +302,7 @@ test('Worker bootstraps brand-new D1 schema, ingests v0.7.1 UPS telemetry, logs 
   const postEv = await worker.fetch(new Request('https://example.workers.dev/api/events', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'CF-Connecting-IP': '1.2.3.4' },
-    body: JSON.stringify({ dev: 'rig1', category: 'CMD', detail: 'ups full' })
+    body: JSON.stringify({ dev: 'rig1', category: 'CMD', detail: 'servo free on' })
   }), env);
   assert.equal(postEv.status, 200);
 
@@ -318,7 +313,7 @@ test('Worker bootstraps brand-new D1 schema, ingests v0.7.1 UPS telemetry, logs 
   const evData = await getEv.json();
   assert.equal(evData.ok, true);
   assert.equal(evData.events.length, 3);
-  assert.equal(evData.events[0].detail, 'ups full');
+  assert.equal(evData.events[0].detail, 'servo free on');
   assert.equal(evData.events[2].detail.includes('FAILED'), true);
 });
 
@@ -361,7 +356,7 @@ test('Worker sanitizes impossible I2C power glitches, compensates legacy SCC-dro
       lux: 10000, wm2: 90, clr_wm2: 500, astro_el: 45, astro_az: 90, aoi_deg: 5, cos_eff: 99,
       pv_ok: 1, pv_v: 13.0, pv_ma: 400, pv_w: i === 240 ? 20.0 : 5.0, pv_twh: 5.0,
       load_v: 12.5, load_ma: 20, load_w: 0.25, load_twh: 0.5, net_wh: 4.5,
-      batt_soc: 80, batt_st: 'SOLAR_CHG', ups_hw: 0, ups_bat_v: 0, ups_pct: 100, ups_use_w: 0.85
+      batt_soc: 80, batt_st: 'SOLAR_CHG'
     });
   }
   const avgHist = await (await worker.fetch(new Request('https://example.workers.dev/api/history?dev=rig2&range=24h'), env)).json();

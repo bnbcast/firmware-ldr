@@ -9,14 +9,14 @@ import {
   SolarManualBookController
 } from './rig2d.js';
 
-test('RIG2D_MODES supports ikea, parts, and ops across all 8 stages without simulator or print/export', () => {
+test('RIG2D_MODES supports ikea, parts, and ops across all 7 stages without simulator or print/export', () => {
   assert.deepEqual(RIG2D_MODES, ['ikea', 'parts', 'ops']);
   assert.equal(typeof SolarManualBookController.prototype.printSheet, 'undefined');
   assert.equal(typeof SolarManualBookController.prototype.exportSvg, 'undefined');
   assert.equal(typeof SolarManualBookController.prototype.exportPng, 'undefined');
 
   for (const mode of RIG2D_MODES) {
-    for (let stage = 1; stage <= 8; stage++) {
+    for (let stage = 1; stage <= 7; stage++) {
       const html = renderManualBookSheetHtml(stage, mode);
       assert.ok(html.includes('ikea-sheet'));
     }
@@ -28,9 +28,9 @@ test('Manual Book sheets reference valid existing ./manual/*.webp assets on disk
   const htmlAll = [
     renderManualBookSheetHtml(1, 'ikea'),
     renderManualBookSheetHtml(2, 'ikea'),
-    renderManualBookSheetHtml(8, 'ikea'),
-    renderManualBookSheetHtml(8, 'parts'),
-    renderManualBookSheetHtml(8, 'ops')
+    renderManualBookSheetHtml(7, 'ikea'),
+    renderManualBookSheetHtml(7, 'parts'),
+    renderManualBookSheetHtml(7, 'ops')
   ].join('\n');
 
   const matches = [...htmlAll.matchAll(/\.\/manual\/([a-z0-9_]+\.webp)/gi)];
@@ -38,7 +38,7 @@ test('Manual Book sheets reference valid existing ./manual/*.webp assets on disk
   for (const [, fname] of matches) {
     assert.ok(fs.existsSync(path.join(manualDir, fname)), `Missing WebP asset: ${fname}`);
   }
-  for (let s = 1; s <= 8; s++) {
+  for (let s = 1; s <= 7; s++) {
     assert.ok(fs.existsSync(path.join(manualDir, `step_${s}_main.webp`)));
     assert.ok(fs.existsSync(path.join(manualDir, `step_${s}_zoom.webp`)));
   }

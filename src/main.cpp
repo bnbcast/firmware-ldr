@@ -1,12 +1,10 @@
 // ============================================================================
-// ESP32 Solar-Tracker Sensor & Servo MG996R Rig — Single-File Firmware v0.8.2-ota-free
+// ESP32 Solar-Tracker Sensor & Servo MG996R Rig — Single-File Firmware v0.8.3-ota-clean
 // Features: LDR1(Timur)/LDR2(Barat) + DS1307 RTC + Dual INA219 (0x40 Load / 0x41 PV on shared I2C)
-//           + Dual XL4015 (#1 ~6.5V Servo, #2 ~17.0V PV Clamp) + UPS 5V ADC (GPIO32/33)
-//           + UPS Charge/Discharge Daily Telemetry (mAh/Wh/chgMin/lastChg/useW/chgW)
+//           + Dual XL4015 (#1 ~6.5V Servo, #2 ~17.0V PV Clamp)
 //           + MG996R Soft-Start/Slew + Brownout Safe-Lock + Captive Portal WiFi + MQTT TLS + NOAA Astro
 // Board: NodeMCU-32S / esp32dev on GOOUUU ESP32-S 38-Pin V4 Expansion Board (Matches Tab 5 3D Rig IRL)
 // LDR1 (Timur / 15 deg) AO -> GPIO34 (3.3V!) | LDR2 (Barat / 165 deg) AO -> GPIO35 (3.3V!)
-// UPS 18650 B+ (2x10k 1:1) -> GPIO32 | UPS 5V+ IN (2x10k 1:1) -> GPIO33
 // I2C-1 Bus (Wire SDA=21, SCL=22): DS1307 RTC (0x68), AT24C32 (0x50), INA219 #1 Load (0x40), INA219 #2 PV (0x41, A0 bridged)
 // I2C-2 Bus (Wire1 SDA=25, SCL=26): Optional fallback for INA219 #2 PV if wired on separate bus
 // Servo MG996R PWM -> GPIO18 (VCC -> XL4015 #1 ~6.5V ±0.3V, GND -> Common GND shared with ESP32)
@@ -71,14 +69,12 @@
 // 1. Hardware Pins & Configuration Constants
 // ============================================================================
 namespace Config {
-constexpr const char* FIRMWARE_VERSION = "0.8.2-ota-free";
+constexpr const char* FIRMWARE_VERSION = "0.8.3-ota-clean";
 constexpr const char* PROJECT_NAME     = "Solar Tracker ESP32 + Optical & Solar Physics";
 constexpr const char* DEFAULT_OTA_URL  = "https://bnbcast.github.io/firmware-ldr/firmware.bin";
 
 constexpr uint8_t PIN_LDR1_AO     = 34; // ADC1_CH6 (input-only, WiFi-safe)
 constexpr uint8_t PIN_LDR2_AO     = 35; // ADC1_CH7 (input-only, WiFi-safe)
-constexpr uint8_t PIN_UPS_BAT_ADC = 32; // ADC1_CH4 (WiFi-safe, 1:1 divider -> UPS 18650 B+)
-constexpr uint8_t PIN_UPS_VIN_ADC = 33; // ADC1_CH5 (WiFi-safe, 1:1 divider -> UPS 5V+ IN USB-C)
 constexpr uint8_t PIN_I2C_SDA     = 21; // I2C-1 (Wire) SDA -> DS1307 (0x68), EEPROM (0x50), INA219 #1 Load (0x40), INA219 #2 PV (0x41, A0 bridged)
 constexpr uint8_t PIN_I2C_SCL     = 22; // I2C-1 (Wire) SCL
 constexpr uint8_t PIN_I2C2_SDA    = 25; // I2C-2 (Wire1) SDA -> Optional fallback bus for INA219 #2 PV
@@ -94,12 +90,8 @@ constexpr bool isForbiddenPin(uint8_t pin) {
 }
 static_assert(isAdc1Pin(PIN_LDR1_AO), "PIN_LDR1_AO harus pin ADC1 ESP32");
 static_assert(isAdc1Pin(PIN_LDR2_AO), "PIN_LDR2_AO harus pin ADC1 ESP32");
-static_assert(isAdc1Pin(PIN_UPS_BAT_ADC), "PIN_UPS_BAT_ADC harus pin ADC1 ESP32");
-static_assert(isAdc1Pin(PIN_UPS_VIN_ADC), "PIN_UPS_VIN_ADC harus pin ADC1 ESP32");
 static_assert(!isForbiddenPin(PIN_LDR1_AO), "PIN_LDR1_AO dilarang menggunakan pin strapping/flash");
 static_assert(!isForbiddenPin(PIN_LDR2_AO), "PIN_LDR2_AO dilarang menggunakan pin strapping/flash");
-static_assert(!isForbiddenPin(PIN_UPS_BAT_ADC), "PIN_UPS_BAT_ADC dilarang menggunakan pin strapping/flash");
-static_assert(!isForbiddenPin(PIN_UPS_VIN_ADC), "PIN_UPS_VIN_ADC dilarang menggunakan pin strapping/flash");
 static_assert(!isForbiddenPin(PIN_I2C_SDA), "PIN_I2C_SDA dilarang menggunakan pin strapping/flash");
 static_assert(!isForbiddenPin(PIN_I2C_SCL), "PIN_I2C_SCL dilarang menggunakan pin strapping/flash");
 static_assert(!isForbiddenPin(PIN_I2C2_SDA), "PIN_I2C2_SDA dilarang menggunakan pin strapping/flash");
@@ -1501,239 +1493,6 @@ struct PvIna219Monitor {
 };
 static PvIna219Monitor gPvIna;
 
-// ============================================================================
-// 4d. UPS 5V QF-M6001-2 (2x18650) Auto-Detect ADC Voltage + Software Estimator
-//     Matches 3D rig Stage c6 (ups_sense):
-//       - GPIO32 (ADC1_CH4): 1:1 divider (2x 10k) -> UPS 18650 B+ (3.0..4.2V)
-//       - GPIO33 (ADC1_CH5): 1:1 divider (2x 10k) -> UPS 5V+ IN USB-C (~5V)
-//     Auto-detects stable divider presence; safely falls back to runtime
-//     software estimation on Stage c1-c5 rigs without divider wiring.
-// ============================================================================
-struct UpsEstimator {
-    static constexpr float CAP_CELL_MAH = 4400.0f; // 2x 18650 parallel (~2200mAh each @ 3.7V)
-    static constexpr float DIV_RATIO    = 2.0f;    // 10k / 10k 1:1 resistor divider
-    bool     hwDetected   = false;                 // True when GPIO32 divider reads stable 18650 voltage
-    bool     charging     = false;                 // True when GPIO33 divider reads >= 4.1V USB-C input
-    float    batV         = 0.0f;                  // Measured 18650 cell voltage (V) when hwDetected
-    float    vinV         = 0.0f;                  // Measured UPS 5V USB-C input (V) when wired
-    float    usedCellMah    = 0.0f;
-    uint8_t  todayDay       = 0;                   // RTC day-of-month for daily midnight reset
-    float    todayUsedMah   = 0.0f;                // Daily 18650 cell mAh discharged
-    float    todayUsedWh    = 0.0f;                // Daily energy drawn from 5V UPS (Wh)
-    float    todayChgWh     = 0.0f;                // Daily USB-C charging energy added (Wh)
-    uint32_t chargeSecToday = 0;                   // Seconds spent charging today
-    uint16_t chgMsAcc       = 0;
-    uint32_t lastChgTickMs  = 0;
-    float    useW           = 0.85f;               // Live ESP32+boost discharge draw (W)
-    float    chgW           = 0.0f;                // Live USB-C charging power (W)
-    int      estMa5v        = 145;
-    int      pct            = 100;
-    int      needFullPct    = 0;
-    float    remH           = 19.0f;
-    char     lastFullStr[28] = "--";
-    char     lastChgStr[28]  = "--";
-    uint32_t lastTickMs     = 0;
-    uint32_t lastPctStepMs  = 0;
-    bool     pctInitialized = false;
-    uint8_t  hwConfirmCnt   = 0;
-    uint8_t  hwLossCnt      = 0;
-
-    void begin() {
-        pinMode(Config::PIN_UPS_BAT_ADC, INPUT);
-        pinMode(Config::PIN_UPS_VIN_ADC, INPUT);
-        analogSetPinAttenuation(Config::PIN_UPS_BAT_ADC, ADC_11db);
-        analogSetPinAttenuation(Config::PIN_UPS_VIN_ADC, ADC_11db);
-    }
-
-    static uint16_t readPinMvFiltered(uint8_t pin, uint16_t* outSpreadMv) {
-        uint16_t s[32];
-        for (size_t i = 0; i < 32; ++i) {
-            uint32_t mv = analogReadMilliVolts(pin);
-            s[i] = static_cast<uint16_t>(mv > 3300UL ? 3300UL : mv);
-        }
-        for (size_t i = 1; i < 32; ++i) {
-            uint16_t key = s[i];
-            size_t j = i;
-            while (j > 0 && s[j - 1] > key) { s[j] = s[j - 1]; --j; }
-            s[j] = key;
-        }
-        if (outSpreadMv) *outSpreadMv = static_cast<uint16_t>(s[24] - s[8]);
-        uint32_t sum = 0;
-        for (size_t i = 8; i < 24; ++i) sum += s[i];
-        return static_cast<uint16_t>((sum + 8UL) / 16UL);
-    }
-
-    static int estimateLiIon18650Soc(float v, bool isCharging) {
-        // Compensate slight charging polarization rise (~80mV) while USB-C charger is active
-        float vc = isCharging ? (v - 0.08f) : v;
-        if (vc <= 3.00f) return 0;
-        if (vc >= 4.18f) return 100;
-        if (vc < 3.30f) return static_cast<int>(roundf((vc - 3.00f) / 0.30f * 10.0f));
-        if (vc < 3.55f) return 10 + static_cast<int>(roundf((vc - 3.30f) / 0.25f * 15.0f));
-        if (vc < 3.70f) return 25 + static_cast<int>(roundf((vc - 3.55f) / 0.15f * 25.0f));
-        if (vc < 3.85f) return 50 + static_cast<int>(roundf((vc - 3.70f) / 0.15f * 20.0f));
-        if (vc < 4.00f) return 70 + static_cast<int>(roundf((vc - 3.85f) / 0.15f * 15.0f));
-        return 85 + static_cast<int>(roundf((vc - 4.00f) / 0.18f * 15.0f));
-    }
-
-    void resetDaily() {
-        todayUsedMah   = 0.0f;
-        todayUsedWh    = 0.0f;
-        todayChgWh     = 0.0f;
-        chargeSecToday = 0;
-        chgMsAcc       = 0;
-        lastChgTickMs  = 0;
-    }
-
-    void markFull(bool rtcValid) {
-        usedCellMah = 0.0f;
-        if (!hwDetected) {
-            pct = 100;
-            needFullPct = 0;
-        }
-        if (rtcValid) {
-            snprintf(lastFullStr, sizeof(lastFullStr), "%04u-%02u-%02u %02u:%02u:%02u",
-                     static_cast<unsigned>(gRtcY), static_cast<unsigned>(gRtcMo),
-                     static_cast<unsigned>(gRtcD), static_cast<unsigned>(gRtcH),
-                     static_cast<unsigned>(gRtcMi), static_cast<unsigned>(gRtcS));
-            strncpy(lastChgStr, lastFullStr, sizeof(lastChgStr) - 1);
-            lastChgStr[sizeof(lastChgStr) - 1] = '\0';
-        }
-    }
-
-    void update(uint32_t now, bool wifiOk, bool setupMode, bool rtcValid = false) {
-        estMa5v = setupMode ? 175 : (wifiOk ? 145 : 85);
-        // Convert 5V draw to 3.7V cell draw & battery power assuming ~85% boost efficiency
-        float cellMa = static_cast<float>(estMa5v) * (5.0f / 3.7f) / 0.85f;
-        useW = (static_cast<float>(estMa5v) * 5.0f / 1000.0f) / 0.85f;
-        float dtH = 0.0f;
-        if (lastTickMs > 0 && now > lastTickMs) {
-            dtH = static_cast<float>(now - lastTickMs) / 3600000.0f;
-            if (!isfinite(dtH) || dtH < 0.0f || dtH >= 0.05f) dtH = 0.0f;
-        }
-        lastTickMs = now;
-
-        // Automatic midnight daily reset via DS1307 RTC
-        if (rtcValid && gRtcD >= 1 && gRtcD <= 31) {
-            if (todayDay == 0) {
-                todayDay = gRtcD;
-            } else if (gRtcD != todayDay) {
-                todayDay = gRtcD;
-                resetDaily();
-                logf(LogLevel::INFO, "UPS", "Reset statistik harian UPS 5V otomatis (tanggal %u).", static_cast<unsigned>(gRtcD));
-            }
-        }
-
-        // Sample GPIO32 (UPS B+ / 2) and GPIO33 (UPS 5V IN / 2) with floating-pin noise rejection
-        uint16_t batSpread = 0, vinSpread = 0;
-        uint16_t batPinMv = readPinMvFiltered(Config::PIN_UPS_BAT_ADC, &batSpread);
-        uint16_t vinPinMv = readPinMvFiltered(Config::PIN_UPS_VIN_ADC, &vinSpread);
-
-        bool batPlausible = (batPinMv >= 1300U && batPinMv <= 2250U && batSpread <= 90U);
-        if (batPlausible) {
-            hwLossCnt = 0;
-            if (hwConfirmCnt < 3) ++hwConfirmCnt;
-            float instBatV = (static_cast<float>(batPinMv) / 1000.0f) * DIV_RATIO;
-            batV = (batV < 2.0f) ? instBatV : (batV * 0.94f + instBatV * 0.06f);
-            if (!hwDetected && hwConfirmCnt >= 3) {
-                hwDetected = true;
-                pctInitialized = false;
-                logf(LogLevel::INFO, "UPS", "Sensor pembagi tegangan UPS (GPIO32/33) terdeteksi! B+=%.2fV", batV);
-            }
-        } else {
-            hwConfirmCnt = 0;
-            if (hwDetected) {
-                ++hwLossCnt;
-                if (hwLossCnt >= 5) {
-                    hwDetected = false;
-                    pctInitialized = false;
-                    batV = 0.0f;
-                    vinV = 0.0f;
-                    charging = false;
-                    logf(LogLevel::WARN, "UPS", "Sinyal divider UPS GPIO32 hilang -> kembali ke estimasi software.");
-                }
-            } else {
-                batV = 0.0f;
-            }
-        }
-
-        bool vinPlausible = (vinPinMv >= 2050U && vinPinMv <= 2950U && vinSpread <= 120U);
-        if (hwDetected && vinSpread <= 120U) {
-            float instVinV = (static_cast<float>(vinPinMv) / 1000.0f) * DIV_RATIO;
-            vinV = (vinV < 0.5f || instVinV < 2.0f) ? instVinV : (vinV * 0.85f + instVinV * 0.15f);
-            charging = (vinPlausible && vinV >= 4.10f);
-        } else {
-            if (!hwDetected || vinSpread > 120U) vinV = 0.0f;
-            charging = false;
-        }
-
-        if (hwDetected) {
-            int targetPct = estimateLiIon18650Soc(batV, charging);
-            if (targetPct < 0) targetPct = 0;
-            if (targetPct > 100) targetPct = 100;
-            if (!pctInitialized) {
-                pct = targetPct;
-                pctInitialized = true;
-                lastPctStepMs = now;
-            } else if (targetPct != pct && (now - lastPctStepMs) >= 5000UL) {
-                pct += (targetPct > pct) ? 1 : -1;
-                lastPctStepMs = now;
-            }
-            usedCellMah = CAP_CELL_MAH * (static_cast<float>(100 - pct) / 100.0f);
-            if (charging && pct >= 99 && rtcValid) {
-                snprintf(lastFullStr, sizeof(lastFullStr), "%04u-%02u-%02u %02u:%02u:%02u",
-                         static_cast<unsigned>(gRtcY), static_cast<unsigned>(gRtcMo),
-                         static_cast<unsigned>(gRtcD), static_cast<unsigned>(gRtcH),
-                         static_cast<unsigned>(gRtcMi), static_cast<unsigned>(gRtcS));
-            }
-        } else {
-            if (dtH > 0.0f && !charging) {
-                usedCellMah += cellMa * dtH;
-                if (usedCellMah > CAP_CELL_MAH) usedCellMah = CAP_CELL_MAH;
-            }
-            float remMahEst = CAP_CELL_MAH - usedCellMah;
-            if (remMahEst < 0.0f) remMahEst = 0.0f;
-            pct = static_cast<int>(roundf((remMahEst / CAP_CELL_MAH) * 100.0f));
-            if (pct < 0) pct = 0;
-            if (pct > 100) pct = 100;
-        }
-
-        // Track charge vs discharge daily metrics (matches Tab 1 UPS 5V & Tab 2 ledgers)
-        chgW = charging ? (pct >= 99 ? 0.25f : 2.50f) : 0.0f;
-        if (charging) {
-            if (rtcValid) {
-                snprintf(lastChgStr, sizeof(lastChgStr), "%04u-%02u-%02u %02u:%02u:%02u",
-                         static_cast<unsigned>(gRtcY), static_cast<unsigned>(gRtcMo),
-                         static_cast<unsigned>(gRtcD), static_cast<unsigned>(gRtcH),
-                         static_cast<unsigned>(gRtcMi), static_cast<unsigned>(gRtcS));
-            }
-            if (lastChgTickMs > 0 && now > lastChgTickMs) {
-                uint32_t dMs = now - lastChgTickMs;
-                if (dMs < 15000UL) {
-                    uint32_t tot = static_cast<uint32_t>(chgMsAcc) + dMs;
-                    chargeSecToday += tot / 1000UL;
-                    chgMsAcc = static_cast<uint16_t>(tot % 1000UL);
-                }
-            }
-            lastChgTickMs = now;
-            if (dtH > 0.0f && isfinite(chgW)) {
-                todayChgWh += chgW * dtH;
-            }
-        } else {
-            lastChgTickMs = 0;
-            if (dtH > 0.0f && isfinite(cellMa) && isfinite(useW)) {
-                todayUsedMah += cellMa * dtH;
-                todayUsedWh  += useW * dtH;
-            }
-        }
-
-        needFullPct = 100 - pct;
-        float remMah = CAP_CELL_MAH * (static_cast<float>(pct) / 100.0f);
-        remH = (cellMa > 1.0f) ? (remMah / cellMa) : 0.0f;
-    }
-};
-static UpsEstimator gUps;
-
 static Preferences gPrefs;
 static uint16_t gDark1 = Config::DEFAULT_DARK_RAW, gBright1 = Config::DEFAULT_BRIGHT_RAW;
 static uint16_t gDark2 = Config::DEFAULT_DARK_RAW, gBright2 = Config::DEFAULT_BRIGHT_RAW;
@@ -2116,24 +1875,6 @@ static void loadCalAndCounters() {
             strncpy(gIna.lastChgStr, lc.c_str(), sizeof(gIna.lastChgStr) - 1);
             gIna.lastChgStr[sizeof(gIna.lastChgStr) - 1] = '\0';
         }
-        gUps.usedCellMah    = gPrefs.getFloat("ups_used", 0.0f);
-        gUps.todayUsedMah   = gPrefs.getFloat("ups_tdmah", 0.0f);
-        gUps.todayUsedWh    = gPrefs.getFloat("ups_tdwh", 0.0f);
-        gUps.todayChgWh     = gPrefs.getFloat("ups_tchg", 0.0f);
-        gUps.chargeSecToday = gPrefs.getUInt("ups_csec", 0);
-        gUps.todayDay       = gPrefs.getUChar("ups_day", 0);
-        if (!isfinite(gUps.usedCellMah)  || gUps.usedCellMah < 0.0f)  gUps.usedCellMah = 0.0f;
-        if (!isfinite(gUps.todayUsedMah) || gUps.todayUsedMah < 0.0f) gUps.todayUsedMah = 0.0f;
-        if (!isfinite(gUps.todayUsedWh)  || gUps.todayUsedWh < 0.0f)  gUps.todayUsedWh = 0.0f;
-        if (!isfinite(gUps.todayChgWh)   || gUps.todayChgWh < 0.0f)   gUps.todayChgWh = 0.0f;
-        {
-            String lf = gPrefs.getString("ups_lful", "--");
-            strncpy(gUps.lastFullStr, lf.c_str(), sizeof(gUps.lastFullStr) - 1);
-            gUps.lastFullStr[sizeof(gUps.lastFullStr) - 1] = '\0';
-            String lc = gPrefs.getString("ups_lchg", "--");
-            strncpy(gUps.lastChgStr, lc.c_str(), sizeof(gUps.lastChgStr) - 1);
-            gUps.lastChgStr[sizeof(gUps.lastChgStr) - 1] = '\0';
-        }
         if (isnan(gIna.totalMah) || gIna.totalMah < 0.0f) gIna.totalMah = 0.0f;
         if (isnan(gIna.totalWh)  || gIna.totalWh < 0.0f)  gIna.totalWh  = 0.0f;
         if (isnan(gIna.todayMah) || gIna.todayMah < 0.0f) gIna.todayMah = 0.0f;
@@ -2205,14 +1946,6 @@ static void saveCal() {
         gPrefs.putFloat("pv_tmah", gPvIna.todayMah);
         gPrefs.putFloat("pv_twh", gPvIna.todayWh);
         gPrefs.putUChar("pv_day", gPvIna.todayDay);
-        gPrefs.putFloat("ups_used", gUps.usedCellMah);
-        gPrefs.putFloat("ups_tdmah", gUps.todayUsedMah);
-        gPrefs.putFloat("ups_tdwh", gUps.todayUsedWh);
-        gPrefs.putFloat("ups_tchg", gUps.todayChgWh);
-        gPrefs.putUInt("ups_csec", gUps.chargeSecToday);
-        gPrefs.putUChar("ups_day", gUps.todayDay);
-        gPrefs.putString("ups_lful", gUps.lastFullStr);
-        gPrefs.putString("ups_lchg", gUps.lastChgStr);
         if (gServo.mode != ServoMode::MANUAL) {
             gPrefs.putUChar("srv_mode", static_cast<uint8_t>(gServo.mode));
         }
@@ -3843,27 +3576,6 @@ static void publishStructuredTelemetry() {
     jpv["parPct"]  = static_cast<int>(roundf(parPct * 10.0f)) / 10.0f;
     jpv["xl2V"]    = static_cast<int>(roundf(gXl2OutV * 100.0f)) / 100.0f;
 
-    JsonObject ju = doc["ups"].to<JsonObject>();
-    ju["hw"]           = gUps.hwDetected;
-    ju["est"]          = !gUps.hwDetected;
-    ju["batV"]         = static_cast<int>(roundf(gUps.batV * 100.0f)) / 100.0f;
-    ju["vinV"]         = static_cast<int>(roundf(gUps.vinV * 100.0f)) / 100.0f;
-    ju["chg"]          = gUps.charging;
-    ju["pct"]          = gUps.pct;
-    ju["needPct"]      = gUps.needFullPct;
-    ju["ma"]           = gUps.estMa5v;
-    ju["usedMah"]      = static_cast<int>(roundf(gUps.usedCellMah));
-    ju["capMah"]       = static_cast<int>(UpsEstimator::CAP_CELL_MAH);
-    ju["remH"]         = static_cast<int>(roundf(gUps.remH * 10.0f)) / 10.0f;
-    ju["lastFull"]     = gUps.lastFullStr;
-    ju["lastChg"]      = gUps.lastChgStr;
-    ju["chgMin"]       = static_cast<int>(roundf((static_cast<float>(gUps.chargeSecToday) / 60.0f) * 100.0f)) / 100.0f;
-    ju["todayUsedMah"] = static_cast<int>(roundf(gUps.todayUsedMah * 100.0f)) / 100.0f;
-    ju["todayUsedWh"]  = static_cast<int>(roundf(gUps.todayUsedWh * 1000.0f)) / 1000.0f;
-    ju["todayChgWh"]   = static_cast<int>(roundf(gUps.todayChgWh * 1000.0f)) / 1000.0f;
-    ju["chgW"]         = static_cast<int>(roundf(gUps.chgW * 100.0f)) / 100.0f;
-    ju["useW"]         = static_cast<int>(roundf(gUps.useW * 100.0f)) / 100.0f;
-
     JsonObject jw = doc["wifi"].to<JsonObject>();
     jw["ok"]    = (WiFi.status() == WL_CONNECTED);
     jw["ssid"]  = (WiFi.status() == WL_CONNECTED) ? WiFi.SSID() : "";
@@ -3998,7 +3710,7 @@ static void handleSerialCommand(char* line) {
     gLastCmd[sizeof(gLastCmd) - 1] = '\0';
 
     if (strcmp(line, "help") == 0) {
-        Serial.println(F("Perintah: help | scan | energy | energy reset | buck [xl1V] [xl2V] | ups full | rtc | settime YYYY-MM-DD HH:MM:SS | cal guide|dark|bright|reset | servo stop|unlock|auto|manual|center|setcenter|setmin|setmax|min <n>|max <n>|resetlim|trim <n>|resettrim|invert|<deg> | wifi setup|status|reset | mqtt status | selftest | loglevel <lvl>"));
+        Serial.println(F("Perintah: help | scan | energy | energy reset | buck [xl1V] [xl2V] | rtc | settime YYYY-MM-DD HH:MM:SS | cal guide|dark|bright|reset | servo stop|unlock|auto|manual|center|setcenter|setmin|setmax|min <n>|max <n>|resetlim|trim <n>|resettrim|invert|<deg> | wifi setup|status|reset | mqtt status | selftest | loglevel <lvl>"));
     } else if (strcmp(line, "scan") == 0) {
         scanI2c();
     } else if (strcmp(line, "energy") == 0) {
@@ -4047,14 +3759,6 @@ static void handleSerialCommand(char* line) {
             saveCal();
             logf(LogLevel::INFO, "PWR", "Kalibrasi XL4015 tersimpan ke NVS: XL1 (Servo)=%.2fV | XL2 (PV Clamp)=%.2fV", gXl1OutV, gXl2OutV);
         }
-    } else if (strcmp(line, "ups full") == 0) {
-        gUps.markFull(gRtcPresent && gRtcPlausible);
-        saveCal();
-        logf(LogLevel::INFO, "PWR", "UPS 5V (2x18650) ditandai PENUH 100%% (terakhir penuh: %s).", gUps.lastFullStr);
-    } else if (strcmp(line, "ups reset") == 0) {
-        gUps.resetDaily();
-        saveCal();
-        logf(LogLevel::INFO, "PWR", "Statistik harian UPS 5V (mAh/Wh/lama cas) di-reset ke 0.");
     } else if (strcmp(line, "rtc") == 0) {
         updateRtc();
         logf(LogLevel::INFO, "RTC", "%04u-%02u-%02u %02u:%02u:%02u running=%s plausible=%s",
@@ -4685,9 +4389,8 @@ void setup() {
                   static_cast<unsigned long>(gPanicTotal),
                   resetReasonToString(gResetReason),
                   static_cast<unsigned long>(ESP.getFreeHeap()));
-    Serial.printf("  LDR1=GPIO%u | LDR2=GPIO%u | UPS_BAT=GPIO%u | UPS_VIN=GPIO%u | SERVO=GPIO%u | I2C1=%u/%u | I2C2=%u/%u\n",
+    Serial.printf("  LDR1=GPIO%u | LDR2=GPIO%u | SERVO=GPIO%u | I2C1=%u/%u | I2C2=%u/%u\n",
                   Config::PIN_LDR1_AO, Config::PIN_LDR2_AO,
-                  Config::PIN_UPS_BAT_ADC, Config::PIN_UPS_VIN_ADC,
                   Config::PIN_SERVO_PWM, Config::PIN_I2C_SDA, Config::PIN_I2C_SCL,
                   Config::PIN_I2C2_SDA, Config::PIN_I2C2_SCL);
     Serial.println(F("================================================================"));
@@ -4727,7 +4430,6 @@ void setup() {
 
     gLdr1.begin();
     gLdr2.begin();
-    gUps.begin();
     gServo.begin();
     if (gBrownoutDetected) {
         gServo.engageSafeLock();
@@ -4870,7 +4572,6 @@ void loop() {
 
     if ((now - gLast1HzDiagMs) >= 1000UL) {
         gLast1HzDiagMs = now;
-        gUps.update(now, WiFi.status() == WL_CONNECTED, gSetupMode, (gRtcPresent && gRtcPlausible));
         update1HzDiagnostics();
     }
 

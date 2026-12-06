@@ -176,11 +176,11 @@ test('hardware pinout tables and front vertical stack match user physical rig (W
   assert.ok(BOARD_ORIGINS.ina219.x > BOARD_ORIGINS.ldr.x + 0.0825 && BOARD_ORIGINS.ina219.x < BOARD_ORIGINS.xl.x - 0.049, 'INA219 sits cleanly in gap between LDR baffle and XL4015');
   assert.equal(ACTIVE_DUPONT_PLUGS.breadboard.length, 4, 'Common GND on Breadboard contains 4 wires: XL4015 OUT−, Servo MG996R, ESP32 GND, INA219 GND');
   assert.equal(ACTIVE_DUPONT_PLUGS.ina219.length, 4);
-  assert.equal(ACTIVE_DUPONT_PLUGS.ina219Pv.length, 4, 'INA219 #2 (0x41 PV) uses 4 DuPont plugs (VCC, GND, SCL, SDA) at c8');
-  assert.equal(ACTIVE_DUPONT_PLUGS.goouuuAux.length, 4, 'GOOUUU V4 Aux I2C/GND block holds 3 plugs at c3..c7 + GND for INA219 #2 at c8');
-  assert.equal(ACTIVE_DUPONT_PLUGS.goouuuPwr.length, 3, 'GOOUUU V4 Power block holds 5V & GND (UPS) + 3V (INA219 #2 VCC at c8)');
+  assert.equal(ACTIVE_DUPONT_PLUGS.ina219Pv.length, 4, 'INA219 #2 (0x41 PV) uses 4 DuPont plugs (VCC, GND, SCL, SDA) at c7');
+  assert.equal(ACTIVE_DUPONT_PLUGS.goouuuAux.length, 4, 'GOOUUU V4 Aux I2C/GND block holds 3 plugs at c3..c6 + GND for INA219 #2 at c7');
+  assert.equal(ACTIVE_DUPONT_PLUGS.goouuuPwr.length, 3, 'GOOUUU V4 Power block holds 5V & GND (UPS) + 3V (INA219 #2 VCC at c7)');
   assert.ok(BOARD_ORIGINS.ups.x > BOARD_ORIGINS.rtc.x, 'QF-M6001-2 UPS sits cleanly to the right of Tiny RTC');
-  assert.ok(BOARD_ORIGINS.xl2 && BOARD_ORIGINS.ina219Pv, 'Stage c8 XL4015 #2 (PV Clamp) and INA219 #2 (0x41 PV) board origins must exist');
+  assert.ok(BOARD_ORIGINS.xl2 && BOARD_ORIGINS.ina219Pv, 'Stage c7 XL4015 #2 (PV Clamp) and INA219 #2 (0x41 PV) board origins must exist');
   assert.equal(UPS_GEO.cellZOffsets.length, 2, 'QF-M6001-2 dual holder carries 2x parallel 18650 Li-Ion batteries');
   // Verify GOOUUU V4 outward row order matches physical Photos 2 & 3 (Black G inner -> Red V middle -> Yellow S outer)
   const gPos = getGoouuuPinPos('front', 4, 'G').local[2];
@@ -354,7 +354,7 @@ test('HOTSPOT_WIRE_NET_MAP, computeSmartCameraOffset, and computeWireFrameCamera
 
   // Wire framing covers every wire spec cleanly
   const wires = buildPinAccurateWireSpecs();
-  assert.equal(wires.length, 45, 'Expected 45 total pin-accurate wires at Stage c8 HEAD');
+  assert.equal(wires.length, 39, 'Expected 39 total pin-accurate wires at Stage c7 HEAD');
   for (const w of wires) {
     const framed = computeWireFrameCamera(w.points);
     assert.equal(framed.pos.length, 3);
@@ -390,16 +390,16 @@ import {
   getHotspotWireNetsForStage
 } from './rig3d-wiring.js';
 
-test('BUILD_STAGES defines 8 ordered commits c1..c8, preserves c2 XL4015 #1 safety checklist, and adds c8 Dual INA219 + XL4015 #2 PV Clamp', () => {
+test('BUILD_STAGES defines 7 ordered commits c1..c7, preserves c2 XL4015 #1 safety checklist, and adds c7 Dual INA219 + XL4015 #2 PV Clamp', () => {
   assert.equal(MIN_BUILD_STAGE, 1);
-  assert.equal(FULL_BUILD_STAGE, 8);
-  assert.equal(BUILD_STAGES.length, 8);
-  assert.deepEqual(BUILD_STAGES.map((s) => s.code), ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8']);
-  assert.deepEqual(BUILD_STAGES.map((s) => s.id), ['rig_base', 'xl4015', 'ina219', 'ups', 'ups_switch', 'ups_sense', 'perfboard', 'dual_ina_xl']);
+  assert.equal(FULL_BUILD_STAGE, 7);
+  assert.equal(BUILD_STAGES.length, 7);
+  assert.deepEqual(BUILD_STAGES.map((s) => s.code), ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7']);
+  assert.deepEqual(BUILD_STAGES.map((s) => s.id), ['rig_base', 'xl4015', 'ina219', 'ups', 'ups_switch', 'perfboard', 'dual_ina_xl']);
 
   assert.equal(clampBuildStage(0), 1);
-  assert.equal(clampBuildStage(99), 8);
-  assert.equal(clampBuildStage('bad'), 8);
+  assert.equal(clampBuildStage(99), 7);
+  assert.equal(clampBuildStage('bad'), 7);
 
   const c2 = getBuildStageMeta(2);
   assert.equal(c2.code, 'c2');
@@ -409,17 +409,13 @@ test('BUILD_STAGES defines 8 ordered commits c1..c8, preserves c2 XL4015 #1 safe
 
   const c6 = getBuildStageMeta(6);
   assert.equal(c6.code, 'c6');
-  assert.ok(c6.title.includes('10kΩ') && c6.title.includes('GPIO32/33'));
+  assert.ok(c6.title.includes('XL4015') && c6.title.includes('INA219') && c6.title.includes('Tiny RTC'));
 
   const c7 = getBuildStageMeta(7);
   assert.equal(c7.code, 'c7');
-  assert.ok(c7.title.includes('XL4015') && c7.title.includes('INA219') && c7.title.includes('Tiny RTC'));
-
-  const c8 = getBuildStageMeta(8);
-  assert.equal(c8.code, 'c8');
-  assert.ok(c8.title.includes('XL4015 #2') && c8.title.includes('INA219 #2'));
-  assert.ok(c8.safetyWarning.includes('17') && c8.safetyWarning.includes('26V') && c8.safetyWarning.includes('PV−'));
-  assert.ok(c8.safetySteps.join(' ').includes('A0') && c8.safetySteps.join(' ').includes('0x41'));
+  assert.ok(c7.title.includes('XL4015 #2') && c7.title.includes('INA219 #2'));
+  assert.ok(c7.safetyWarning.includes('17') && c7.safetyWarning.includes('26V') && c7.safetyWarning.includes('PV−'));
+  assert.ok(c7.safetySteps.join(' ').includes('A0') && c7.safetySteps.join(' ').includes('0x41'));
 });
 
 test('Git-style stage history supports checkout, undo, redo, branch truncation, and boundary no-ops', () => {
@@ -472,8 +468,8 @@ test('Git-style stage history supports checkout, undo, redo, branch truncation, 
   assert.equal(noopRedo.changed, false);
 });
 
-test('Stage-aware wire specs transition accurately across c1..c8 (including c8 XL4015 #2 PV Clamp + INA219 #2 0x41)', () => {
-  assert.equal(buildAllStageWireSpecs().length, 53, 'Master list holds 45 final c8 wires + 2 pre-module direct jumpers + 4 c1..c6 Tiny RTC wires + 2 c1..c7 direct Watt->SCC PV wires');
+test('Stage-aware wire specs transition accurately across c1..c7 (including c7 XL4015 #2 PV Clamp + INA219 #2 0x41)', () => {
+  assert.equal(buildAllStageWireSpecs().length, 47, 'Master list holds 39 final c7 wires + 2 pre-module direct jumpers + 4 c1..c5 Tiny RTC wires + 2 c1..c6 direct Watt->SCC PV wires');
 
   const w1 = buildPinAccurateWireSpecs(1);
   const w2 = buildPinAccurateWireSpecs(2);
@@ -482,16 +478,14 @@ test('Stage-aware wire specs transition accurately across c1..c8 (including c8 X
   const w5 = buildPinAccurateWireSpecs(5);
   const w6 = buildPinAccurateWireSpecs(6);
   const w7 = buildPinAccurateWireSpecs(7);
-  const w8 = buildPinAccurateWireSpecs(8);
 
   assert.equal(w1.length, 16, 'c1 base rig has 16 wires');
   assert.equal(w2.length, 23, 'c2 pre-INA219 XL4015 + Servo + 3 Common GND has 23 wires');
   assert.equal(w3.length, 28, 'c3 adds INA219 (+6 new, replaces direct scc-xl-load-pos) = 28 wires');
   assert.equal(w4.length, 31, 'c4 adds UPS 5V + direct UPS+->5V = 31 wires');
   assert.equal(w5.length, 32, 'c5 splits UPS+->5V through KCD11 Switch = 32 wires');
-  assert.equal(w6.length, 38, 'c6 adds 6 wires for 2x inline 10kΩ voltage dividers (B+->GPIO32 & 5V IN->GPIO33) = 38 wires');
-  assert.equal(w7.length, 38, 'c7 moves Tiny RTC onto brown perfboard alongside INA219 & XL4015 = 38 wires');
-  assert.equal(w8.length, 45, 'c8 inserts XL4015 #2 PV Clamp + INA219 #2 (0x41) (+9 new, replaces 2 direct Watt->SCC PV wires) = 45 wires');
+  assert.equal(w6.length, 32, 'c6 moves Tiny RTC onto brown perfboard alongside INA219 & XL4015 = 32 wires');
+  assert.equal(w7.length, 39, 'c7 inserts XL4015 #2 PV Clamp + INA219 #2 (0x41) (+9 new, replaces 2 direct Watt->SCC PV wires) = 39 wires');
 
   const ids2 = new Set(w2.map((w) => w.id));
   assert.ok(ids2.has('scc-xl-load-pos'), 'c2 must use direct SCC LOAD+ -> XL4015 IN+');
@@ -516,15 +510,15 @@ test('Stage-aware wire specs transition accurately across c1..c8 (including c8 X
   assert.ok(!ids5.has('ups-esp-5v-direct'), 'c5 splits direct jumper via Switch 5V');
   assert.ok(ids5.has('ups-sw-in') && ids5.has('sw-esp-5v'));
 
-  const ids7 = new Set(w7.map((w) => w.id));
-  assert.ok(ids7.has('pv-watt-scc-pos') && ids7.has('pv-watt-scc-neg'), 'c7 keeps direct Watt Meter -> SCC PV wires');
-  assert.ok(!ids7.has('pv-watt-xl2-pos') && !ids7.has('pv-xl2-ina2-pos') && !ids7.has('ina2-vcc-3v3'));
+  const ids6 = new Set(w6.map((w) => w.id));
+  assert.ok(ids6.has('pv-watt-scc-pos') && ids6.has('pv-watt-scc-neg'), 'c6 keeps direct Watt Meter -> SCC PV wires');
+  assert.ok(!ids6.has('pv-watt-xl2-pos') && !ids6.has('pv-xl2-ina2-pos') && !ids6.has('ina2-vcc-3v3'));
 
-  const ids8 = new Set(w8.map((w) => w.id));
-  assert.ok(!ids8.has('pv-watt-scc-pos') && !ids8.has('pv-watt-scc-neg'), 'c8 routes Watt Meter LOAD+/− through XL4015 #2 + INA219 #2 instead of direct to SCC');
-  assert.ok(ids8.has('pv-watt-xl2-pos') && ids8.has('pv-watt-xl2-neg') && ids8.has('pv-xl2-ina2-pos') && ids8.has('pv-ina2-scc-pos') && ids8.has('pv-xl2-scc-neg'));
-  assert.ok(ids8.has('ina2-vcc-3v3') && ids8.has('ina2-gnd-esp') && ids8.has('ina2-scl-22') && ids8.has('ina2-sda-21'));
-  assert.ok(ids8.has('usb-ups-5v-in'), 'c8 preserves UPS 5V USB-C input unchanged');
+  const ids7 = new Set(w7.map((w) => w.id));
+  assert.ok(!ids7.has('pv-watt-scc-pos') && !ids7.has('pv-watt-scc-neg'), 'c7 routes Watt Meter LOAD+/− through XL4015 #2 + INA219 #2 instead of direct to SCC');
+  assert.ok(ids7.has('pv-watt-xl2-pos') && ids7.has('pv-watt-xl2-neg') && ids7.has('pv-xl2-ina2-pos') && ids7.has('pv-ina2-scc-pos') && ids7.has('pv-xl2-scc-neg'));
+  assert.ok(ids7.has('ina2-vcc-3v3') && ids7.has('ina2-gnd-esp') && ids7.has('ina2-scl-22') && ids7.has('ina2-sda-21'));
+  assert.ok(ids7.has('usb-ups-5v-in'), 'c7 preserves UPS 5V USB-C input unchanged');
 });
 
 test('Stage visibility predicates, wire net metadata, pins, and callouts hide unconnected modules accurately', () => {
@@ -537,25 +531,25 @@ test('Stage visibility predicates, wire net metadata, pins, and callouts hide un
   assert.equal(isHotspotVisibleAtStage('ups', 4), true);
   assert.equal(isHotspotVisibleAtStage('ups_switch', 4), false);
   assert.equal(isHotspotVisibleAtStage('ups_switch', 5), true);
-  assert.equal(isHotspotVisibleAtStage('xl4015_2', 7), false);
-  assert.equal(isHotspotVisibleAtStage('xl4015_2', 8), true);
-  assert.equal(isHotspotVisibleAtStage('ina219_pv', 7), false);
-  assert.equal(isHotspotVisibleAtStage('ina219_pv', 8), true);
+  assert.equal(isHotspotVisibleAtStage('xl4015_2', 6), false);
+  assert.equal(isHotspotVisibleAtStage('xl4015_2', 7), true);
+  assert.equal(isHotspotVisibleAtStage('ina219_pv', 6), false);
+  assert.equal(isHotspotVisibleAtStage('ina219_pv', 7), true);
 
   assert.equal(isPresetVisibleAtStage('ina219', 2), false);
   assert.equal(isPresetVisibleAtStage('xl4015', 2), true);
-  assert.equal(isPresetVisibleAtStage('xl4015_2', 7), false);
-  assert.equal(isPresetVisibleAtStage('xl4015_2', 8), true);
-  assert.equal(isPresetVisibleAtStage('ina219_pv', 7), false);
-  assert.equal(isPresetVisibleAtStage('ina219_pv', 8), true);
+  assert.equal(isPresetVisibleAtStage('xl4015_2', 6), false);
+  assert.equal(isPresetVisibleAtStage('xl4015_2', 7), true);
+  assert.equal(isPresetVisibleAtStage('ina219_pv', 6), false);
+  assert.equal(isPresetVisibleAtStage('ina219_pv', 7), true);
   assert.equal(isWireNetVisibleAtStage('ina219', 2), false);
   assert.equal(isWireNetVisibleAtStage('buck12v', 2), true);
   assert.equal(isWireNetVisibleAtStage('usb', 3), false);
   assert.equal(isWireNetVisibleAtStage('usb', 4), true);
-  assert.equal(isWireNetVisibleAtStage('xl2_pv', 7), false);
-  assert.equal(isWireNetVisibleAtStage('xl2_pv', 8), true);
-  assert.equal(isWireNetVisibleAtStage('pv_ina2', 7), false);
-  assert.equal(isWireNetVisibleAtStage('pv_ina2', 8), true);
+  assert.equal(isWireNetVisibleAtStage('xl2_pv', 6), false);
+  assert.equal(isWireNetVisibleAtStage('xl2_pv', 7), true);
+  assert.equal(isWireNetVisibleAtStage('pv_ina2', 6), false);
+  assert.equal(isWireNetVisibleAtStage('pv_ina2', 7), true);
 
   assert.deepEqual(getHotspotWireNetsForStage('esp32', 1), ['i2c', 'ldr']);
   assert.deepEqual(getHotspotWireNetsForStage('xl4015', 2), ['buck12v', 'servo6v', 'gnd']);
@@ -584,21 +578,21 @@ test('Stage visibility predicates, wire net metadata, pins, and callouts hide un
   assert.deepEqual(pins4.find((p) => p.id === 'esp-pwr-5v').wireIds, ['ups-esp-5v-direct']);
   assert.equal(pins4.find((p) => p.id === 'sw-ups-in').stageVisible, false);
 
-  // Pins at c7 vs c8
+  // Pins at c6 vs c7
+  const pins6 = buildClickablePinRegistry(6);
   const pins7 = buildClickablePinRegistry(7);
-  const pins8 = buildClickablePinRegistry(8);
-  assert.equal(pins7.find((p) => p.id === 'xl2-in-p').stageVisible, false);
-  assert.equal(pins7.find((p) => p.id === 'ina2-vcc').stageVisible, false);
-  assert.equal(pins7.find((p) => p.id === 'esp-pwr-3v').status, 'KOSONG');
-  assert.deepEqual(pins7.find((p) => p.id === 'watt-load-p').wireIds, ['pv-watt-scc-pos']);
+  assert.equal(pins6.find((p) => p.id === 'xl2-in-p').stageVisible, false);
+  assert.equal(pins6.find((p) => p.id === 'ina2-vcc').stageVisible, false);
+  assert.equal(pins6.find((p) => p.id === 'esp-pwr-3v').status, 'KOSONG');
+  assert.deepEqual(pins6.find((p) => p.id === 'watt-load-p').wireIds, ['pv-watt-scc-pos']);
 
-  assert.equal(pins8.find((p) => p.id === 'xl2-in-p').stageVisible, true);
-  assert.equal(pins8.find((p) => p.id === 'ina2-vcc').stageVisible, true);
-  assert.equal(pins8.find((p) => p.id === 'esp-pwr-3v').status, 'AKTIF');
-  assert.deepEqual(pins8.find((p) => p.id === 'watt-load-p').wireIds, ['pv-watt-xl2-pos']);
-  assert.equal(pins8.find((p) => p.id === 'ups-in-usbc').status, 'AKTIF');
+  assert.equal(pins7.find((p) => p.id === 'xl2-in-p').stageVisible, true);
+  assert.equal(pins7.find((p) => p.id === 'ina2-vcc').stageVisible, true);
+  assert.equal(pins7.find((p) => p.id === 'esp-pwr-3v').status, 'AKTIF');
+  assert.deepEqual(pins7.find((p) => p.id === 'watt-load-p').wireIds, ['pv-watt-xl2-pos']);
+  assert.equal(pins7.find((p) => p.id === 'ups-in-usbc').status, 'AKTIF');
 
-  // Callouts at c2 vs c8
+  // Callouts at c2 vs c7
   const callouts2 = buildMacroPinCallouts(2);
   assert.ok(!callouts2.some((c) => c.group === 'ina219'));
   assert.ok(!callouts2.some((c) => c.group === 'ina219_pv'));
@@ -608,7 +602,7 @@ test('Stage visibility predicates, wire net metadata, pins, and callouts hide un
   assert.ok(callouts2.find((c) => c.id === 'pin-xl-in').label.includes('SCC LOAD+'));
 });
 
-test('Exhaustive verification across all 8 stages (c1..c8): endpoints, bidirectional wireIds, spline clearance, pin text, and DuPont plugs', () => {
+test('Exhaustive verification across all 7 stages (c1..c7): endpoints, bidirectional wireIds, spline clearance, pin text, and DuPont plugs', () => {
   const externalOrigins = new Set(['panel-pos', 'panel-neg', 'usbc-host']);
   const deckMinX = -0.005 - 1.045 / 2;
   const deckMaxX = -0.005 + 1.045 / 2;
@@ -634,12 +628,11 @@ test('Exhaustive verification across all 8 stages (c1..c8): endpoints, bidirecti
     3: { goouuu: 12, goouuuAux: 3, goouuuPwr: 0, breadboard: 4, ina219: 4, ina219Pv: 0, rtc: 4, ldr1: 3, ldr2: 3 },
     4: { goouuu: 12, goouuuAux: 3, goouuuPwr: 2, breadboard: 4, ina219: 4, ina219Pv: 0, rtc: 4, ldr1: 3, ldr2: 3 },
     5: { goouuu: 12, goouuuAux: 3, goouuuPwr: 2, breadboard: 4, ina219: 4, ina219Pv: 0, rtc: 4, ldr1: 3, ldr2: 3 },
-    6: { goouuu: 16, goouuuAux: 3, goouuuPwr: 2, breadboard: 4, ina219: 4, ina219Pv: 0, rtc: 4, ldr1: 3, ldr2: 3 },
-    7: { goouuu: 16, goouuuAux: 3, goouuuPwr: 2, breadboard: 4, ina219: 4, ina219Pv: 0, rtc: 4, ldr1: 3, ldr2: 3 },
-    8: { goouuu: 16, goouuuAux: 4, goouuuPwr: 3, breadboard: 4, ina219: 4, ina219Pv: 4, rtc: 4, ldr1: 3, ldr2: 3 }
+    6: { goouuu: 12, goouuuAux: 3, goouuuPwr: 2, breadboard: 4, ina219: 4, ina219Pv: 0, rtc: 4, ldr1: 3, ldr2: 3 },
+    7: { goouuu: 12, goouuuAux: 4, goouuuPwr: 3, breadboard: 4, ina219: 4, ina219Pv: 4, rtc: 4, ldr1: 3, ldr2: 3 }
   };
 
-  for (let s = 1; s <= 8; s++) {
+  for (let s = 1; s <= 7; s++) {
     const wires = buildPinAccurateWireSpecs(s);
     const pins = buildClickablePinRegistry(s);
     const pinById = new Map(pins.map((p) => [p.id, p]));

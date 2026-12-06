@@ -1051,20 +1051,17 @@ function renderStatus(d) {
     }
   }
 
-  // Pre-compute stabilized PV & UPS power alongside stabilized 12V battery view so ALL cards,
+  // Pre-compute stabilized PV power alongside stabilized 12V battery view so ALL cards,
   // Watt Meters, charts, and Tab 2 ledgers read from ONE unified smoothed snapshot (`lastSmoothedStatus`).
   const stablePwr = (window.SolarEnergyMath && typeof window.SolarEnergyMath.computeStablePowerView === 'function')
-    ? window.SolarEnergyMath.computeStablePowerView(d.pv || null, d.ups || null, window._stablePowerState || null, Date.now())
+    ? window.SolarEnergyMath.computeStablePowerView(d.pv || null, window._stablePowerState || null, Date.now())
     : null;
   if (stablePwr) window._stablePowerState = stablePwr.nextState;
   const pvSmoothed = d.pv && stablePwr
     ? { ...d.pv, busV: stablePwr.pv.busV, ma: stablePwr.pv.ma, w: stablePwr.pv.w }
     : (d.pv || null);
-  const upsSmoothed = d.ups && stablePwr
-    ? { ...d.ups, batV: stablePwr.ups.batV, pct: stablePwr.ups.pct, needPct: stablePwr.ups.needPct }
-    : (d.ups || null);
 
-  let smoothedStatus = { ...d, pv: pvSmoothed, ups: upsSmoothed };
+  let smoothedStatus = { ...d, pv: pvSmoothed };
 
   // INA219 12V Power & VRLA Battery Card
   const ina = d.ina;
@@ -1077,7 +1074,6 @@ function renderStatus(d) {
     let liveSoc = null;
     let liveNo12v = true;
     let liveCarPctTxt = '--%';
-    let liveUpsPctTxt = '--%';
 
     if (!ina || !ina.ok) {
       stableBattUiState = null;
@@ -1149,7 +1145,6 @@ function renderStatus(d) {
       smoothedStatus = {
         ...d,
         pv: pvSmoothed,
-        ups: upsSmoothed,
         ina: {
           ...ina,
           busV: no12v ? liveBusV : effBusV,
@@ -1347,68 +1342,13 @@ function renderStatus(d) {
     }
     setTxt('pvNetSub', `Dipakai ${loadTWh.toFixed(2)} Wh · ${Number(ina?.mwhMv || 0).toFixed(1)} mWh/gerak`);
 
-    if (d.ups) {
-      const u = upsSmoothed || d.ups;
-      const upsM = (window.SolarEnergyMath && typeof window.SolarEnergyMath.computeUpsMetrics === 'function')
-        ? window.SolarEnergyMath.computeUpsMetrics(u)
-        : null;
-      const uPct = upsM ? upsM.pct : Math.max(0, Math.min(100, u.pct ?? 100));
-      const upsHw = upsM ? upsM.hw : !!(u.hw || u.est === false);
-      const batV = upsM ? upsM.batV : Number(u.batV || 0);
-      const isChg = upsM ? upsM.chg : !!u.chg;
-      liveUpsPctTxt = upsHw && batV > 0
-        ? `${uPct}% (${batV.toFixed(2)}V${isChg ? ' · Cas' : ''})`
-        : `${uPct}%${isChg ? ' · Cas' : ''}`;
-      setTxt('upsPctBig', `${uPct}%`);
-      const uSrcTag = document.getElementById('upsSourceTag');
-      if (uSrcTag) {
-        if (upsHw && batV > 0) {
-          uSrcTag.textContent = `${batV.toFixed(2)}V`;
-          uSrcTag.className = 'eff-mini-tag measured';
-        } else {
-          uSrcTag.textContent = 'Perkiraan';
-          uSrcTag.className = 'eff-mini-tag';
-        }
-      }
-      const uModePill = document.getElementById('upsModePill');
-      if (uModePill && upsM) {
-        uModePill.className = `status-pill ${upsM.pillCls} ups-mode-pill`;
-        setTxt('upsModeText', upsM.pillLabel);
-      }
-      const uBar = document.getElementById('upsBarFill');
-      if (uBar) {
-        uBar.style.width = `${uPct}%`;
-        uBar.style.background = isChg
-          ? 'linear-gradient(90deg,#0a84ff,#30d158)'
-          : (uPct < 25 ? '#ff3b30' : (uPct < 50 ? '#ff9f0a' : 'linear-gradient(90deg,#34c759,#30d158)'));
-      }
-      setTxt('upsMaVal', upsHw && batV > 0 ? `${batV.toFixed(2)} V · ~${u.ma ?? 145} mA` : `~${u.ma ?? 145} mA`);
-      setTxt('upsRemHVal', isChg ? (uPct >= 100 ? 'Penuh (USB)' : `Cas ~${(upsM?.estChgRemH ?? 0).toFixed(1)} jam`) : `~${Number(u.remH || 0).toFixed(1)} jam`);
-      setTxt('upsNeedVal', `+${u.needPct ?? (100 - uPct)}%`);
-      setTxt('upsUsedTxt', `${u.usedMah ?? 0} / ${u.capMah ?? 4400} mAh`);
-      setTxt('upsLastFullVal', `Penuh: ${upsM ? upsM.lastFull : (u.lastFull || '--')}`);
-      if (upsM) {
-        setTxt('upsStateDetailVal', isChg
-          ? (uPct >= 100 ? 'Penuh · USB Siaga' : `Sedang Cas · +${upsM.chgW.toFixed(2)} W`)
-          : `Dipakai (Discharge) · ${upsM.useW.toFixed(2)} W`);
-        setTxt('upsLastChgVal', `Cas: ${upsM.lastChg}`);
-        setTxt('upsDailyUsedVal', `${upsM.todayUsedMah.toFixed(1)} mAh · ${upsM.todayUsedWh.toFixed(2)} Wh`);
-        setTxt('upsChgMinVal', `${upsM.chgMin.toFixed(0)} mnt · penuh ~${upsM.estChgRemH.toFixed(1)} jam`);
-        setTxt('upsUsageRatesVal', `${upsM.usePerHourWh.toFixed(2)} / ${upsM.usePerDayWh.toFixed(1)} / ${upsM.usePerWeekWh.toFixed(0)} Wh`);
-        setTxt('upsChgRatesVal', `${upsM.todayChgWh.toFixed(2)} Wh · butuh ~${upsM.chgNeedPerDayWh.toFixed(1)} Wh/hr`);
-      }
-      pushUpsPowerSample(uPct, liveLoadW);
-      const accBody = document.getElementById('inaDetailsBody');
-      if (activeViewName === 'live' && accBody && !accBody.hidden) drawUpsPowerChart();
-    }
-
     // Update 3-second verdict, Watt Meter Aktual LCDs, live delta, accordion preview, layman guide, and area chart from ONE smoothedStatus
     lastSmoothedStatus = smoothedStatus;
     updateInaVerdictBanner(verdictTone, verdictMsg);
     renderWattMeterDisplays(smoothedStatus);
     updateInaChartLiveDelta(livePvW, liveLoadW, !!(ina && ina.ok));
     const akiPctLabel = liveNo12v ? '--%' : `${liveSoc}%`;
-    setTxt('inaDetailsPreview', `Aki 12V ${akiPctLabel} · Serap Cas ${liveCarPctTxt} · Baterai 5V ${liveUpsPctTxt}`);
+    setTxt('inaDetailsPreview', `Aki 12V ${akiPctLabel} · Serap Cas ${liveCarPctTxt}`);
     updateInaLaymanGuide(smoothedStatus);
     pushInaPowerTrendSample({
       ts: Date.now(),
@@ -1693,7 +1633,6 @@ function handleDirectTelem(j, transportLabel) {
     astro: j.astro || null,
     ina: j.ina || null,
     pv: j.pv || null,
-    ups: j.ups || null,
     rtc: {
       time: j.rtc?.t || '--',
       present: !!j.rtc?.p,
@@ -1808,8 +1747,6 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
       chartDirty = false;
       scheduleChartDraw();
       scheduleInaAreaChartDraw();
-      const accBody = document.getElementById('inaDetailsBody');
-      if (accBody && !accBody.hidden) drawUpsPowerChart();
       if (lastRenderedStatus?.servo) {
         const srv = lastRenderedStatus.servo;
         const lightEst = estimateLightSource(lastRenderedStatus.ldr1?.pct || 0, lastRenderedStatus.ldr2?.pct || 0, srv.deg, srv.invert, lastRenderedStatus.light);
@@ -2510,8 +2447,8 @@ const btnCsvBundle = document.getElementById('btnCsvBundle');
 if (btnCsvBundle) {
   btnCsvBundle.addEventListener('click', async () => {
     const r = document.getElementById('csvRangeSelect')?.value || '30d';
-    const sections = ['all', 'monitor', 'energy', 'servo', 'ups'];
-    showMacToast(`Mengunduh 5 file CSV (${r === '30d' ? '1 Bulan' : r})...`, 'ok');
+    const sections = ['all', 'monitor', 'energy', 'servo'];
+    showMacToast(`Mengunduh 4 file CSV (${r === '30d' ? '1 Bulan' : r})...`, 'ok');
     for (const sec of sections) {
       await triggerCsvFileDownload(buildCsvDownloadUrl(sec, r), `solartracker-${mqttDevId}-${sec}-${r}.csv`);
       await new Promise((res) => setTimeout(res, 320));
@@ -2612,113 +2549,6 @@ if (btnPingRtt) {
   btnPingRtt.addEventListener('click', () => {
     btnPingRtt.textContent = 'Ping...';
     sendSerialCmd('ping ' + Date.now());
-  });
-}
-const upsPowerHistory = [];
-let lastUpsSampleAt = 0;
-function pushUpsPowerSample(upsPct, pwrW) {
-  const now = Date.now();
-  if (upsPowerHistory.length > 0 && (now - lastUpsSampleAt) < 1000) return;
-  lastUpsSampleAt = now;
-  upsPowerHistory.push({ ups: upsPct, w: pwrW });
-  if (upsPowerHistory.length > 90) upsPowerHistory.shift();
-}
-
-function drawUpsPowerChart() {
-  const c = document.getElementById('upsPowerChart');
-  if (!c) return;
-  const ctx = c.getContext('2d');
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const wCss = Math.max(160, Math.floor(c.clientWidth || 300));
-  const hCss = 54;
-  if (c.width !== wCss * dpr || c.height !== hCss * dpr) {
-    c.width = wCss * dpr;
-    c.height = hCss * dpr;
-  }
-  ctx.save();
-  ctx.scale(dpr, dpr);
-  ctx.clearRect(0, 0, wCss, hCss);
-
-  const topPad = 16;
-  const botPad = 5;
-  const plotH = Math.max(12, hCss - topPad - botPad);
-
-  // Subtle horizontal grid (0%, 50%, 100%) below legend
-  ctx.strokeStyle = 'rgba(60, 60, 67, 0.08)';
-  ctx.lineWidth = 1;
-  [topPad, topPad + plotH / 2, hCss - botPad].forEach((y) => {
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(wCss, y); ctx.stroke();
-  });
-
-  if (upsPowerHistory.length < 2) {
-    ctx.fillStyle = '#86868b';
-    ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.fillText('Mengumpulkan sampel live...', 6, topPad + plotH / 2 + 3);
-    ctx.restore();
-    return;
-  }
-
-  const n = upsPowerHistory.length;
-  const xAt = (i) => (i / Math.max(1, n - 1)) * (wCss - 6) + 3;
-  const yUps = (pct) => (hCss - botPad) - (Math.max(0, Math.min(100, pct)) / 100) * plotH;
-  const maxW = Math.max(5, ...upsPowerHistory.map((p) => p.w));
-  const yW = (val) => (hCss - botPad) - (Math.max(0, Math.min(maxW, val)) / maxW) * plotH;
-
-  // Area fill under UPS % curve
-  const grad = ctx.createLinearGradient(0, topPad, 0, hCss - botPad);
-  grad.addColorStop(0, 'rgba(52, 199, 89, 0.24)');
-  grad.addColorStop(1, 'rgba(52, 199, 89, 0.02)');
-  ctx.beginPath();
-  ctx.moveTo(xAt(0), hCss - botPad);
-  upsPowerHistory.forEach((p, i) => ctx.lineTo(xAt(i), yUps(p.ups)));
-  ctx.lineTo(xAt(n - 1), hCss - botPad);
-  ctx.closePath();
-  ctx.fillStyle = grad;
-  ctx.fill();
-
-  // UPS % line (green)
-  ctx.beginPath();
-  upsPowerHistory.forEach((p, i) => {
-    const x = xAt(i), y = yUps(p.ups);
-    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-  });
-  ctx.strokeStyle = '#34c759';
-  ctx.lineWidth = 1.8;
-  ctx.stroke();
-
-  // 12V Power W line (amber)
-  ctx.beginPath();
-  upsPowerHistory.forEach((p, i) => {
-    const x = xAt(i), y = yW(p.w);
-    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-  });
-  ctx.strokeStyle = '#ff9f0a';
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
-
-  // Mini inline legend cleanly above the plot area
-  ctx.font = '600 9px -apple-system, BlinkMacSystemFont, sans-serif';
-  ctx.fillStyle = '#1d8f3b';
-  ctx.fillText('● UPS %', 4, 10);
-  ctx.fillStyle = '#c96f00';
-  ctx.fillText(`● Daya 12V (maks ${maxW.toFixed(1)}W)`, 52, 10);
-  ctx.restore();
-}
-
-const btnUpsFull = document.getElementById('btnUpsFull');
-let upsFullArmUntil = 0;
-if (btnUpsFull) {
-  btnUpsFull.addEventListener('click', () => {
-    if (!isAdmin) return;
-    const now = Date.now();
-    if (now > upsFullArmUntil) {
-      upsFullArmUntil = now + 5000;
-      showMacToast('Klik sekali lagi dalam 5 detik untuk menandai baterai 5V penuh 100%.', 'warn');
-      return;
-    }
-    upsFullArmUntil = 0;
-    sendSerialCmd('ups full');
-    showMacToast('Baterai cadangan 5V ditandai penuh 100%', 'ok');
   });
 }
 
@@ -4563,36 +4393,6 @@ const INA_HELP_CATALOG = {
     desc: 'Total waktu panel aktif mengikuti matahari dibanding waktu diam (sudah pas) dan redup.',
     range: 'Siang cerah normalnya banyak waktu di posisi Diam (pas).'
   },
-  ups_state: {
-    title: 'Status Cas / Dipakai Baterai 5V',
-    desc: 'Menunjukkan apakah baterai cadangan 2×18650 sedang diisi (Cas USB 5V), penuh, atau sedang dipakai (Discharge) menopang ESP32.',
-    range: 'Colok charger USB 5V bila sisa turun di bawah 25%.'
-  },
-  ups_last_chg: {
-    title: 'Terakhir Cas & Terakhir Penuh',
-    desc: 'Waktu terakhir baterai cadangan 5V menerima pengisian daya dan terakhir penuh 100%.',
-    range: 'Isi ulang tiap 18–24 jam bila tanpa suplai USB permanen.'
-  },
-  ups_daily_used: {
-    title: 'Pemakaian Baterai 5V Hari Ini',
-    desc: 'Total mAh dan Wh yang sudah keluar dari baterai cadangan 5V hari ini untuk menyalakan ESP32 & sensor.',
-    range: 'Pemakaian 24 jam penuh ESP32 sekitar ~20.5 Wh.'
-  },
-  ups_chg_time: {
-    title: 'Lama Cas & Perkiraan Penuh',
-    desc: 'Durasi pengisian baterai cadangan 5V dan perkiraan jam tersisa hingga 100%.',
-    range: 'Cas dari 0% ke 100% sekitar 6–8 jam.'
-  },
-  ups_usage_rates: {
-    title: 'Energi Dipakai (Jam / Hari / Minggu)',
-    desc: 'Perkiraan pemakaian listrik baterai 5V per jam, per hari (24 jam), dan per minggu (7 hari).',
-    range: 'Stabil ~0.85 Wh/jam · ~20.5 Wh/hari · ~143 Wh/minggu.'
-  },
-  ups_chg_rates: {
-    title: 'Cas Masuk & Kebutuhan Cas per Hari',
-    desc: 'Total Wh cas masuk hari ini dibanding kebutuhan cas harian agar baterai cadangan 5V tidak habis.',
-    range: 'Kebutuhan cas ~24.1 Wh/hari (~169 Wh/minggu).'
-  },
   servo_ctrl: {
     title: 'Penggerak Panel (Motor Servo)',
     desc: 'Mengatur kemiringan panel surya antara batas Timur dan Barat. Gunakan mode Otomatis untuk mengikuti cahaya, Ikut Jam saat banyak awan, Gabungan untuk hasil paling stabil, atau Manual untuk uji gerak. Buka "Pengaturan Lanjutan" untuk mengatur batas aman, geser sudut, dan jadwal terbit/terbenam.',
@@ -4732,11 +4532,6 @@ const INA_HELP_CATALOG = {
     title: 'Ketepatan Arah Panel ke Matahari',
     desc: 'Menunjukkan seberapa pas permukaan panel menghadap arah cahaya matahari. Semakin mendekati 100%, semakin banyak cahaya matahari yang bisa diubah menjadi listrik.',
     range: 'Arah sangat baik: 90% – 100%.'
-  },
-  ups: {
-    title: 'Baterai Cadangan 5V (Otak ESP32)',
-    desc: 'Sisa baterai cadangan 2×18650 yang khusus menyalakan ESP32, WiFi, dan sensor supaya alat tetap online meskipun aki 12V sedang dimatikan.',
-    range: 'Aman: di atas 30% (lebih dari 5 jam). Penuh: sekitar 4.15–4.20 V.'
   },
   en_overview: {
     title: 'Ringkasan Listrik Masuk & Pemakaian Alat',
@@ -5351,9 +5146,6 @@ function initInaPowerCardInteractions() {
       const nextOpen = accBody.hidden;
       accBody.hidden = !nextOpen;
       accBtn.setAttribute('aria-expanded', String(nextOpen));
-      if (nextOpen) {
-        requestAnimationFrame(() => drawUpsPowerChart());
-      }
     });
   }
 
@@ -5411,7 +5203,6 @@ function initInaPowerCardInteractions() {
       eyebrow: 'Tab 1 · Monitor & Servo',
       keys: [
         'watt_meter', 'aki', 'pv', 'load', 'net',
-        'ups', 'ups_state', 'ups_daily_used', 'ups_chg_time', 'ups_usage_rates', 'ups_chg_rates',
         'ldr_sensor', 'ldr_voltage', 'ldr_stability', 'ldr_polarity',
         'light_chart', 'servo_ctrl', 'servo_target_range', 'servo_motion', 'servo_light_vec', 'servo_clock_sched',
         'servo_modes', 'servo_astro', 'servo_adv_state', 'servo_limits', 'servo_trim_cal', 'servo_schedule_geo',

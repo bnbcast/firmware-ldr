@@ -21,9 +21,8 @@ const ZOOM_CALLOUTS = {
   3: { badge: '0x40 · 12V', sub: 'SCC LOAD+ → VIN+ → VIN−' },
   4: { badge: '5.0 V UPS', sub: 'Cek +/− 2×18650 · Lepas USB' },
   5: { badge: 'O (OFF) FLASH', sub: 'Matikan KCD11 saat Upload' },
-  6: { badge: '4× 10kΩ 1:1', sub: 'Wajib < 3.3V ke GPIO32/33' },
-  7: { badge: 'PCB SOLDER', sub: 'Common GND Bus · Cek Short' },
-  8: { badge: '17.0V · 0x41', sub: 'Pad A0 Disolder · Isolasi PV−' }
+  6: { badge: 'PCB SOLDER', sub: 'Common GND Bus · Cek Short' },
+  7: { badge: '17.0V · 0x41', sub: 'Pad A0 Disolder · Isolasi PV−' }
 };
 
 export const PARTS_INVENTORY = [
@@ -31,7 +30,7 @@ export const PARTS_INVENTORY = [
   { file: 'part_esp32.webp',    hotspotId: 'esp32',     code: 'ST-102', qty: '1x',      name: 'ESP32 GOOUUU V4' },
   { file: 'part_xl4015.webp',   hotspotId: 'xl4015',    code: 'ST-103', qty: '2x',      name: 'XL4015 Buck (6.5V / 17V)' },
   { file: 'part_ina219.webp',   hotspotId: 'ina219',    code: 'ST-104', qty: '2x',      name: 'INA219 (0x40 & 0x41)' },
-  { file: 'part_ups.webp',      hotspotId: 'ups',       code: 'ST-105', qty: '1x',      name: 'UPS QF-M6001-2 + 4×10kΩ' },
+  { file: 'part_ups.webp',      hotspotId: 'ups',       code: 'ST-105', qty: '1x',      name: 'UPS QF-M6001-2 (2×18650)' },
   { file: 'part_switch.webp',   hotspotId: 'ups_switch',code: 'ST-106', qty: '1x',      name: 'Saklar KCD11 (I/O)' },
   { file: 'part_ldr.webp',      hotspotId: 'ldr',       code: 'ST-107', qty: '2x',      name: 'Modul LDR Timur & Barat' },
   { file: 'part_battery.webp',  hotspotId: 'battery',   code: 'ST-108', qty: '1x',      name: 'Aki VRLA 12V INCOE SA-20' },
@@ -223,7 +222,7 @@ export function renderManualBookSheetHtml(stage = FULL_BUILD_STAGE, mode = 'ikea
         </div>
         <div class="ikea-step-nav">
           <button type="button" class="ikea-step-nav-btn" data-step-delta="-1" ${s <= MIN_BUILD_STAGE ? 'disabled' : ''} aria-label="Tahap sebelumnya">‹</button>
-          <span class="ikea-step-badge">Tahap ${st.index}/8</span>
+          <span class="ikea-step-badge">Tahap ${st.index}/${FULL_BUILD_STAGE}</span>
           <button type="button" class="ikea-step-nav-btn" data-step-delta="1" ${s >= FULL_BUILD_STAGE ? 'disabled' : ''} aria-label="Tahap berikutnya">›</button>
         </div>
       </div>

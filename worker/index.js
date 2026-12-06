@@ -81,17 +81,7 @@ const EXTRA_COLUMNS = [
   ['batt_st', "TEXT DEFAULT 'OFFLINE'"],
   ['mwh_mv', 'REAL DEFAULT 0'],
   ['sag_3v3', 'INTEGER DEFAULT 0'],
-  ['emi_sd', 'INTEGER DEFAULT 0'],
-  ['ups_hw', 'INTEGER DEFAULT 0'],
-  ['ups_bat_v', 'REAL DEFAULT 0'],
-  ['ups_vin_v', 'REAL DEFAULT 0'],
-  ['ups_chg', 'INTEGER DEFAULT 0'],
-  ['ups_pct', 'INTEGER DEFAULT 100'],
-  ['ups_ma', 'REAL DEFAULT 145'],
-  ['ups_use_w', 'REAL DEFAULT 0.85'],
-  ['ups_chg_w', 'REAL DEFAULT 0'],
-  ['ups_today_wh', 'REAL DEFAULT 0'],
-  ['ups_chg_min', 'REAL DEFAULT 0']
+  ['emi_sd', 'INTEGER DEFAULT 0']
 ];
 
 async function ensureSchema(db) {
@@ -141,17 +131,7 @@ async function ensureSchema(db) {
         batt_st TEXT DEFAULT 'OFFLINE',
         mwh_mv REAL DEFAULT 0,
         sag_3v3 INTEGER DEFAULT 0,
-        emi_sd INTEGER DEFAULT 0,
-        ups_hw INTEGER DEFAULT 0,
-        ups_bat_v REAL DEFAULT 0,
-        ups_vin_v REAL DEFAULT 0,
-        ups_chg INTEGER DEFAULT 0,
-        ups_pct INTEGER DEFAULT 100,
-        ups_ma REAL DEFAULT 145,
-        ups_use_w REAL DEFAULT 0.85,
-        ups_chg_w REAL DEFAULT 0,
-        ups_today_wh REAL DEFAULT 0,
-        ups_chg_min REAL DEFAULT 0
+        emi_sd INTEGER DEFAULT 0
       )`
     ).run();
 
@@ -188,8 +168,6 @@ async function ensureSchema(db) {
         sum_pv_v REAL DEFAULT 0,
         sum_pv_ma REAL DEFAULT 0,
         sum_load_v REAL DEFAULT 0,
-        sum_ups_ma REAL DEFAULT 0,
-        sum_ups_use_w REAL DEFAULT 0,
         min_ts INTEGER DEFAULT 0,
         max_ts INTEGER DEFAULT 0,
         PRIMARY KEY (dev, hr)
@@ -201,10 +179,10 @@ async function ensureSchema(db) {
     if (!ehCheck.results || ehCheck.results.length === 0) {
       await db.prepare(
         `INSERT OR IGNORE INTO energy_hourly
-         (dev, hr, cnt, sum_pv_w, max_pv_w, sum_load_w, sum_cos, max_pv_ok, sum_pv_v, sum_pv_ma, sum_load_v, sum_ups_ma, sum_ups_use_w, min_ts, max_ts)
+         (dev, hr, cnt, sum_pv_w, max_pv_w, sum_load_w, sum_cos, max_pv_ok, sum_pv_v, sum_pv_ma, sum_load_v, min_ts, max_ts)
          SELECT dev, CAST(ts / 3600000 AS INTEGER) AS hr,
                 COUNT(*), SUM(pv_w), MAX(pv_w), SUM(load_w), SUM(cos_eff), MAX(pv_ok),
-                SUM(pv_v), SUM(pv_ma), SUM(load_v), SUM(ups_ma), SUM(ups_use_w),
+                SUM(pv_v), SUM(pv_ma), SUM(load_v),
                 MIN(ts), MAX(ts)
          FROM telemetry_history
          WHERE ts >= ?
@@ -366,13 +344,11 @@ function computePowerRates(row) {
   const idle12vW = idleBaseW * 0.88;
   const lossBuckW = load12vW * 0.12;
 
-  const rawUpsMa = safeNum(r.ups_ma ?? r.avg_ups_ma, 145);
-  const upsMa = rawUpsMa > 0 ? Math.min(2000, rawUpsMa) : 145;
-  const ups5vW = Math.max(0.1, (upsMa * 5.0) / 1000);
+  const upsMa = 145;
+  const ups5vW = (upsMa * 5.0) / 1000;
   const sensorsW = 0.039; // 2x LDR/LM393 (23mW) + DS1307/AT24C32 (10mW) + INA219x2 (6mW)
   const esp32W = Math.max(0.05, ups5vW - sensorsW);
-  const rawUpsUseW = safeNum(r.ups_use_w ?? r.avg_ups_use_w, 0);
-  const upsOutW = rawUpsUseW > 0.05 ? rawUpsUseW : (ups5vW / 0.85);
+  const upsOutW = ups5vW / 0.85;
   const lossUpsW = Math.max(0, upsOutW - ups5vW);
   const trackerTotalW = servoW + idle12vW + esp32W + sensorsW;
   const wasteW = lossAoiW + lossBuckW + lossSccW + lossBattW + lossUpsW;
@@ -592,24 +568,12 @@ export default {
         const netWh = safeNum(j.pv?.netWh, pvTWh - loadTWh);
         const battComp = computeCompensatedBatt(loadV, loadMa, !!pvOk, pvV, pvMa, safeNum(j.ina?.effV, 0), j.ina?.soc, String(j.ina?.st || 'OFFLINE'));
 
-        const upsHw = j.ups?.hw ? 1 : 0;
-        const upsBatV = clamp(safeNum(j.ups?.batV, 0), 0, 10);
-        const upsVinV = clamp(safeNum(j.ups?.vinV, 0), 0, 20);
-        const upsChg = j.ups?.chg ? 1 : 0;
-        const upsPct = clamp(Math.round(safeNum(j.ups?.pct, 100)), 0, 100);
-        const upsMa = clamp(safeNum(j.ups?.ma, 145), 0, 5000);
-        const upsUseW = clamp(safeNum(j.ups?.useW, 0.85), 0, 30);
-        const upsChgW = clamp(safeNum(j.ups?.chgW, 0), 0, 30);
-        const upsTodayWh = Math.max(0, safeNum(j.ups?.todayUsedWh, 0));
-        const upsChgMin = Math.max(0, safeNum(j.ups?.chgMin, 0));
-
         await env.DB.prepare(
           `INSERT INTO telemetry_history
            (ts, dev, l1_raw, l1_mv, l1_pct, l2_raw, l2_mv, l2_pct, srv_deg, srv_mode, dec, delta, rssi, temp_c, heap, bo, faults,
             lux, wm2, clr_wm2, astro_el, astro_az, aoi_deg, cos_eff, srv_moves,
-            pv_ok, pv_src, pv_st, pv_v, pv_ma, pv_w, pv_twh, load_v, load_ma, load_w, load_twh, net_wh, batt_soc, batt_st, mwh_mv, sag_3v3, emi_sd,
-            ups_hw, ups_bat_v, ups_vin_v, ups_chg, ups_pct, ups_ma, ups_use_w, ups_chg_w, ups_today_wh, ups_chg_min)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            pv_ok, pv_src, pv_st, pv_v, pv_ma, pv_w, pv_twh, load_v, load_ma, load_w, load_twh, net_wh, batt_soc, batt_st, mwh_mv, sag_3v3, emi_sd)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).bind(
           ts, dev,
           clamp(safeNum(j.l1?.raw, 0), 0, 4095), clamp(safeNum(j.l1?.mv, 0), 0, 5000), clamp(safeNum(j.l1?.pct, 0), 0, 100),
@@ -623,8 +587,7 @@ export default {
           pvOk, pvSrc, pvSt, pvV, pvMa, pvW, pvTWh,
           loadV, loadMa, loadW, loadTWh, netWh,
           battComp.soc, String(battComp.battSt || 'OFFLINE').slice(0, 16), Math.max(0, safeNum(j.ina?.mwhMv, 0)),
-          Math.max(0, safeNum(j.pwr?.sagMv, 0)), Math.max(0, safeNum(j.pwr?.emiSd, 0)),
-          upsHw, upsBatV, upsVinV, upsChg, upsPct, upsMa, upsUseW, upsChgW, upsTodayWh, upsChgMin
+          Math.max(0, safeNum(j.pwr?.sagMv, 0)), Math.max(0, safeNum(j.pwr?.emiSd, 0))
         ).run();
 
         // Maintain 1-hour rollup table so /api/energy never scans 30d of raw rows
@@ -632,8 +595,8 @@ export default {
         const cosEffVal = clamp(safeNum(j.astro?.eff, 100), 0, 100);
         await env.DB.prepare(
           `INSERT INTO energy_hourly
-           (dev, hr, cnt, sum_pv_w, max_pv_w, sum_load_w, sum_cos, max_pv_ok, sum_pv_v, sum_pv_ma, sum_load_v, sum_ups_ma, sum_ups_use_w, min_ts, max_ts)
-           VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (dev, hr, cnt, sum_pv_w, max_pv_w, sum_load_w, sum_cos, max_pv_ok, sum_pv_v, sum_pv_ma, sum_load_v, min_ts, max_ts)
+           VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(dev, hr) DO UPDATE SET
              cnt = cnt + 1,
              sum_pv_w = sum_pv_w + excluded.sum_pv_w,
@@ -644,12 +607,10 @@ export default {
              sum_pv_v = sum_pv_v + excluded.sum_pv_v,
              sum_pv_ma = sum_pv_ma + excluded.sum_pv_ma,
              sum_load_v = sum_load_v + excluded.sum_load_v,
-             sum_ups_ma = sum_ups_ma + excluded.sum_ups_ma,
-             sum_ups_use_w = sum_ups_use_w + excluded.sum_ups_use_w,
              min_ts = MIN(min_ts, excluded.min_ts),
              max_ts = MAX(max_ts, excluded.max_ts)`
         ).bind(
-          dev, hr, pvW, pvW, loadW, cosEffVal, pvOk, pvV, pvMa, loadV, upsMa, upsUseW, ts, ts
+          dev, hr, pvW, pvW, loadW, cosEffVal, pvOk, pvV, pvMa, loadV, ts, ts
         ).run();
         for (const k of energyMemCache.keys()) {
           if (k.startsWith(`${dev}:`)) energyMemCache.delete(k);
@@ -681,8 +642,7 @@ export default {
       const { results } = await env.DB.prepare(
         `SELECT ts, l1_raw, l1_pct, l2_raw, l2_pct, srv_deg, delta, rssi, temp_c, bo, faults,
                 lux, wm2, clr_wm2, astro_el, astro_az, aoi_deg, cos_eff,
-                pv_ok, pv_v, pv_ma, pv_w, pv_twh, load_v, load_ma, load_w, load_twh, net_wh, batt_soc, batt_st,
-                ups_hw, ups_bat_v, ups_pct, ups_ma, ups_use_w, ups_today_wh
+                pv_ok, pv_v, pv_ma, pv_w, pv_twh, load_v, load_ma, load_w, load_twh, net_wh, batt_soc, batt_st
          FROM telemetry_history WHERE dev = ? AND ts >= ? ORDER BY ts ASC LIMIT 3000`
       ).bind(dev, since).all();
 
@@ -746,10 +706,7 @@ export default {
             eff_load_v: avgKey(sl, 'eff_load_v', 2),
             load_ma: avgKey(sl, 'load_ma', 0),
             load_w: avgKey(sl, 'load_w', 2),
-            batt_soc: avgKey(sl, 'batt_soc', 0),
-            ups_bat_v: avgKey(sl, 'ups_bat_v', 2),
-            ups_pct: avgKey(sl, 'ups_pct', 0),
-            ups_use_w: avgKey(sl, 'ups_use_w', 2)
+            batt_soc: avgKey(sl, 'batt_soc', 0)
           });
         }
       }
@@ -776,7 +733,6 @@ export default {
           avgCosEff: rows.length ? Math.round((sumCos / rows.length) * 10) / 10 : 0,
           maxPvW: Math.round(maxPvW * 100) / 100,
           latestNetWh: last ? Math.round(Number(last.net_wh || 0) * 100) / 100 : 0,
-          latestUpsPct: last ? Number(last.ups_pct ?? 100) : 100,
           maxTemp: Math.round(maxTemp * 10) / 10,
           maxBo
         },
@@ -787,13 +743,12 @@ export default {
           el: r.astro_el ?? 0, az: r.astro_az ?? 90, aoi: r.aoi_deg ?? 0, cosEff: r.cos_eff ?? 100,
           pvOk: !!r.pv_ok, pvV: r.pv_v ?? 0, pvMa: r.pv_ma ?? 0, pvW: r.pv_w ?? 0, pvTWh: r.pv_twh ?? 0,
           loadV: r.load_v ?? 0, effLoadV: r.eff_load_v ?? r.load_v ?? 0, loadMa: r.load_ma ?? 0, loadW: r.load_w ?? 0, loadTWh: r.load_twh ?? 0,
-          netWh: r.net_wh ?? 0, soc: r.batt_soc ?? 0, battSt: r.batt_st || 'OFFLINE',
-          upsHw: !!r.ups_hw, upsBatV: r.ups_bat_v ?? 0, upsPct: r.ups_pct ?? 100, upsUseW: r.ups_use_w ?? 0.85
+          netWh: r.net_wh ?? 0, soc: r.batt_soc ?? 0, battSt: r.batt_st || 'OFFLINE'
         }))
       });
     }
 
-    // 5. Flat Thesis CSV History Export (live | 1h | 24h | 7d | 30d; section: all | monitor | servo | energy | ups)
+    // 5. Flat Thesis CSV History Export (live | 1h | 24h | 7d | 30d; section: all | monitor | servo | energy)
     if (path === '/api/history.csv' && request.method === 'GET') {
       await ensureSchema(env.DB);
       const dev = (url.searchParams.get('dev') || 'rig1').slice(0, 24);
@@ -809,7 +764,6 @@ export default {
                 srv_deg, srv_mode, srv_moves, dec, delta,
                 pv_ok, pv_src, pv_st, pv_v, pv_ma, pv_w, pv_twh,
                 load_v, load_ma, load_w, load_twh, net_wh, batt_soc, batt_st, mwh_mv,
-                ups_hw, ups_bat_v, ups_vin_v, ups_chg, ups_pct, ups_ma, ups_use_w, ups_chg_w, ups_today_wh, ups_chg_min,
                 sag_3v3, emi_sd, rssi, temp_c, heap, bo, faults
          FROM telemetry_history WHERE dev = ? AND ts >= ? ORDER BY ts ASC LIMIT 10000`
       ).bind(dev, since).all();
@@ -828,10 +782,6 @@ export default {
         ['load_v', r => r.load_v ?? 0], ['load_ma', r => r.load_ma ?? 0], ['load_w', r => r.load_w ?? 0], ['load_today_wh', r => r.load_twh ?? 0],
         ['net_wh', r => r.net_wh ?? 0], ['batt_soc', r => r.batt_soc ?? 0], ['batt_state', r => r.batt_st || 'OFFLINE'],
         ['mwh_per_move', r => r.mwh_mv ?? 0],
-        ['ups_hw', r => r.ups_hw ?? 0], ['ups_bat_v', r => r.ups_bat_v ?? 0], ['ups_vin_v', r => r.ups_vin_v ?? 0],
-        ['ups_chg', r => r.ups_chg ?? 0], ['ups_pct', r => r.ups_pct ?? 100], ['ups_ma', r => r.ups_ma ?? 145],
-        ['ups_use_w', r => r.ups_use_w ?? 0.85], ['ups_chg_w', r => r.ups_chg_w ?? 0],
-        ['ups_today_wh', r => r.ups_today_wh ?? 0], ['ups_chg_min', r => r.ups_chg_min ?? 0],
         ['rail3v3_sag_mv', r => r.sag_3v3 ?? 0], ['emi_sd', r => r.emi_sd ?? 0],
         ['rssi', r => r.rssi ?? 0], ['temp_c', r => r.temp_c ?? 0], ['heap', r => r.heap ?? 0],
         ['bo', r => r.bo ?? 0], ['faults', r => r.faults || '']
@@ -839,8 +789,7 @@ export default {
       const SECTION_ALLOW = {
         monitor: new Set(['ts_iso', 'dev', 'ldr1_raw', 'ldr1_mv', 'ldr1_pct', 'ldr2_raw', 'ldr2_mv', 'ldr2_pct', 'lux', 'ldr_irr_wm2', 'clear_sky_wm2', 'astro_el_deg', 'astro_az_deg', 'aoi_deg', 'cos_eff_pct', 'rail3v3_sag_mv', 'emi_sd', 'rssi', 'temp_c', 'heap', 'bo', 'faults']),
         servo: new Set(['ts_iso', 'dev', 'servo_deg', 'servo_mode', 'servo_moves', 'decision', 'delta_pct', 'ldr1_pct', 'ldr2_pct', 'cos_eff_pct', 'mwh_per_move', 'load_ma', 'load_w', 'faults']),
-        energy: new Set(['ts_iso', 'dev', 'pv_ok', 'pv_src', 'pv_st', 'pv_v', 'pv_ma', 'pv_w', 'pv_today_wh', 'load_v', 'load_ma', 'load_w', 'load_today_wh', 'net_wh', 'batt_soc', 'batt_state', 'mwh_per_move', 'lux', 'clear_sky_wm2', 'cos_eff_pct']),
-        ups: new Set(['ts_iso', 'dev', 'ups_hw', 'ups_bat_v', 'ups_vin_v', 'ups_chg', 'ups_pct', 'ups_ma', 'ups_use_w', 'ups_chg_w', 'ups_today_wh', 'ups_chg_min', 'rail3v3_sag_mv', 'bo'])
+        energy: new Set(['ts_iso', 'dev', 'pv_ok', 'pv_src', 'pv_st', 'pv_v', 'pv_ma', 'pv_w', 'pv_today_wh', 'load_v', 'load_ma', 'load_w', 'load_today_wh', 'net_wh', 'batt_soc', 'batt_state', 'mwh_per_move', 'lux', 'clear_sky_wm2', 'cos_eff_pct'])
       };
       const section = SECTION_ALLOW[rawSection] ? rawSection : 'all';
       const cols = section === 'all' ? ALL_COLS : ALL_COLS.filter(([name]) => SECTION_ALLOW[section].has(name));
@@ -895,8 +844,6 @@ export default {
                   (sum_pv_v / MAX(1, cnt)) AS avg_pv_v,
                   (sum_pv_ma / MAX(1, cnt)) AS avg_pv_ma,
                   (sum_load_v / MAX(1, cnt)) AS avg_load_v,
-                  (sum_ups_ma / MAX(1, cnt)) AS avg_ups_ma,
-                  (sum_ups_use_w / MAX(1, cnt)) AS avg_ups_use_w,
                   min_ts, max_ts
            FROM energy_hourly
            WHERE dev = ? AND hr >= ?
@@ -904,7 +851,7 @@ export default {
            LIMIT 800`
         ).bind(dev, since30dHr).all(),
         env.DB.prepare(
-          `SELECT ts, pv_w, load_w, cos_eff, pv_ok, pv_v, pv_ma, load_v, ups_ma, ups_use_w
+          `SELECT ts, pv_w, load_w, cos_eff, pv_ok, pv_v, pv_ma, load_v
            FROM telemetry_history
            WHERE dev = ? AND ts >= ?
            ORDER BY ts DESC
