@@ -1,5 +1,5 @@
 // ============================================================================
-// ESP32 Solar-Tracker Sensor & Servo MG996R Rig — Single-File Firmware v0.8.4-ota-pvfix
+// ESP32 Solar-Tracker Sensor & Servo MG996R Rig — Single-File Firmware v0.8.5-ota-pvfix
 // Features: LDR1(Timur)/LDR2(Barat) + DS1307 RTC + Dual INA219 (0x40 Load / 0x41 PV on shared I2C)
 //           + Dual XL4015 (#1 ~6.5V Servo, #2 ~17.0V PV Clamp)
 //           + MG996R Soft-Start/Slew + Brownout Safe-Lock + Captive Portal WiFi + MQTT TLS + NOAA Astro
@@ -69,7 +69,7 @@
 // 1. Hardware Pins & Configuration Constants
 // ============================================================================
 namespace Config {
-constexpr const char* FIRMWARE_VERSION = "0.8.4-ota-pvfix";
+constexpr const char* FIRMWARE_VERSION = "0.8.5-ota-pvfix";
 constexpr const char* PROJECT_NAME     = "Solar Tracker ESP32 + Optical & Solar Physics";
 constexpr const char* DEFAULT_OTA_URL  = "https://bnbcast.github.io/firmware-ldr/firmware.bin";
 
@@ -1386,7 +1386,7 @@ struct PvIna219Monitor {
         sampleCount = 0;
     }
 
-    void sample(uint8_t rtcDay, bool rtcValid) {
+    void sample(uint8_t rtcDay, bool rtcValid, float refLoadBusV = 0.0f, uint32_t maxLux = 99999UL) {
         uint32_t now = millis();
         if (!present) {
             // Non-blocking hot-detect every 5s across Wire1 (GPIO25/26: 0x40/0x41) and Wire (GPIO21/22: 0x41)
@@ -1416,11 +1416,17 @@ struct PvIna219Monitor {
             return;
         }
         i2cErrStreak = 0;
+        float busVPreview = static_cast<float>(rawBus >> 3) * 0.004f;
         int16_t rawShuntSigned = static_cast<int16_t>(rawShunt);
         float rawShuntMvCand = static_cast<float>(rawShuntSigned) * 0.01f;
-        bool exact4096Step = (rawShunt != 0U) && ((rawShunt & 0x0FFFU) == 0U);
-        bool isQuantGlitch = exact4096Step && !(lastCleanMa >= 300.0f && fabsf(fabsf(rawShuntMvCand * 10.0f) - lastCleanMa) <= 80.0f);
-        if (isQuantGlitch) {
+        float candMa = fabsf(rawShuntMvCand * 10.0f);
+        uint16_t rem4096 = static_cast<uint16_t>(rawShunt & 0x0FFFU);
+        uint16_t dist4096 = (rem4096 <= 2048U) ? rem4096 : static_cast<uint16_t>(4096U - rem4096);
+        bool near4096Step = (abs(rawShuntSigned) >= 3500) && (dist4096 <= 80U);
+        bool isQuantGlitch = near4096Step && !(lastCleanMa >= 300.0f && fabsf(candMa - lastCleanMa) <= 80.0f);
+        bool isDarkReverseGhost = (refLoadBusV >= 10.0f && busVPreview <= (refLoadBusV + 0.05f) && maxLux < 50UL && candMa >= 150.0f);
+        bool isGlitchSample = isQuantGlitch || isDarkReverseGhost;
+        if (isGlitchSample) {
             ++glitchCount;
             if (glitchCount >= 5 && (now - lastCalRetryMs) >= 10000UL) {
                 (void)writeReg16(0x00, 0x8000);
@@ -1429,7 +1435,8 @@ struct PvIna219Monitor {
                 (void)writeReg16(0x05, 0x1000);
                 lastCalRetryMs = now;
                 glitchCount = 0;
-                logf(LogLevel::WARN, "PWR", "INA219 #2 PV shunt 0x%04X glitch diabaikan (reset chip)", static_cast<unsigned>(rawShunt));
+                logf(LogLevel::WARN, "PWR", "INA219 #2 PV shunt 0x%04X glitch diabaikan (dist=%u, lux=%lu)",
+                     static_cast<unsigned>(rawShunt), static_cast<unsigned>(dist4096), static_cast<unsigned long>(maxLux));
             }
         } else {
             glitchCount = 0;
@@ -1456,8 +1463,8 @@ struct PvIna219Monitor {
         }
 
         ovf     = (rawBus & 0x0001) != 0;
-        busV    = static_cast<float>(rawBus >> 3) * 0.004f;
-        shuntMv = isQuantGlitch ? 0.0f : rawShuntMvCand;
+        busV    = busVPreview;
+        shuntMv = isGlitchSample ? 0.0f : rawShuntMvCand;
         if (!isfinite(busV) || busV < 0.0f) busV = 0.0f;
         if (busV > 32.0f) busV = 32.0f;
         if (!isfinite(shuntMv)) shuntMv = 0.0f;
@@ -1479,7 +1486,7 @@ struct PvIna219Monitor {
             currentMa = fabsf(shuntMv * 10.0f);
             if (!isfinite(currentMa) || currentMa < 1.5f) currentMa = 0.0f;
             if (currentMa > 5000.0f) currentMa = 5000.0f;
-            if (!isQuantGlitch) lastCleanMa = currentMa;
+            if (!isGlitchSample) lastCleanMa = currentMa;
             powerW = busV * currentMa / 1000.0f;
             if (!isfinite(powerW) || powerW < 0.0f) powerW = 0.0f;
             if (minBusV < 1.0f || busV < minBusV) minBusV = busV;
@@ -1494,7 +1501,8 @@ struct PvIna219Monitor {
                 dispMa   = dispMa   * 0.75f + currentMa * 0.25f;
                 dispW    = dispW    * 0.75f + powerW * 0.25f;
             }
-            if ((currentMa == 0.0f && dispMa < 2.0f) || (isQuantGlitch && lastCleanMa < 15.0f)) {
+            if ((currentMa == 0.0f && dispMa < 2.0f) || (isGlitchSample && lastCleanMa < 15.0f)) {
+                avgMa  = 0.0f;
                 dispMa = 0.0f;
                 dispW  = 0.0f;
             }
@@ -1505,7 +1513,7 @@ struct PvIna219Monitor {
         }
         ++sampleCount;
 
-        bool sanePv = (currentMa <= 3500.0f && powerW <= 60.0f);
+        bool sanePv = (!isGlitchSample && currentMa <= 3500.0f && powerW <= 60.0f);
         if (sanePv && dispMa > peakMa) peakMa = dispMa;
         if (sanePv && dispW > peakW) peakW = dispW;
 
@@ -4569,7 +4577,7 @@ void loop() {
         uint32_t maxLux = (sd.lux1 > sd.lux2) ? sd.lux1 : sd.lux2;
         bool prevStall = gIna.stallTripped;
         bool prevBSave = gIna.battSaveMode;
-        gPvIna.sample(gRtcD, (gRtcPresent && gRtcPlausible));
+        gPvIna.sample(gRtcD, (gRtcPresent && gRtcPlausible), (gIna.present ? gIna.busV : 0.0f), maxLux);
         gIna.sample(gServo.isMoving(), gServo.pwmActive, gServo.moveCount,
                     gRtcD, (gRtcPresent && gRtcPlausible), sd.sunDetected,
                     maxLux, gAstroCosEffPct,
