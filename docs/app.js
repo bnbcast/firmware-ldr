@@ -862,7 +862,7 @@ function renderStatus(d) {
   const trimVal = srv.trim || 0;
   setTxt('servoTrimTxt', `${trimVal >= 0 ? '+' : ''}${trimVal}°`);
   setTxt('servoInvTxt', srv.invert ? 'Dibalik' : 'Normal');
-  setTxt('servoPwmTxt', srv.locked ? 'Dikunci' : (bSavePaused ? 'Dijeda: LOAD <11.8V' : (srv.softStart ? 'Bergerak Halus' : (srv.pwm ? 'Aktif' : 'Siaga'))));
+  setTxt('servoPwmTxt', srv.locked ? 'Dikunci' : (window._pendingServoMode ? 'Menyinkronkan...' : (bSavePaused ? 'Dijeda: LOAD <11.8V' : (srv.softStart ? 'Bergerak Halus' : (srv.pwm ? 'Aktif' : 'Siaga')))));
 
   let schedPreviewStr = '06:00–18:00';
   const clkEl = document.getElementById('clockTargetTxt');
@@ -1107,7 +1107,7 @@ function renderStatus(d) {
       const bar = document.getElementById('inaSocBar');
       bar.style.width = no12v ? '0%' : `${soc}%`;
       bar.style.background = soc < 25 ? '#ff3b30' : (soc < 50 ? '#ff9f0a' : 'linear-gradient(90deg,#34c759,#30d158)');
-      const runH = Number(ina.runH || 0);
+      const runH = Number((battView && !no12v) ? battView.estRunH : (ina.runH || 0));
       const runFmt = runH >= 48 ? `~${(runH / 24).toFixed(1)} hari` : `~${runH.toFixed(1)} jam`;
       document.getElementById('inaRunH').textContent = no12v ? 'Menunggu aki 12V' : `Perkiraan tahan: ${runFmt}`;
       document.getElementById('inaCumTxt').textContent =
@@ -1118,9 +1118,10 @@ function renderStatus(d) {
         chgBadge.textContent = no12v ? '12V OFF' : (effIsChg ? 'SEDANG CAS' : 'TIDAK CAS');
         chgBadge.className = `batt-badge ${(!no12v && effIsChg) ? 'batt-badge-chg' : 'batt-badge-idle'}`;
       }
-      const needPct = Math.max(0, 100 - soc);
+      const needPct = (battView && typeof battView.needPct === 'number') ? battView.needPct : Math.max(0, 100 - soc);
+      const needWh = (battView && typeof battView.needWh === 'number') ? battView.needWh : Number(ina.needWh || 0);
       setTxt('inaNeedPctTxt', no12v ? '--%' : `+${needPct}%`);
-      setTxt('inaNeedWhTxt', no12v ? '(aki 12V belum aktif)' : `(~${Number(ina.needWh || 0).toFixed(1)} Wh)`);
+      setTxt('inaNeedWhTxt', no12v ? '(aki 12V belum aktif)' : `(~${needWh.toFixed(1)} Wh)`);
       setTxt('inaLastChgVal', ina.lastChg || '--');
       setTxt('inaDailyVal', `${Number(ina.tMah || 0).toFixed(1)} mAh · ${Number(ina.tWh || 0).toFixed(2)} Wh`);
       setTxt('inaChgEffVal', `${ina.chgMin ?? 0} mnt · ${Number(ina.mwhMv || 0).toFixed(1)} mWh/gerak`);
@@ -1773,10 +1774,14 @@ function postServo(payload) {
   return true;
 }
 
+let lastServoBtnMs = 0;
 document.querySelectorAll('button[data-srv]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const cmd = btn.dataset.srv;
     if (!cmd) return;
+    const nowClick = Date.now();
+    if (btn.dataset.mode && (nowClick - lastServoBtnMs) < 350) return;
+    lastServoBtnMs = nowClick;
     const isTrackCmd = (cmd === 'auto' || cmd === 'clock' || cmd === 'hybrid');
     const wasLocked = !!(lastRenderedStatus?.servo?.locked);
     const wasBSave = !!(lastRenderedStatus?.ina?.bSave);
@@ -1798,6 +1803,7 @@ document.querySelectorAll('button[data-srv]').forEach((btn) => {
       window._pendingServoMode = { mode: m, until: Date.now() + 3500 };
       const sCls = (m === 'AUTO' || m === 'CLOCK' || m === 'HYBRID') ? 'st-ok' : 'st-warn';
       setPill('servoModePill', 'servoModeText', sCls, m);
+      setTxt('servoPwmTxt', 'Menyinkronkan...');
       document.querySelectorAll('.mac-segmented .seg-btn[data-mode]').forEach((b) => {
         b.classList.toggle('active', b === btn);
       });

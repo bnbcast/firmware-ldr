@@ -517,14 +517,17 @@ test('computeStableBatteryView detects SCC LOAD+ voltage drop and smooths passin
 
   // Passing cloud polarization swing: sudden drop from 12.52V @ 750mA to 12.15V @ 150mA
   const sunny = computeStableBatteryView({
-    ina: { ok: true, busV: 12.52, ma: 16 },
+    ina: { ok: true, busV: 12.52, ma: 16, idleMa: 16 },
     pv: { ok: true, busV: 13.09, ma: 750 }
   }, null);
   const cloud = computeStableBatteryView({
-    ina: { ok: true, busV: 12.15, ma: 16 },
+    ina: { ok: true, busV: 12.15, ma: 820, idleMa: 16 }, // includes 820mA brief servo burst!
     pv: { ok: true, busV: 12.65, ma: 150 }
   }, sunny.nextState);
   assert.ok(Math.abs(cloud.soc - sunny.soc) <= 2, `Expected rate-limited <=2% step, got ${sunny.soc}% -> ${cloud.soc}%`);
+  assert.equal(cloud.needPct, 100 - cloud.soc);
+  assert.equal(cloud.needWh, Math.round((138.6 * cloud.needPct / 100) * 10) / 10);
+  assert.ok(cloud.estRunH >= 200, `Expected brief 820mA servo burst not to collapse estRunH (${cloud.estRunH}h)`);
 
   // No 12V disconnected resets cleanly
   const offView = computeStableBatteryView({ ina: { ok: true, busV: 1.2, ma: 0, st: 'NO_12V' } }, cloud.nextState);
@@ -711,14 +714,17 @@ test('computeStableBatteryView detects SCC LOAD+ voltage drop and smooths passin
 
   // Passing cloud polarization swing: sudden drop from 12.52V @ 750mA to 12.15V @ 150mA
   const sunny = computeStableBatteryView({
-    ina: { ok: true, busV: 12.52, ma: 16 },
+    ina: { ok: true, busV: 12.52, ma: 16, idleMa: 16 },
     pv: { ok: true, busV: 13.09, ma: 750 }
   }, null);
   const cloud = computeStableBatteryView({
-    ina: { ok: true, busV: 12.15, ma: 16 },
+    ina: { ok: true, busV: 12.15, ma: 820, idleMa: 16 }, // includes 820mA brief servo burst!
     pv: { ok: true, busV: 12.65, ma: 150 }
   }, sunny.nextState);
   assert.ok(Math.abs(cloud.soc - sunny.soc) <= 2, `Expected rate-limited <=2% step, got ${sunny.soc}% -> ${cloud.soc}%`);
+  assert.equal(cloud.needPct, 100 - cloud.soc);
+  assert.equal(cloud.needWh, Math.round((138.6 * cloud.needPct / 100) * 10) / 10);
+  assert.ok(cloud.estRunH >= 200, `Expected brief 820mA servo burst not to collapse estRunH (${cloud.estRunH}h)`);
 
   // No 12V disconnected resets cleanly
   const offView = computeStableBatteryView({ ina: { ok: true, busV: 1.2, ma: 0, st: 'NO_12V' } }, cloud.nextState);

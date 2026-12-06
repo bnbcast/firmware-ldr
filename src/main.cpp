@@ -882,6 +882,8 @@ struct Ina219Monitor {
     float    idleBaseV      = 0.0f;   // Idle 12V baseline for 12V rail sag calculation
     float    idleBaseMa     = 0.0f;   // Idle 12V standby current (mA) when servo PWM is OFF
     float    vocEma         = 0.0f;   // I*R compensated open-circuit voltage EMA for stable VRLA SoC
+    float    slowAvgMa      = 0.0f;   // Slow resting current EMA (mA) for stable estRunH across servo bursts
+    bool     sccLoadDrop    = false;  // True when SCC LOAD+ lags PV+ by >=0.45V under light idle load
     float    prevTrendV     = 0.0f;   // 30-second resting voltage trend for dV/dt charge detection
     uint32_t trendTickMs    = 0;
     bool     dvRising       = false;
@@ -1082,8 +1084,9 @@ struct Ina219Monitor {
             if (dropMv > sagMv) sagMv = dropMv;
         }
 
-        // Cumulative & daily charge (mAh) & energy (Wh) passed through INA219
-        if (dtH > 0.0f && isfinite(currentMa) && isfinite(powerW)) {
+        // Cumulative & daily charge (mAh) & energy (Wh) passed through INA219 (reject EMI spikes)
+        if (railOn && dtH > 0.0f && isfinite(currentMa) && isfinite(powerW) &&
+            fabsf(currentMa) <= 3500.0f && powerW <= 60.0f) {
             float dMah = fabsf(currentMa) * dtH;
             float dWh  = powerW * dtH;
             if (isfinite(dMah) && dMah >= 0.0f) { totalMah += dMah; todayMah += dMah; }
@@ -1091,19 +1094,25 @@ struct Ina219Monitor {
         }
         mwhPerMove = (moveCount > 0) ? ((todayWh * 1000.0f) / static_cast<float>(moveCount)) : 0.0f;
 
+        if (railOn && !servoMoving) {
+            float curAbs = fmaxf(15.0f, fabsf(currentMa));
+            slowAvgMa = (slowAvgMa <= 1.0f) ? curAbs : (slowAvgMa * 0.995f + curAbs * 0.005f);
+        }
+
         // 12V VRLA State of Charge (polarization + SCC LOAD+ drop compensated & rate-limited EMA)
         // Note: INA219 #1 sits on SCC LOAD+ which can dip below BAT/PV+ under light idle or loose screw terminals.
         bool pvMeasuredCharging = pvPresent && (pvBusV >= 12.25f && pvMa >= 25.0f);
         if (!railOn) {
             vocEma = 0.0f;
             effBattV = 0.0f;
+            sccLoadDrop = false;
             prevTrendV = 0.0f;
             dvRising = false;
             socInitialized = false;
             socPct = 0;
             battState = "NO_12V";
         } else {
-            bool sccLoadDrop = pvPresent && pvBusV >= 12.0f && (pvBusV - busV) >= 0.45f && fabsf(currentMa) < 100.0f;
+            sccLoadDrop = pvPresent && pvBusV >= 12.0f && (pvBusV - busV) >= 0.45f && fabsf(currentMa) < 100.0f;
             float vocInst;
             if (sccLoadDrop) {
                 vocInst = pvBusV - fminf(0.35f, (pvMa / 1000.0f) * 0.45f);
@@ -1217,9 +1226,9 @@ struct Ina219Monitor {
         // Estimated XL4015 #1 servo-rail current (assuming ~88% buck efficiency at calibrated gXl1OutV ~6.5V)
         estServo6vMa = static_cast<int>(roundf((powerW * 0.88f / fmaxf(4.8f, gXl1OutV)) * 1000.0f));
 
-        // Estimated remaining runtime on INCOE SA-20 22Ah (11Ah usable @ 50% DoD)
+        // Estimated remaining runtime on INCOE SA-20 22Ah (11Ah usable @ 50% DoD) using slow baseline current
         float remAh = Config::BATT_USABLE_AH * (static_cast<float>(socPct) / 100.0f);
-        float avgA = fmaxf(0.02f, avgMa / 1000.0f);
+        float avgA = fmaxf(0.02f, ((slowAvgMa > 1.0f) ? slowAvgMa : avgMa) / 1000.0f);
         estRunH = fminf(999.0f, remAh / avgA);
 
         // Fault thresholds (compensated effective battery voltage; only when 12V rail is energized > 5V)
@@ -2037,6 +2046,15 @@ static void loadCalAndCounters() {
         gIna.chargeSecToday = gPrefs.getUInt("ina_chg", 0);
         gIna.estSunWh       = gPrefs.getFloat("ina_swh", 0.0f);
         {
+            float savedVoc = gPrefs.getFloat("ina_voc", 0.0f);
+            if (isfinite(savedVoc) && savedVoc >= 5.0f && savedVoc <= 15.0f) {
+                gIna.vocEma = savedVoc;
+                gIna.effBattV = savedVoc;
+                gIna.socPct = Ina219Monitor::estimateVrlaSoc(savedVoc);
+                gIna.socInitialized = true;
+            }
+        }
+        {
             String lc = gPrefs.getString("ina_lchg", "--");
             strncpy(gIna.lastChgStr, lc.c_str(), sizeof(gIna.lastChgStr) - 1);
             gIna.lastChgStr[sizeof(gIna.lastChgStr) - 1] = '\0';
@@ -2122,6 +2140,7 @@ static void saveCal() {
         gPrefs.putUChar("ina_day", gIna.todayDay);
         gPrefs.putUInt("ina_chg", gIna.chargeSecToday);
         gPrefs.putFloat("ina_swh", gIna.estSunWh);
+        gPrefs.putFloat("ina_voc", gIna.vocEma);
         gPrefs.putString("ina_lchg", gIna.lastChgStr);
         gPrefs.putFloat("pv_mah", gPvIna.totalMah);
         gPrefs.putFloat("pv_wh", gPvIna.totalWh);
@@ -2139,6 +2158,16 @@ static void saveCal() {
         if (gServo.mode != ServoMode::MANUAL) {
             gPrefs.putUChar("srv_mode", static_cast<uint8_t>(gServo.mode));
         }
+        gPrefs.end();
+    }
+}
+
+static void saveServoModeOnly() {
+    if (gPrefs.begin(Config::NVS_CAL_NS, false)) {
+        if (gServo.mode != ServoMode::MANUAL) {
+            gPrefs.putUChar("srv_mode", static_cast<uint8_t>(gServo.mode));
+        }
+        gPrefs.putInt("srv_last", gServo.currentDeg);
         gPrefs.end();
     }
 }
@@ -3687,8 +3716,10 @@ static void publishStructuredTelemetry() {
     ji["sunW"]   = static_cast<int>(roundf(gIna.estSunW * 10.0f)) / 10.0f;
     ji["sunWh"]  = static_cast<int>(roundf(gIna.estSunWh * 10.0f)) / 10.0f;
     ji["stall"]  = gIna.stallTripped;
-    ji["bSave"]  = gIna.battSaveMode;
-    ji["isChg"]  = gIna.isCharging;
+    ji["bSave"]   = gIna.battSaveMode;
+    ji["effV"]    = static_cast<int>(roundf(gIna.effBattV * 100.0f)) / 100.0f;
+    ji["sccDrop"] = gIna.sccLoadDrop;
+    ji["isChg"]   = gIna.isCharging;
     ji["needPct"]= gIna.needFullPct;
     ji["needWh"] = static_cast<int>(roundf(gIna.needFullWh * 10.0f)) / 10.0f;
     ji["lastChg"]= gIna.lastChgStr;
@@ -3872,6 +3903,7 @@ static void publishStructuredTelemetry() {
 // 10. Unified Command Shell (Serial + MQTT) & Periodic Report
 // ============================================================================
 static char gCmdBuf[128];
+static uint32_t gLastReportMs = 0;
 static size_t gCmdLen = 0;
 
 static void handleSerialCommand(char* line) {
@@ -3991,13 +4023,17 @@ static void handleSerialCommand(char* line) {
         else if (strcmp(arg, "auto") == 0) {
             gIna.battSaveMode = false; gIna.battLowStartMs = 0; gIna.battSaveOverrideUntilMs = millis() + 300000UL;
             gNightParked = false; gDarkSinceMs = 0; gHybridBiasF = 0.0f; gHybridBiasDeg = 0; gLastTrackDir = 0;
-            gServo.setMode(ServoMode::AUTO); saveCal();
+            gServo.setMode(ServoMode::AUTO); saveServoModeOnly();
+            SunDiag sd = evaluateSunTracking(false);
+            bool valid = (gLdr1.health != SensorHealth::CHECK_WIRING) &&
+                         (gLdr2.health != SensorHealth::CHECK_WIRING) && sd.sunDetected;
+            gServo.applyTracking(sd.decision, gLdr1.pct - gLdr2.pct, valid);
         }
         else if (strcmp(arg, "clock") == 0) {
             gIna.battSaveMode = false; gIna.battLowStartMs = 0; gIna.battSaveOverrideUntilMs = millis() + 300000UL;
             gNightParked = false; gHybridBiasF = 0.0f; gHybridBiasDeg = 0; gClockRtcWarned = false; gClockForceSync = true;
             gServo.setMode(ServoMode::CLOCK);
-            saveCal();
+            saveServoModeOnly();
             updateClockAndHybrid(millis());
             logf(LogLevel::INFO, "CLK", "Mode CLOCK (NOAA Astro) aktif: El=%.1f Az=%.0f -> target %d deg (step %d deg)",
                  gAstroElevDeg, gAstroAzDeg, gClockDeg, gCosineStepDeg);
@@ -4006,7 +4042,7 @@ static void handleSerialCommand(char* line) {
             gIna.battSaveMode = false; gIna.battLowStartMs = 0; gIna.battSaveOverrideUntilMs = millis() + 300000UL;
             gNightParked = false; gHybridBiasF = 0.0f; gHybridBiasDeg = 0; gClockRtcWarned = false; gClockForceSync = true;
             gServo.setMode(ServoMode::HYBRID);
-            saveCal();
+            saveServoModeOnly();
             updateClockAndHybrid(millis());
             logf(LogLevel::INFO, "CLK", "Mode HYBRID (Astro + PD Log-LDR +-%d deg) aktif: base %d deg",
                  gHybridMaxBias, gClockDeg);
@@ -4060,7 +4096,8 @@ static void handleSerialCommand(char* line) {
              servoModeToString(gServo.mode), gServo.targetDeg, gServo.currentDeg,
              gServo.minDeg, gServo.maxDeg, gServo.centerDeg(),
              gServo.trimDeg, gServo.physicalDeg(), gServo.invert ? "yes" : "no", gServo.safeLock ? "yes" : "no");
-        // Push immediate telemetry snapshot only when idle so we never stall the first smooth PWM ramp frame
+        // Queue an immediate telemetry ACK on next loop tick (non-blocking if servo already began ramping!)
+        gLastReportMs = 0;
         if (!gServo.isMoving()) publishStructuredTelemetry();
     } else if (strncmp(line, "clock ", 6) == 0) {
         const char* arg = line + 6;
@@ -4083,7 +4120,9 @@ static void handleSerialCommand(char* line) {
                 if (bias > 45) bias = 45;
                 gHybridMaxBias = bias;
                 saveCal();
-                gClockDeg = computeClockTargetDeg(&gClockDay, &gClockPct);
+                gClockForceSync = true;
+                updateClockAndHybrid(millis());
+                gLastReportMs = 0;
                 logf(LogLevel::INFO, "CLK", "Jadwal RTC disimpan: %02u:%02u-%02u:%02u | Hybrid bias +-%d deg | Target sekarang=%d deg",
                      static_cast<unsigned>(gClockStartMin / 60), static_cast<unsigned>(gClockStartMin % 60),
                      static_cast<unsigned>(gClockEndMin / 60), static_cast<unsigned>(gClockEndMin % 60),
@@ -4115,7 +4154,8 @@ static void handleSerialCommand(char* line) {
             }
             gClockForceSync = true;
             saveCal();
-            gClockDeg = computeClockTargetDeg(&gClockDay, &gClockPct);
+            updateClockAndHybrid(millis());
+            gLastReportMs = 0;
             logf(LogLevel::INFO, "CLK", "Lokasi Astro disimpan: lat=%.2f lon=%.2f UTC%+.1f | CosStep=%d deg | El=%.1f Az=%.0f -> %d deg",
                  gGeoLat, gGeoLon, gGeoTz, gCosineStepDeg, gAstroElevDeg, gAstroAzDeg, gClockDeg);
         } else {
@@ -4388,7 +4428,7 @@ static void update1HzDiagnostics() {
 // ============================================================================
 // 12. setup() & Non-Blocking loop()
 // ============================================================================
-static uint32_t gLastSampleMs = 0, gLastTrackMs = 0, gLastReportMs = 0, gLast1HzDiagMs = 0;
+static uint32_t gLastSampleMs = 0, gLastTrackMs = 0, gLast1HzDiagMs = 0;
 
 void setup() {
     Serial.begin(115200);

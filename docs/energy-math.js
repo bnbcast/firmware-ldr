@@ -2193,6 +2193,9 @@
         effectiveV: 0,
         rawBusV: Math.round(rawBusV * 100) / 100,
         soc: null,
+        needPct: null,
+        needWh: null,
+        estRunH: 0,
         state: 'NO_12V',
         isCharging: false,
         sccLoadDropV: 0,
@@ -2205,10 +2208,15 @@
     const pvMa = Math.max(0, num(pv.ma, 0));
     const pvOk = !!(pv.ok && pvBusV >= 12.0);
     const sccLoadDropV = pvOk ? Math.max(0, pvBusV - rawBusV) : 0;
-    const sccDropSuspected = pvOk && sccLoadDropV >= 0.45 && Math.abs(loadMa) < 100;
+    const sccDropSuspected = (typeof ina.sccDrop === 'boolean')
+      ? ina.sccDrop
+      : (pvOk && sccLoadDropV >= 0.45 && Math.abs(loadMa) < 100);
 
+    const fwEffV = num(ina.effV, 0);
     let vocInst;
-    if (sccDropSuspected) {
+    if (fwEffV >= 5.0 && fwEffV <= 15.0) {
+      vocInst = fwEffV;
+    } else if (sccDropSuspected) {
       vocInst = pvBusV - Math.min(0.35, (pvMa / 1000) * 0.45);
     } else {
       const irComp = (Math.abs(loadMa) / 1000) * 0.15;
@@ -2221,6 +2229,8 @@
     let emaV;
     if (!hasPrev) {
       emaV = vocInst;
+    } else if (fwEffV >= 5.0 && fwEffV <= 15.0) {
+      emaV = prevState.emaV * 0.50 + vocInst * 0.50;
     } else if (Math.abs(vocInst - prevState.emaV) <= 0.03) {
       emaV = prevState.emaV * 0.96 + vocInst * 0.04;
     } else {
@@ -2237,6 +2247,18 @@
         soc = prevState.soc + Math.sign(diff) * maxStep;
       }
     }
+
+    // Smooth resting load current so brief servo movement spikes never whip estRunH
+    const idleMa = num(ina.idleMa, 0);
+    const curSampleMa = (Math.abs(loadMa) > 150 && idleMa > 5) ? idleMa : Math.max(15, Math.abs(loadMa));
+    const hasPrevMa = !!(prevState && Number.isFinite(prevState.avgMaEma) && prevState.avgMaEma > 0);
+    const avgMaEma = hasPrevMa
+      ? (prevState.avgMaEma * 0.92 + curSampleMa * 0.08)
+      : Math.max(15, num(ina.avgMa, curSampleMa));
+    const remAh = 11.0 * (soc / 100);
+    const estRunH = Math.round(Math.min(999, remAh / Math.max(0.02, avgMaEma / 1000)) * 10) / 10;
+    const needPct = Math.max(0, 100 - soc);
+    const needWh = Math.round((138.6 * needPct / 100) * 10) / 10;
 
     const pvCharging = pvOk && pvBusV >= 12.25 && pvMa >= 25;
     const effectiveBus = sccDropSuspected ? Math.max(rawBusV, pvBusV - 0.15) : rawBusV;
@@ -2261,11 +2283,14 @@
       effectiveV: Math.round(emaV * 100) / 100,
       rawBusV: Math.round(rawBusV * 100) / 100,
       soc,
+      needPct,
+      needWh,
+      estRunH,
       state,
       isCharging,
       sccLoadDropV: Math.round(sccLoadDropV * 100) / 100,
       sccDropSuspected,
-      nextState: { emaV, soc, lastTs: nowMs, state }
+      nextState: { emaV, soc, avgMaEma, lastTs: nowMs, state }
     };
   }
 
