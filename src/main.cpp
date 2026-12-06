@@ -18,6 +18,7 @@
 #include <ArduinoJson.h>
 #include <DNSServer.h>
 #include <HTTPClient.h>
+#include <HTTPUpdate.h>
 #include <Preferences.h>
 #include <PubSubClient.h>
 #include <RTClib.h>
@@ -70,8 +71,9 @@
 // 1. Hardware Pins & Configuration Constants
 // ============================================================================
 namespace Config {
-constexpr const char* FIRMWARE_VERSION = "0.7.1-dual-ina-ups-3d";
+constexpr const char* FIRMWARE_VERSION = "0.8.0-ota-stable";
 constexpr const char* PROJECT_NAME     = "Solar Tracker ESP32 + Optical & Solar Physics";
+constexpr const char* DEFAULT_OTA_URL  = "https://bnbcast.github.io/firmware-ldr/firmware.bin";
 
 constexpr uint8_t PIN_LDR1_AO     = 34; // ADC1_CH6 (input-only, WiFi-safe)
 constexpr uint8_t PIN_LDR2_AO     = 35; // ADC1_CH7 (input-only, WiFi-safe)
@@ -875,6 +877,9 @@ struct Ina219Monitor {
     float    currentMa    = 0.0f;   // Live current (+ = discharge/load, - = reverse)
     float    avgMa        = 0.0f;   // Smoothed EMA current (mA)
     float    powerW       = 0.0f;   // Live power (W)
+    float    dispBusV     = 0.0f;   // Responsive EMA voltage for smooth telemetry (V)
+    float    dispMa       = 0.0f;   // Responsive EMA current for smooth telemetry (mA)
+    float    dispW        = 0.0f;   // Responsive EMA power for smooth telemetry (W)
     float    peakMa       = 0.0f;   // Peak current spike captured (mA)
     float    peakW        = 0.0f;   // Peak power spike captured (W)
     float    minBusV      = 0.0f;   // Lowest 12V bus voltage seen
@@ -1051,6 +1056,9 @@ struct Ina219Monitor {
             currentMa = 0.0f;
             powerW = 0.0f;
             avgMa = 0.0f;
+            dispBusV = busV;
+            dispMa = 0.0f;
+            dispW = 0.0f;
             ovf = false;
         } else {
             loadV = busV + (shuntMv / 1000.0f);
@@ -1065,12 +1073,21 @@ struct Ina219Monitor {
             if (minBusV < 5.0f || busV < minBusV) minBusV = busV;
             if (busV > maxBusV) maxBusV = busV;
             avgMa = (sampleCount == 0 || avgMa <= 0.1f) ? fabsf(currentMa) : ((avgMa * 0.85f) + (fabsf(currentMa) * 0.15f));
+            if (dispBusV < 5.0f) {
+                dispBusV = busV;
+                dispMa = currentMa;
+                dispW = powerW;
+            } else {
+                dispBusV = dispBusV * 0.75f + busV * 0.25f;
+                dispMa   = dispMa   * 0.75f + currentMa * 0.25f;
+                dispW    = dispW    * 0.75f + powerW * 0.25f;
+            }
             if (idleBaseV < 5.0f) idleBaseV = busV;
         }
         ++sampleCount;
 
-        if (fabsf(currentMa) > peakMa) peakMa = fabsf(currentMa);
-        if (powerW > peakW) peakW = powerW;
+        if (fabsf(currentMa) <= 3500.0f && fabsf(currentMa) > peakMa) peakMa = fabsf(currentMa);
+        if (powerW <= 60.0f && powerW > peakW) peakW = powerW;
 
         // 12V rail sag & idle current baseline tracking (idle vs active servo move; ignore unplugged cable < 8V!)
         if (!servoMoving && busV >= 8.0f) {
@@ -1266,6 +1283,9 @@ struct PvIna219Monitor {
     float    currentMa    = 0.0f;   // Live PV current (mA)
     float    avgMa        = 0.0f;   // Smoothed EMA PV current (mA)
     float    powerW       = 0.0f;   // Live PV electrical power (W)
+    float    dispBusV     = 0.0f;   // Responsive EMA PV voltage for smooth telemetry (V)
+    float    dispMa       = 0.0f;   // Responsive EMA PV current for smooth telemetry (mA)
+    float    dispW        = 0.0f;   // Responsive EMA PV power for smooth telemetry (W)
     float    peakMa       = 0.0f;   // Peak PV current captured (mA)
     float    peakW        = 0.0f;   // Peak PV power captured (W)
     float    minBusV      = 0.0f;   // Min PV voltage while illuminated (>1V)
@@ -1417,6 +1437,9 @@ struct PvIna219Monitor {
             currentMa = 0.0f;
             powerW    = 0.0f;
             avgMa     = 0.0f;
+            dispBusV  = 0.0f;
+            dispMa    = 0.0f;
+            dispW     = 0.0f;
             ovf       = false;
             pvState   = "NIGHT_CUTOFF";
         } else {
@@ -1429,17 +1452,27 @@ struct PvIna219Monitor {
             if (minBusV < 1.0f || busV < minBusV) minBusV = busV;
             if (busV > maxBusV) maxBusV = busV;
             avgMa = (sampleCount == 0 || avgMa <= 0.1f) ? currentMa : ((avgMa * 0.85f) + (currentMa * 0.15f));
+            if (dispBusV < 1.0f) {
+                dispBusV = busV;
+                dispMa   = currentMa;
+                dispW    = powerW;
+            } else {
+                dispBusV = dispBusV * 0.75f + busV * 0.25f;
+                dispMa   = dispMa   * 0.75f + currentMa * 0.25f;
+                dispW    = dispW    * 0.75f + powerW * 0.25f;
+            }
 
-            if (busV >= 5.0f && currentMa >= 15.0f) pvState = "PRODUCING";
-            else if (busV >= 15.0f && currentMa < 15.0f) pvState = "OPEN_CIRCUIT";
+            if (dispBusV >= 5.0f && dispMa >= 15.0f) pvState = "PRODUCING";
+            else if (dispBusV >= 15.0f && dispMa < 15.0f) pvState = "OPEN_CIRCUIT";
             else pvState = "LOW_LIGHT";
         }
         ++sampleCount;
 
-        if (currentMa > peakMa) peakMa = currentMa;
-        if (powerW > peakW) peakW = powerW;
+        bool sanePv = (currentMa <= 3500.0f && powerW <= 60.0f);
+        if (sanePv && dispMa > peakMa) peakMa = dispMa;
+        if (sanePv && dispW > peakW) peakW = dispW;
 
-        if (dtH > 0.0f && powerW > 0.0f && isfinite(currentMa) && isfinite(powerW)) {
+        if (dtH > 0.0f && sanePv && powerW > 0.0f && isfinite(currentMa) && isfinite(powerW)) {
             float dMah = currentMa * dtH;
             float dWh  = powerW * dtH;
             if (isfinite(dMah) && dMah >= 0.0f) { totalMah += dMah; todayMah += dMah; }
@@ -1489,6 +1522,8 @@ struct UpsEstimator {
     char     lastFullStr[28] = "--";
     char     lastChgStr[28]  = "--";
     uint32_t lastTickMs     = 0;
+    uint32_t lastPctStepMs  = 0;
+    bool     pctInitialized = false;
     uint8_t  hwConfirmCnt   = 0;
     uint8_t  hwLossCnt      = 0;
 
@@ -1588,9 +1623,10 @@ struct UpsEstimator {
             hwLossCnt = 0;
             if (hwConfirmCnt < 3) ++hwConfirmCnt;
             float instBatV = (static_cast<float>(batPinMv) / 1000.0f) * DIV_RATIO;
-            batV = (batV < 2.0f) ? instBatV : (batV * 0.80f + instBatV * 0.20f);
+            batV = (batV < 2.0f) ? instBatV : (batV * 0.94f + instBatV * 0.06f);
             if (!hwDetected && hwConfirmCnt >= 3) {
                 hwDetected = true;
+                pctInitialized = false;
                 logf(LogLevel::INFO, "UPS", "Sensor pembagi tegangan UPS (GPIO32/33) terdeteksi! B+=%.2fV", batV);
             }
         } else {
@@ -1599,6 +1635,7 @@ struct UpsEstimator {
                 ++hwLossCnt;
                 if (hwLossCnt >= 5) {
                     hwDetected = false;
+                    pctInitialized = false;
                     batV = 0.0f;
                     vinV = 0.0f;
                     charging = false;
@@ -1612,7 +1649,7 @@ struct UpsEstimator {
         bool vinPlausible = (vinPinMv >= 2050U && vinPinMv <= 2950U && vinSpread <= 120U);
         if (hwDetected && vinSpread <= 120U) {
             float instVinV = (static_cast<float>(vinPinMv) / 1000.0f) * DIV_RATIO;
-            vinV = (vinV < 0.5f || instVinV < 2.0f) ? instVinV : (vinV * 0.75f + instVinV * 0.25f);
+            vinV = (vinV < 0.5f || instVinV < 2.0f) ? instVinV : (vinV * 0.85f + instVinV * 0.15f);
             charging = (vinPlausible && vinV >= 4.10f);
         } else {
             if (!hwDetected || vinSpread > 120U) vinV = 0.0f;
@@ -1620,9 +1657,17 @@ struct UpsEstimator {
         }
 
         if (hwDetected) {
-            pct = estimateLiIon18650Soc(batV, charging);
-            if (pct < 0) pct = 0;
-            if (pct > 100) pct = 100;
+            int targetPct = estimateLiIon18650Soc(batV, charging);
+            if (targetPct < 0) targetPct = 0;
+            if (targetPct > 100) targetPct = 100;
+            if (!pctInitialized) {
+                pct = targetPct;
+                pctInitialized = true;
+                lastPctStepMs = now;
+            } else if (targetPct != pct && (now - lastPctStepMs) >= 5000UL) {
+                pct += (targetPct > pct) ? 1 : -1;
+                lastPctStepMs = now;
+            }
             usedCellMah = CAP_CELL_MAH * (static_cast<float>(100 - pct) / 100.0f);
             if (charging && pct >= 99 && rtcValid) {
                 snprintf(lastFullStr, sizeof(lastFullStr), "%04u-%02u-%02u %02u:%02u:%02u",
@@ -3691,14 +3736,17 @@ static void publishStructuredTelemetry() {
     JsonObject ji = doc["ina"].to<JsonObject>();
     ji["ok"]     = gIna.present;
     ji["st"]     = gIna.battState;
-    ji["busV"]   = static_cast<int>(roundf(gIna.busV * 100.0f)) / 100.0f;
+    float pubInaV  = (gIna.dispBusV >= 5.0f) ? gIna.dispBusV : gIna.busV;
+    float pubInaMa = (gIna.dispBusV >= 5.0f) ? gIna.dispMa   : gIna.currentMa;
+    float pubInaW  = (gIna.dispBusV >= 5.0f) ? gIna.dispW    : gIna.powerW;
+    ji["busV"]   = static_cast<int>(roundf(pubInaV * 100.0f)) / 100.0f;
     ji["loadV"]  = static_cast<int>(roundf(gIna.loadV * 100.0f)) / 100.0f;
     ji["shuntMv"]= static_cast<int>(roundf(gIna.shuntMv * 10.0f)) / 10.0f;
-    ji["ma"]     = static_cast<int>(roundf(gIna.currentMa));
+    ji["ma"]     = static_cast<int>(roundf(pubInaMa));
     ji["avgMa"]  = static_cast<int>(roundf(gIna.avgMa));
     ji["idleMa"] = static_cast<int>(roundf(gIna.idleBaseMa));
     ji["peakMa"] = static_cast<int>(roundf(gIna.peakMa));
-    ji["w"]      = static_cast<int>(roundf(gIna.powerW * 100.0f)) / 100.0f;
+    ji["w"]      = static_cast<int>(roundf(pubInaW * 100.0f)) / 100.0f;
     ji["peakW"]  = static_cast<int>(roundf(gIna.peakW * 100.0f)) / 100.0f;
     ji["soc"]    = gIna.socPct;
     ji["mah"]    = static_cast<int>(roundf(gIna.totalMah * 10.0f)) / 10.0f;
@@ -3725,13 +3773,16 @@ static void publishStructuredTelemetry() {
     ji["lastChg"]= gIna.lastChgStr;
     ji["xl1V"]   = static_cast<int>(roundf(gXl1OutV * 100.0f)) / 100.0f;
 
+    float pubPvV   = gPvIna.present ? gPvIna.dispBusV : 0.0f;
+    float pubPvMa  = gPvIna.present ? gPvIna.dispMa   : 0.0f;
+    float pubPvW   = gPvIna.present ? gPvIna.dispW    : gIna.estSunW;
     float activeSunWh = gPvIna.present ? gPvIna.todayWh : gIna.estSunWh;
     float netWhToday  = activeSunWh - gIna.todayWh;
     float effOptPct   = (gPvIna.present && gIna.estSunW >= 0.4f)
-                          ? fminf(150.0f, (gPvIna.powerW / gIna.estSunW) * 100.0f)
+                          ? fminf(150.0f, (pubPvW / gIna.estSunW) * 100.0f)
                           : 0.0f;
-    float pvDropV     = (gPvIna.present && gIna.present && gIna.busV >= 5.0f && gPvIna.busV >= 1.0f)
-                          ? (gPvIna.busV - gIna.busV)
+    float pvDropV     = (gPvIna.present && gIna.present && pubInaV >= 5.0f && pubPvV >= 1.0f)
+                          ? (pubPvV - pubInaV)
                           : 0.0f;
     float parPct      = (activeSunWh >= 0.05f)
                           ? fminf(999.0f, (gIna.todayWh / activeSunWh) * 100.0f)
@@ -3742,12 +3793,12 @@ static void publishStructuredTelemetry() {
     jpv["bus"]     = gPvIna.present ? gPvIna.busName() : "NONE";
     jpv["addr"]    = gPvIna.present ? (gPvIna.i2cAddr == Config::I2C_ADDR_INA219_PV ? "0x41" : "0x40") : "--";
     jpv["st"]      = gPvIna.present ? gPvIna.pvState : (gSunDiag.sunDetected ? "EST_SUN" : "DARK");
-    jpv["busV"]    = static_cast<int>(roundf((gPvIna.present ? gPvIna.busV : 0.0f) * 100.0f)) / 100.0f;
+    jpv["busV"]    = static_cast<int>(roundf(pubPvV * 100.0f)) / 100.0f;
     jpv["shuntMv"] = static_cast<int>(roundf((gPvIna.present ? gPvIna.shuntMv : 0.0f) * 10.0f)) / 10.0f;
-    jpv["ma"]      = static_cast<int>(roundf(gPvIna.present ? gPvIna.currentMa : 0.0f));
+    jpv["ma"]      = static_cast<int>(roundf(pubPvMa));
     jpv["avgMa"]   = static_cast<int>(roundf(gPvIna.present ? gPvIna.avgMa : 0.0f));
     jpv["peakMa"]  = static_cast<int>(roundf(gPvIna.present ? gPvIna.peakMa : 0.0f));
-    jpv["w"]       = static_cast<int>(roundf((gPvIna.present ? gPvIna.powerW : gIna.estSunW) * 100.0f)) / 100.0f;
+    jpv["w"]       = static_cast<int>(roundf(pubPvW * 100.0f)) / 100.0f;
     jpv["peakW"]   = static_cast<int>(roundf((gPvIna.present ? gPvIna.peakW : 0.0f) * 100.0f)) / 100.0f;
     jpv["minV"]    = static_cast<int>(roundf((gPvIna.present ? gPvIna.minBusV : 0.0f) * 100.0f)) / 100.0f;
     jpv["maxV"]    = static_cast<int>(roundf((gPvIna.present ? gPvIna.maxBusV : 0.0f) * 100.0f)) / 100.0f;
@@ -4248,6 +4299,56 @@ static void handleSerialCommand(char* line) {
     } else if (strcmp(line, "resetstats") == 0) {
         gLdr1.resetStats(); gLdr2.resetStats();
         logf(LogLevel::INFO, "CMD", "Statistik sensor di-reset");
+    } else if (strcmp(line, "ota") == 0 || strncmp(line, "ota ", 4) == 0) {
+        const char* url = Config::DEFAULT_OTA_URL;
+        if (strncmp(line, "ota ", 4) == 0) {
+            const char* custom = line + 4;
+            while (*custom == ' ') ++custom;
+            if (*custom != '\0') url = custom;
+        }
+        if (WiFi.status() != WL_CONNECTED) {
+            logf(LogLevel::ERROR, "OTA", "Gagal: WiFi belum terhubung.");
+            return;
+        }
+        if (strncmp(url, "https://", 8) != 0 && strncmp(url, "http://", 7) != 0) {
+            logf(LogLevel::ERROR, "OTA", "URL OTA tidak valid (harus https:// atau http://): %s", url);
+            return;
+        }
+        gServo.releasePwm();
+        saveCal();
+        logf(LogLevel::INFO, "OTA", "Memulai OTA Update dari %s (heap=%lu B). Jangan matikan daya...", url, static_cast<unsigned long>(ESP.getFreeHeap()));
+        if (gMqtt.connected()) {
+            gMqtt.loop();
+            delay(150);
+            gMqtt.disconnect();
+        }
+        gTlsClient.stop();
+        gPlainClient.stop();
+        delay(100);
+
+        httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+        httpUpdate.rebootOnUpdate(true);
+
+        t_httpUpdate_return ret;
+        if (strncmp(url, "https://", 8) == 0) {
+            WiFiClientSecure otaClient;
+            otaClient.setInsecure();
+            otaClient.setTimeout(25);
+            ret = httpUpdate.update(otaClient, url);
+        } else {
+            WiFiClient otaPlain;
+            otaPlain.setTimeout(25);
+            ret = httpUpdate.update(otaPlain, url);
+        }
+        if (ret == HTTP_UPDATE_FAILED) {
+            int errCode = httpUpdate.getLastError();
+            String errMsg = httpUpdate.getLastErrorString();
+            ensureNetworkAndMqtt();
+            logf(LogLevel::ERROR, "OTA", "OTA gagal (kode %d): %s", errCode, errMsg.c_str());
+        } else if (ret == HTTP_UPDATE_NO_UPDATES) {
+            ensureNetworkAndMqtt();
+            logf(LogLevel::INFO, "OTA", "Tidak ada pembaruan firmware baru.");
+        }
     } else if (strcmp(line, "selftest") == 0) {
         runSelfTest();
     } else if (strncmp(line, "loglevel ", 9) == 0) {

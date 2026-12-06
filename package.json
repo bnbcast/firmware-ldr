@@ -11,6 +11,7 @@
     "prod": "node server.js --mode=prod",
     "live": "node server.js --mode=prod --no-flash",
     "build:firmware": "pio run -e esp32dev",
+    "build:ota": "pio run -e esp32dev && node -e \"require('fs').copyFileSync('.pio/build/esp32dev/firmware.bin','docs/firmware.bin');console.log('Copied firmware.bin -> docs/firmware.bin')\"",
     "flash": "C:\\Users\\User\\.platformio\\penv\\Scripts\\python.exe scripts/flash_fast.py",
     "monitor": "pio device monitor -b 115200"
   },

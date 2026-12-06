@@ -1232,8 +1232,15 @@ function renderStatus(d) {
       setTxt('inaCarVoltRangeVal', `${Number(car.startV || 0).toFixed(2)} → ${Number(car.currentV || 0).toFixed(2)} V`);
     }
 
-    // Panel Surya & Arah Matahari inside #inaPowerCard
-    const pv = d.pv || null;
+    // Panel Surya & Arah Matahari inside #inaPowerCard (with responsive EMA + spike guard)
+    const pvRaw = d.pv || null;
+    const stablePwr = (window.SolarEnergyMath && typeof window.SolarEnergyMath.computeStablePowerView === 'function')
+      ? window.SolarEnergyMath.computeStablePowerView(pvRaw, d.ups, window._stablePowerState || null, Date.now())
+      : null;
+    if (stablePwr) window._stablePowerState = stablePwr.nextState;
+    const pv = pvRaw && stablePwr
+      ? { ...pvRaw, busV: stablePwr.pv.busV, ma: stablePwr.pv.ma, w: stablePwr.pv.w }
+      : pvRaw;
     const pvMeasured = !!(pv && pv.ok);
     const livePvW = pvMeasured ? Number(pv.w || 0) : Number(pv?.w ?? ina?.sunW ?? 0);
     const pvTagEl = document.getElementById('pvSourceTag');
@@ -1275,7 +1282,9 @@ function renderStatus(d) {
     setTxt('pvNetSub', `Dipakai ${loadTWh.toFixed(2)} Wh · ${Number(ina?.mwhMv || 0).toFixed(1)} mWh/gerak`);
 
     if (d.ups) {
-      const u = d.ups;
+      const u = stablePwr
+        ? { ...d.ups, batV: stablePwr.ups.batV, pct: stablePwr.ups.pct, needPct: stablePwr.ups.needPct }
+        : d.ups;
       const upsM = (window.SolarEnergyMath && typeof window.SolarEnergyMath.computeUpsMetrics === 'function')
         ? window.SolarEnergyMath.computeUpsMetrics(u)
         : null;
@@ -1329,9 +1338,10 @@ function renderStatus(d) {
       if (activeViewName === 'live' && accBody && !accBody.hidden) drawUpsPowerChart();
     }
 
-    // Update 3-second verdict, Watt Meter Aktual LCDs, live delta, accordion preview, simple guide, and area chart
+    // Update 3-second verdict, Watt Meter Aktual LCDs (using smoothed PV/UPS), live delta, accordion preview, simple guide, and area chart
+    const smoothedStatus = stablePwr ? { ...d, pv: pv || d.pv, ups: d.ups ? { ...d.ups, batV: stablePwr.ups.batV, pct: stablePwr.ups.pct, needPct: stablePwr.ups.needPct } : d.ups } : d;
     updateInaVerdictBanner(verdictTone, verdictMsg);
-    renderWattMeterDisplays(d);
+    renderWattMeterDisplays(smoothedStatus);
     updateInaChartLiveDelta(livePvW, liveLoadW, !!(ina && ina.ok));
     setTxt('inaDetailsPreview', `Isi Aki ${liveCarPctTxt} · Arah Panel ${cosEff.toFixed(0)}% · Baterai 5V ${liveUpsPctTxt}`);
     updateInaLaymanGuide(d);
@@ -1992,6 +2002,28 @@ document.querySelectorAll('button[data-cal]').forEach((btn) => {
   });
 });
 
+document.getElementById('btnHeaderOta')?.addEventListener('click', () => {
+  if (!isDirectTransport() && !IS_LOCAL) {
+    showMacToast('Hubungkan Cloud (MQTT) atau USB dulu untuk Update OTA.', 'warn');
+    return;
+  }
+  const ok = window.confirm(
+    'Mulai Update Firmware OTA lewat WiFi?\n\n' +
+    'ESP32 akan mengunduh firmware terbaru dari GitHub Pages lalu restart otomatis (~20–40 detik).\n' +
+    'Pastikan daya UPS 5V & WiFi stabil (tidak perlu tekan tombol BOOT).'
+  );
+  if (!ok) return;
+  if (isDirectTransport()) {
+    sendSerialCmd('ota');
+  } else {
+    fetch(API_BASE + '/api/cmd', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cmd: 'ota' })
+    });
+  }
+  showMacToast('Perintah OTA dikirim! ESP32 sedang unduh firmware & akan restart otomatis (~30 dtk).', 'info');
+});
 document.getElementById('btnHeaderFlash').addEventListener('click', () => {
   if (!IS_LOCAL) { connectWebSerial(); return; }
   fetch(API_BASE + '/api/pio/flash', { method: 'POST' });

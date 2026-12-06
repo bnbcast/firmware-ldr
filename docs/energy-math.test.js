@@ -16,6 +16,7 @@ const {
   estimateVrlaStoredWh,
   vrlaStoredWhToVoltage,
   computeStableBatteryView,
+  computeStablePowerView,
   computeChargeAcceptance,
   computePvLoadEfficiency,
   buildEnergyDebugDiagnostics,
@@ -536,6 +537,43 @@ test('computeStableBatteryView detects SCC LOAD+ voltage drop and smooths passin
   assert.equal(offView.nextState, null);
 });
 
+test('computeStablePowerView smooths PV PWM jitter, rejects glitch spikes, and rate-limits UPS 18650 pct', () => {
+  const t0 = 100000;
+  const s1 = computeStablePowerView(
+    { ok: true, busV: 17.2, ma: 600, w: 10.32 },
+    { hw: true, batV: 3.92, pct: 78 },
+    null,
+    t0
+  );
+  assert.equal(s1.pv.busV, 17.2);
+  assert.equal(s1.pv.ma, 600);
+  assert.equal(s1.ups.pct, 78);
+  assert.equal(s1.ups.needPct, 22);
+
+  // Impossible I2C glitch spike (4800mA / 85W) on PV must be ignored; UPS ADC noise jump (78 -> 71% in 1s) must stay pinned
+  const s2 = computeStablePowerView(
+    { ok: true, busV: 22.0, ma: 4800, w: 85.0 },
+    { hw: true, batV: 3.80, pct: 71 },
+    s1.nextState,
+    t0 + 1000
+  );
+  assert.equal(s2.pv.ma, 600);
+  assert.equal(s2.pv.w, 10.32);
+  assert.equal(s2.ups.pct, 78);
+
+  // After 4+ seconds, UPS pct steps by at most +-1%
+  const s3 = computeStablePowerView(
+    { ok: true, busV: 0.4, ma: 0, w: 0 }, // Night cutoff resets PV immediately to 0
+    { hw: true, batV: 3.80, pct: 71 },
+    s2.nextState,
+    t0 + 5000
+  );
+  assert.equal(s3.pv.busV, 0);
+  assert.equal(s3.pv.w, 0);
+  assert.equal(s3.ups.pct, 77);
+  assert.equal(s3.ups.needPct, 23);
+});
+
 test('computeUpsMetrics and extended layman explanations cover LDR, Kesehatan Perangkat, UPS charge/discharge, and Tab 2 mode tabs', () => {
   const { computeUpsMetrics } = require('./energy-math');
   const disch = computeUpsMetrics({ pct: 72, ma: 145, chg: false, usedMah: 1232, capMah: 4400, todayUsedMah: 480, todayUsedWh: 1.78, chgMin: 25, lastChg: '2026-11-30 09:00:00', lastFull: '2026-11-30 08:30:00' });
@@ -731,6 +769,43 @@ test('computeStableBatteryView detects SCC LOAD+ voltage drop and smooths passin
   assert.equal(offView.no12v, true);
   assert.equal(offView.soc, null);
   assert.equal(offView.nextState, null);
+});
+
+test('computeStablePowerView smooths PV PWM jitter, rejects glitch spikes, and rate-limits UPS 18650 pct', () => {
+  const t0 = 100000;
+  const s1 = computeStablePowerView(
+    { ok: true, busV: 17.2, ma: 600, w: 10.32 },
+    { hw: true, batV: 3.92, pct: 78 },
+    null,
+    t0
+  );
+  assert.equal(s1.pv.busV, 17.2);
+  assert.equal(s1.pv.ma, 600);
+  assert.equal(s1.ups.pct, 78);
+  assert.equal(s1.ups.needPct, 22);
+
+  // Impossible I2C glitch spike (4800mA / 85W) on PV must be ignored; UPS ADC noise jump (78 -> 71% in 1s) must stay pinned
+  const s2 = computeStablePowerView(
+    { ok: true, busV: 22.0, ma: 4800, w: 85.0 },
+    { hw: true, batV: 3.80, pct: 71 },
+    s1.nextState,
+    t0 + 1000
+  );
+  assert.equal(s2.pv.ma, 600);
+  assert.equal(s2.pv.w, 10.32);
+  assert.equal(s2.ups.pct, 78);
+
+  // After 4+ seconds, UPS pct steps by at most +-1%
+  const s3 = computeStablePowerView(
+    { ok: true, busV: 0.4, ma: 0, w: 0 }, // Night cutoff resets PV immediately to 0
+    { hw: true, batV: 3.80, pct: 71 },
+    s2.nextState,
+    t0 + 5000
+  );
+  assert.equal(s3.pv.busV, 0);
+  assert.equal(s3.pv.w, 0);
+  assert.equal(s3.ups.pct, 77);
+  assert.equal(s3.ups.needPct, 23);
 });
 
 

@@ -2294,6 +2294,74 @@
     };
   }
 
+  // Smooths Panel Surya (PV) and 5V 18650 UPS live readings across noisy PWM/ADC packets
+  // so Tab 1 KPIs, Watt Meter, and Tab 2 stay mutually consistent without sudden spikes.
+  function computeStablePowerView(pvRaw, upsRaw, prevState, nowMs) {
+    const pv = (pvRaw && typeof pvRaw === 'object') ? pvRaw : {};
+    const ups = (upsRaw && typeof upsRaw === 'object') ? upsRaw : {};
+    const prev = (prevState && typeof prevState === 'object') ? prevState : {};
+    const ts = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+
+    // 1. Panel Surya (PV) responsive EMA + glitch spike guard (<= 3500mA, <= 60W)
+    const pvOk = !!pv.ok;
+    const rawPvV = Math.max(0, Math.min(32, num(pv.busV, 0)));
+    const rawPvMa = Math.max(0, num(pv.ma, 0));
+    const rawPvW = Math.max(0, num(pv.w, 0));
+    const pvSane = rawPvMa <= 3500 && rawPvW <= 60;
+    let pvBusV = prev.pvBusV || 0;
+    let pvMa = prev.pvMa || 0;
+    let pvW = prev.pvW || 0;
+    if (!pvOk || rawPvV < 1.0) {
+      pvBusV = 0;
+      pvMa = 0;
+      pvW = pvOk ? 0 : (pvSane ? rawPvW : pvW);
+    } else if (pvSane) {
+      const hasPrevPv = Number.isFinite(prev.pvBusV) && prev.pvBusV >= 1.0;
+      pvBusV = hasPrevPv ? (prev.pvBusV * 0.65 + rawPvV * 0.35) : rawPvV;
+      pvMa   = hasPrevPv ? (prev.pvMa   * 0.65 + rawPvMa * 0.35) : rawPvMa;
+      pvW    = hasPrevPv ? (prev.pvW    * 0.65 + rawPvW * 0.35) : rawPvW;
+    }
+
+    // 2. UPS 5V (2x 18650) smooth batV + rate-limited pct when hardware divider is active
+    const upsHw = !!(ups.hw || ups.est === false);
+    const rawBatV = Math.max(0, Math.min(4.5, num(ups.batV, 0)));
+    const rawUpsPct = Math.max(0, Math.min(100, Math.round(num(ups.pct, 100))));
+    let upsBatV = rawBatV;
+    let upsPct = rawUpsPct;
+    let lastUpsStepTs = Number.isFinite(prev.lastUpsStepTs) ? prev.lastUpsStepTs : ts;
+    if (upsHw && rawBatV >= 2.0) {
+      const hasPrevBat = Number.isFinite(prev.upsBatV) && prev.upsBatV >= 2.0;
+      upsBatV = hasPrevBat ? (prev.upsBatV * 0.85 + rawBatV * 0.15) : rawBatV;
+      if (Number.isFinite(prev.upsPct) && prev.upsHw) {
+        if (rawUpsPct === prev.upsPct) {
+          upsPct = prev.upsPct;
+        } else if ((ts - lastUpsStepTs) >= 4000) {
+          upsPct = prev.upsPct + (rawUpsPct > prev.upsPct ? 1 : -1);
+          lastUpsStepTs = ts;
+        } else {
+          upsPct = prev.upsPct;
+        }
+      } else {
+        upsPct = rawUpsPct;
+        lastUpsStepTs = ts;
+      }
+    } else {
+      upsBatV = 0;
+      upsPct = rawUpsPct;
+      lastUpsStepTs = ts;
+    }
+
+    const rPvV = Math.round(pvBusV * 100) / 100;
+    const rPvMa = Math.round(pvMa);
+    const rPvW = Math.round(pvW * 100) / 100;
+    const rUpsBatV = Math.round(upsBatV * 100) / 100;
+    return {
+      pv: { ok: pvOk, busV: rPvV, ma: rPvMa, w: rPvW },
+      ups: { hw: upsHw, batV: rUpsBatV, pct: upsPct, needPct: Math.max(0, 100 - upsPct) },
+      nextState: { pvBusV, pvMa, pvW, upsHw, upsBatV, upsPct, lastUpsStepTs }
+    };
+  }
+
   return {
     makeEmptyEnergyAcc,
     sanitizeSensorReadings,
@@ -2308,6 +2376,7 @@
     estimateVrlaStoredWh,
     vrlaStoredWhToVoltage,
     computeStableBatteryView,
+    computeStablePowerView,
     computeChargeAcceptance,
     computePvLoadEfficiency,
     buildEnergyDebugDiagnostics,
