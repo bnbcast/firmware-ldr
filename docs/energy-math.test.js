@@ -15,6 +15,7 @@ const {
   estimateLiIon18650Soc,
   estimateVrlaStoredWh,
   vrlaStoredWhToVoltage,
+  computeStableBatteryView,
   computeChargeAcceptance,
   computePvLoadEfficiency,
   buildEnergyDebugDiagnostics,
@@ -501,6 +502,37 @@ test('computeWattMeterReadout formats PV and 12V Load channels like the physical
   assert.ok(!serialized.includes('NaN') && !serialized.includes('undefined'));
 });
 
+test('computeStableBatteryView detects SCC LOAD+ voltage drop and smooths passing-cloud SoC swings', () => {
+  // Real Dec 6 SCC LOAD+ drop scenario: PV+ is 12.62V @ 340mA while LOAD+ dipped to 11.57V @ 16mA
+  const sccDropView = computeStableBatteryView({
+    ina: { ok: true, busV: 11.57, ma: 16, st: 'CRITICAL' },
+    pv: { ok: true, busV: 12.62, ma: 340 }
+  }, null);
+  assert.equal(sccDropView.no12v, false);
+  assert.equal(sccDropView.sccDropSuspected, true);
+  assert.ok(sccDropView.sccLoadDropV >= 1.0);
+  assert.equal(sccDropView.state, 'SOLAR_CHG');
+  assert.equal(sccDropView.isCharging, true);
+  assert.ok(sccDropView.soc >= 60 && sccDropView.soc <= 80, `Expected healthy compensated SoC, got ${sccDropView.soc}`);
+
+  // Passing cloud polarization swing: sudden drop from 12.52V @ 750mA to 12.15V @ 150mA
+  const sunny = computeStableBatteryView({
+    ina: { ok: true, busV: 12.52, ma: 16 },
+    pv: { ok: true, busV: 13.09, ma: 750 }
+  }, null);
+  const cloud = computeStableBatteryView({
+    ina: { ok: true, busV: 12.15, ma: 16 },
+    pv: { ok: true, busV: 12.65, ma: 150 }
+  }, sunny.nextState);
+  assert.ok(Math.abs(cloud.soc - sunny.soc) <= 2, `Expected rate-limited <=2% step, got ${sunny.soc}% -> ${cloud.soc}%`);
+
+  // No 12V disconnected resets cleanly
+  const offView = computeStableBatteryView({ ina: { ok: true, busV: 1.2, ma: 0, st: 'NO_12V' } }, cloud.nextState);
+  assert.equal(offView.no12v, true);
+  assert.equal(offView.soc, null);
+  assert.equal(offView.nextState, null);
+});
+
 test('computeUpsMetrics and extended layman explanations cover LDR, Kesehatan Perangkat, UPS charge/discharge, and Tab 2 mode tabs', () => {
   const { computeUpsMetrics } = require('./energy-math');
   const disch = computeUpsMetrics({ pct: 72, ma: 145, chg: false, usedMah: 1232, capMah: 4400, todayUsedMah: 480, todayUsedWh: 1.78, chgMin: 25, lastChg: '2026-11-30 09:00:00', lastFull: '2026-11-30 08:30:00' });
@@ -662,6 +694,37 @@ test('buildInaLaymanExplanations covers all 10 Penggerak Panel (Servo) card info
     assert.ok(!serialized.includes(sym), `Unexpected alien math symbol ${sym} in servo explanations`);
   }
   assert.ok(!serialized.includes('NaN') && !serialized.includes('undefined'));
+});
+
+test('computeStableBatteryView detects SCC LOAD+ voltage drop and smooths passing-cloud SoC swings', () => {
+  // Real Dec 6 SCC LOAD+ drop scenario: PV+ is 12.62V @ 340mA while LOAD+ dipped to 11.57V @ 16mA
+  const sccDropView = computeStableBatteryView({
+    ina: { ok: true, busV: 11.57, ma: 16, st: 'CRITICAL' },
+    pv: { ok: true, busV: 12.62, ma: 340 }
+  }, null);
+  assert.equal(sccDropView.no12v, false);
+  assert.equal(sccDropView.sccDropSuspected, true);
+  assert.ok(sccDropView.sccLoadDropV >= 1.0);
+  assert.equal(sccDropView.state, 'SOLAR_CHG');
+  assert.equal(sccDropView.isCharging, true);
+  assert.ok(sccDropView.soc >= 60 && sccDropView.soc <= 80, `Expected healthy compensated SoC, got ${sccDropView.soc}`);
+
+  // Passing cloud polarization swing: sudden drop from 12.52V @ 750mA to 12.15V @ 150mA
+  const sunny = computeStableBatteryView({
+    ina: { ok: true, busV: 12.52, ma: 16 },
+    pv: { ok: true, busV: 13.09, ma: 750 }
+  }, null);
+  const cloud = computeStableBatteryView({
+    ina: { ok: true, busV: 12.15, ma: 16 },
+    pv: { ok: true, busV: 12.65, ma: 150 }
+  }, sunny.nextState);
+  assert.ok(Math.abs(cloud.soc - sunny.soc) <= 2, `Expected rate-limited <=2% step, got ${sunny.soc}% -> ${cloud.soc}%`);
+
+  // No 12V disconnected resets cleanly
+  const offView = computeStableBatteryView({ ina: { ok: true, busV: 1.2, ma: 0, st: 'NO_12V' } }, cloud.nextState);
+  assert.equal(offView.no12v, true);
+  assert.equal(offView.soc, null);
+  assert.equal(offView.nextState, null);
 });
 
 

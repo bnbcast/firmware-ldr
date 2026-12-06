@@ -899,8 +899,12 @@ struct Ina219Monitor {
     float    estSunWh       = 0.0f;   // Today's estimated solar yield (Wh)
     bool     stallTripped   = false;  // MG996R stall/jam protect tripped (>=1000mA for >=1.5s)
     uint32_t stallStartMs   = 0;
-    bool     battSaveMode   = false;  // Low-battery auto-park (<11.80V for 10s, resume >=12.40V)
+    bool     battSaveMode   = false;  // Low-battery auto-park (<11.60V effective for 30s, resume >=12.05V or solar charging)
     uint32_t battLowStartMs = 0;
+    uint32_t battSaveOverrideUntilMs = 0; // Explicit mode command grace window (5 min)
+    uint32_t lastSocStepMs  = 0;      // Rate-limit SoC step to <=1% per 3s
+    bool     socInitialized = false;
+    float    effBattV       = 0.0f;   // Slow polarization/SCC-drop compensated resting VRLA estimate
     int      socPct         = 0;      // 12V VRLA (INCOE SA-20) State of Charge (%)
     int      needFullPct    = 100;    // Remaining % needed to reach 100% full
     float    needFullWh     = 0.0f;   // Estimated Wh needed to reach 100% usable capacity
@@ -1087,19 +1091,34 @@ struct Ina219Monitor {
         }
         mwhPerMove = (moveCount > 0) ? ((todayWh * 1000.0f) / static_cast<float>(moveCount)) : 0.0f;
 
-        // 12V VRLA State of Charge (I*R compensated & EMA-smoothed Voc) & Smart Solar Charge Detection
-        // Note: INA219 sits on SCC LOAD+ (~0.10V below BAT due to SCC LOAD MOSFET).
-        // A 20W panel on a 22Ah VRLA charges at 12.2..12.8V in overcast/bulk conditions (SOLAR_CHG).
+        // 12V VRLA State of Charge (polarization + SCC LOAD+ drop compensated & rate-limited EMA)
+        // Note: INA219 #1 sits on SCC LOAD+ which can dip below BAT/PV+ under light idle or loose screw terminals.
+        bool pvMeasuredCharging = pvPresent && (pvBusV >= 12.25f && pvMa >= 25.0f);
         if (!railOn) {
             vocEma = 0.0f;
+            effBattV = 0.0f;
             prevTrendV = 0.0f;
             dvRising = false;
+            socInitialized = false;
             socPct = 0;
             battState = "NO_12V";
         } else {
-            // Compensate ~0.15 ohm series path resistance (VRLA internal R + SCC MOSFET + wiring)
-            float vocInst = busV + (fabsf(currentMa) / 1000.0f) * 0.15f;
-            vocEma = (vocEma < 5.0f) ? vocInst : (vocEma * 0.90f + vocInst * 0.10f);
+            bool sccLoadDrop = pvPresent && pvBusV >= 12.0f && (pvBusV - busV) >= 0.45f && fabsf(currentMa) < 100.0f;
+            float vocInst;
+            if (sccLoadDrop) {
+                vocInst = pvBusV - fminf(0.35f, (pvMa / 1000.0f) * 0.45f);
+            } else {
+                float irComp = (fabsf(currentMa) / 1000.0f) * 0.15f;
+                float pvPol  = (pvPresent && pvMa >= 50.0f) ? fminf(0.32f, (pvMa / 1000.0f) * 0.40f) : 0.0f;
+                vocInst = busV + irComp - pvPol;
+            }
+            if (vocEma < 5.0f) {
+                vocEma = vocInst;
+            } else if (!servoMoving) {
+                float alpha = (fabsf(vocInst - vocEma) <= 0.02f) ? 0.01f : 0.02f;
+                vocEma = vocEma * (1.0f - alpha) + vocInst * alpha;
+            }
+            effBattV = vocEma;
             if (prevTrendV < 5.0f) {
                 prevTrendV = vocEma;
                 trendTickMs = now;
@@ -1108,19 +1127,27 @@ struct Ina219Monitor {
                 prevTrendV = vocEma;
                 trendTickMs = now;
             }
-            socPct = estimateVrlaSoc(vocEma);
+            int targetSoc = estimateVrlaSoc(vocEma);
+            if (!socInitialized) {
+                socPct = targetSoc;
+                socInitialized = true;
+                lastSocStepMs = now;
+            } else if (targetSoc != socPct && (now - lastSocStepMs) >= 3000UL) {
+                socPct += (targetSoc > socPct) ? 1 : -1;
+                lastSocStepMs = now;
+            }
+            float effBus = sccLoadDrop ? fmaxf(busV, pvBusV - 0.15f) : busV;
             bool outdoorDaySolar = (maxLux >= 600UL && (!rtcValid || gAstroElevDeg > 3.0f));
-            bool pvMeasuredCharging = pvPresent && (pvBusV >= 13.0f && pvMa >= 15.0f);
             bool solarChgCond = pvPresent ? pvMeasuredCharging : (outdoorDaySolar || dvRising);
-            if (busV >= 13.10f) {
+            if (effBus >= 13.10f) {
                 battState = "CHARGING";
-            } else if (busV >= 12.80f && (!pvPresent || pvMeasuredCharging || dvRising)) {
+            } else if (effBus >= 12.80f && (!pvPresent || pvMeasuredCharging || dvRising)) {
                 battState = "FLOAT";
-            } else if (vocEma >= 12.05f && solarChgCond) {
+            } else if (vocEma >= 11.95f && solarChgCond) {
                 battState = "SOLAR_CHG";
-            } else if (vocEma >= 12.15f) {
+            } else if (vocEma >= 12.10f) {
                 battState = "NORMAL";
-            } else if (vocEma >= 11.75f) {
+            } else if (vocEma >= 11.70f) {
                 battState = "LOW";
             } else {
                 battState = "CRITICAL";
@@ -1173,15 +1200,16 @@ struct Ina219Monitor {
             stallStartMs = 0;
         }
 
-        // Low-Battery Auto-Park & Power-Save Guard (<11.80V for 10s -> park; recover at >=12.40V)
-        if (busV >= 5.0f && busV < 11.80f) {
+        // Low-Battery Auto-Park & Power-Save Guard (uses compensated effBattV, ignores while PV charging or override window)
+        bool overrideActive = (battSaveOverrideUntilMs != 0 && static_cast<int32_t>(now - battSaveOverrideUntilMs) < 0);
+        if (railOn && effBattV >= 5.0f && effBattV < 11.60f && !pvMeasuredCharging && !overrideActive) {
             if (battLowStartMs == 0) battLowStartMs = now;
-            else if ((now - battLowStartMs) >= 10000UL && !battSaveMode) {
+            else if ((now - battLowStartMs) >= 30000UL && !battSaveMode) {
                 battSaveMode = true;
             }
         } else {
             battLowStartMs = 0;
-            if (battSaveMode && busV >= 12.40f) {
+            if (battSaveMode && (effBattV >= 12.05f || pvMeasuredCharging || overrideActive)) {
                 battSaveMode = false;
             }
         }
@@ -1194,9 +1222,9 @@ struct Ina219Monitor {
         float avgA = fmaxf(0.02f, avgMa / 1000.0f);
         estRunH = fminf(999.0f, remAh / avgA);
 
-        // Fault thresholds (only when 12V rail is actually energized > 5V)
-        battCrit    = (busV >= 5.0f && busV < 11.60f);
-        battLow     = (busV >= 5.0f && busV < 11.90f);
+        // Fault thresholds (compensated effective battery voltage; only when 12V rail is energized > 5V)
+        battCrit    = (railOn && effBattV >= 5.0f && effBattV < 11.55f && !pvMeasuredCharging);
+        battLow     = (railOn && effBattV >= 5.0f && effBattV < 11.85f && !pvMeasuredCharging);
         overCurrent = (fabsf(currentMa) > 2500.0f);
         overVolt    = (busV > 15.00f);
 
@@ -3946,7 +3974,11 @@ static void handleSerialCommand(char* line) {
             gServo.releaseSafeLock();
             gIna.stallTripped = false;
             gIna.stallStartMs = 0;
-            logf(LogLevel::INFO, "SRVO", "MG996R Safe-Lock dibuka (mode=%s, deg=%d)", servoModeToString(gServo.mode), gServo.currentDeg);
+            gIna.battSaveMode = false;
+            gIna.battLowStartMs = 0;
+            gIna.battSaveOverrideUntilMs = millis() + 300000UL;
+            gClockForceSync = true;
+            logf(LogLevel::INFO, "SRVO", "MG996R Safe-Lock & Hemat-Aki dibuka (mode=%s, deg=%d)", servoModeToString(gServo.mode), gServo.currentDeg);
             return;
         }
         if (gServo.safeLock) {
@@ -3956,18 +3988,26 @@ static void handleSerialCommand(char* line) {
             logf(LogLevel::INFO, "SRVO", "MG996R Safe-Lock otomatis dibuka oleh perintah '%s'", arg);
         }
         if (strcmp(arg, "manual") == 0) { gNightParked = false; gServo.setMode(ServoMode::MANUAL); }
-        else if (strcmp(arg, "auto") == 0) { gNightParked = false; gDarkSinceMs = 0; gHybridBiasF = 0.0f; gHybridBiasDeg = 0; gLastTrackDir = 0; gServo.setMode(ServoMode::AUTO); saveCal(); }
+        else if (strcmp(arg, "auto") == 0) {
+            gIna.battSaveMode = false; gIna.battLowStartMs = 0; gIna.battSaveOverrideUntilMs = millis() + 300000UL;
+            gNightParked = false; gDarkSinceMs = 0; gHybridBiasF = 0.0f; gHybridBiasDeg = 0; gLastTrackDir = 0;
+            gServo.setMode(ServoMode::AUTO); saveCal();
+        }
         else if (strcmp(arg, "clock") == 0) {
+            gIna.battSaveMode = false; gIna.battLowStartMs = 0; gIna.battSaveOverrideUntilMs = millis() + 300000UL;
             gNightParked = false; gHybridBiasF = 0.0f; gHybridBiasDeg = 0; gClockRtcWarned = false; gClockForceSync = true;
             gServo.setMode(ServoMode::CLOCK);
             saveCal();
+            updateClockAndHybrid(millis());
             logf(LogLevel::INFO, "CLK", "Mode CLOCK (NOAA Astro) aktif: El=%.1f Az=%.0f -> target %d deg (step %d deg)",
                  gAstroElevDeg, gAstroAzDeg, gClockDeg, gCosineStepDeg);
         }
         else if (strcmp(arg, "hybrid") == 0) {
+            gIna.battSaveMode = false; gIna.battLowStartMs = 0; gIna.battSaveOverrideUntilMs = millis() + 300000UL;
             gNightParked = false; gHybridBiasF = 0.0f; gHybridBiasDeg = 0; gClockRtcWarned = false; gClockForceSync = true;
             gServo.setMode(ServoMode::HYBRID);
             saveCal();
+            updateClockAndHybrid(millis());
             logf(LogLevel::INFO, "CLK", "Mode HYBRID (Astro + PD Log-LDR +-%d deg) aktif: base %d deg",
                  gHybridMaxBias, gClockDeg);
         }

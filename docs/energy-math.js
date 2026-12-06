@@ -2175,6 +2175,100 @@
     };
   }
 
+  /**
+   * Stabilized 12V VRLA (INCOE SA-20) battery estimation that smooths transient cloud/servo
+   * polarization swings, detects high SCC LOAD+ voltage drops relative to INA219 #2 PV+,
+   * and rate-limits displayed SoC steps so battery readings do not jump erratically.
+   */
+  function computeStableBatteryView(status, prevState) {
+    const d = (status && typeof status === 'object') ? status : {};
+    const ina = (d.ina && typeof d.ina === 'object') ? d.ina : {};
+    const pv = (d.pv && typeof d.pv === 'object') ? d.pv : {};
+    const rawBusV = Math.max(0, num(ina.busV, 0));
+    const loadMa = num(ina.ma, 0);
+    const no12v = !ina.ok || ina.st === 'NO_12V' || rawBusV < 5.0;
+    if (no12v) {
+      return {
+        no12v: true,
+        effectiveV: 0,
+        rawBusV: Math.round(rawBusV * 100) / 100,
+        soc: null,
+        state: 'NO_12V',
+        isCharging: false,
+        sccLoadDropV: 0,
+        sccDropSuspected: false,
+        nextState: null
+      };
+    }
+
+    const pvBusV = Math.max(0, num(pv.busV, 0));
+    const pvMa = Math.max(0, num(pv.ma, 0));
+    const pvOk = !!(pv.ok && pvBusV >= 12.0);
+    const sccLoadDropV = pvOk ? Math.max(0, pvBusV - rawBusV) : 0;
+    const sccDropSuspected = pvOk && sccLoadDropV >= 0.45 && Math.abs(loadMa) < 100;
+
+    let vocInst;
+    if (sccDropSuspected) {
+      vocInst = pvBusV - Math.min(0.35, (pvMa / 1000) * 0.45);
+    } else {
+      const irComp = (Math.abs(loadMa) / 1000) * 0.15;
+      const pvPol = (pvOk && pvMa >= 50) ? Math.min(0.32, (pvMa / 1000) * 0.40) : 0;
+      vocInst = rawBusV + irComp - pvPol;
+    }
+
+    const nowMs = Date.now();
+    const hasPrev = !!(prevState && Number.isFinite(prevState.emaV) && prevState.emaV >= 5.0);
+    let emaV;
+    if (!hasPrev) {
+      emaV = vocInst;
+    } else if (Math.abs(vocInst - prevState.emaV) <= 0.03) {
+      emaV = prevState.emaV * 0.96 + vocInst * 0.04;
+    } else {
+      emaV = prevState.emaV * 0.88 + vocInst * 0.12;
+    }
+
+    const targetSoc = Math.max(0, Math.min(100, Math.round(estimateVrlaSocExact(emaV))));
+    let soc = targetSoc;
+    if (hasPrev && typeof prevState.soc === 'number') {
+      const dtMs = Number.isFinite(prevState.lastTs) ? Math.max(0, nowMs - prevState.lastTs) : 1000;
+      const maxStep = dtMs > 30000 ? 15 : 2;
+      const diff = targetSoc - prevState.soc;
+      if (Math.abs(diff) > maxStep) {
+        soc = prevState.soc + Math.sign(diff) * maxStep;
+      }
+    }
+
+    const pvCharging = pvOk && pvBusV >= 12.25 && pvMa >= 25;
+    const effectiveBus = sccDropSuspected ? Math.max(rawBusV, pvBusV - 0.15) : rawBusV;
+    let state;
+    if (effectiveBus >= 13.10) {
+      state = 'CHARGING';
+    } else if (effectiveBus >= 12.80 && (!pvOk || pvCharging)) {
+      state = 'FLOAT';
+    } else if (pvCharging && emaV >= 11.95) {
+      state = 'SOLAR_CHG';
+    } else if (emaV >= 12.10) {
+      state = 'NORMAL';
+    } else if (emaV >= 11.70) {
+      state = 'LOW';
+    } else {
+      state = 'CRITICAL';
+    }
+
+    const isCharging = (state === 'CHARGING' || state === 'FLOAT' || state === 'SOLAR_CHG');
+    return {
+      no12v: false,
+      effectiveV: Math.round(emaV * 100) / 100,
+      rawBusV: Math.round(rawBusV * 100) / 100,
+      soc,
+      state,
+      isCharging,
+      sccLoadDropV: Math.round(sccLoadDropV * 100) / 100,
+      sccDropSuspected,
+      nextState: { emaV, soc, lastTs: nowMs, state }
+    };
+  }
+
   return {
     makeEmptyEnergyAcc,
     sanitizeSensorReadings,
@@ -2188,6 +2282,7 @@
     estimateLiIon18650Soc,
     estimateVrlaStoredWh,
     vrlaStoredWhToVoltage,
+    computeStableBatteryView,
     computeChargeAcceptance,
     computePvLoadEfficiency,
     buildEnergyDebugDiagnostics,

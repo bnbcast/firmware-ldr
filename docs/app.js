@@ -61,6 +61,8 @@ let mqttConnectedAt = 0;
 let mqttDeviceOnline = false;
 let mqttDevId = 'rig1';
 let lastRenderedStatus = null;
+let stableBattUiState = null;
+let servoModeRetryTimer = 0;
 let wsPacketCount = 0;
 let wsLastTrim = 0;
 
@@ -833,12 +835,17 @@ function renderStatus(d) {
   if (window._pendingServoMode) {
     if (displayMode === window._pendingServoMode.mode || Date.now() > window._pendingServoMode.until) {
       window._pendingServoMode = null;
+      if (servoModeRetryTimer) { clearTimeout(servoModeRetryTimer); servoModeRetryTimer = 0; }
     } else {
       displayMode = window._pendingServoMode.mode;
     }
   }
-  const sCls = srv.locked ? 'st-err' : ((displayMode === 'AUTO' || displayMode === 'CLOCK' || displayMode === 'HYBRID') ? 'st-ok' : 'st-warn');
-  setPill('servoModePill', 'servoModeText', sCls, srv.locked ? 'SAFE-LOCK' : displayMode);
+  const isTrackMode = (displayMode === 'AUTO' || displayMode === 'CLOCK' || displayMode === 'HYBRID');
+  const rawInaBusV = Number(d.ina?.busV || 0);
+  const bSavePaused = !!(d.ina && d.ina.ok && d.ina.st !== 'NO_12V' && rawInaBusV >= 5.0 && d.ina.bSave && isTrackMode);
+  const sCls = srv.locked ? 'st-err' : (bSavePaused ? 'st-warn' : (isTrackMode ? 'st-ok' : 'st-warn'));
+  const pillModeTxt = srv.locked ? 'SAFE-LOCK' : (bSavePaused ? `${displayMode} · JEDA` : displayMode);
+  setPill('servoModePill', 'servoModeText', sCls, pillModeTxt);
   document.querySelectorAll('.mac-segmented .seg-btn[data-mode]').forEach((b) => {
     b.classList.toggle('active', b.dataset.mode === displayMode);
   });
@@ -855,7 +862,7 @@ function renderStatus(d) {
   const trimVal = srv.trim || 0;
   setTxt('servoTrimTxt', `${trimVal >= 0 ? '+' : ''}${trimVal}°`);
   setTxt('servoInvTxt', srv.invert ? 'Dibalik' : 'Normal');
-  setTxt('servoPwmTxt', srv.locked ? 'Dikunci' : (srv.softStart ? 'Bergerak Halus' : (srv.pwm ? 'Aktif' : 'Siaga')));
+  setTxt('servoPwmTxt', srv.locked ? 'Dikunci' : (bSavePaused ? 'Dijeda: LOAD <11.8V' : (srv.softStart ? 'Bergerak Halus' : (srv.pwm ? 'Aktif' : 'Siaga'))));
 
   let schedPreviewStr = '06:00–18:00';
   const clkEl = document.getElementById('clockTargetTxt');
@@ -1027,6 +1034,7 @@ function renderStatus(d) {
     let liveUpsPctTxt = '--%';
 
     if (!ina || !ina.ok) {
+      stableBattUiState = null;
       setPill('inaStatePill', 'inaStateText', 'st-neutral', 'Menunggu Sensor');
       document.getElementById('inaBusV').textContent = '-- V';
       document.getElementById('inaMinMaxV').textContent = 'Menunggu bacaan sensor aki';
@@ -1050,9 +1058,18 @@ function renderStatus(d) {
       verdictTone = 'is-warn';
       verdictMsg = 'Sensor aki 12V belum terbaca — tunggu alat menyala atau cek sambungan kabel.';
     } else {
-      const no12v = (ina.st === 'NO_12V' || Number(ina.busV || 0) < 5.0);
+      const battView = (window.SolarEnergyMath && typeof window.SolarEnergyMath.computeStableBatteryView === 'function')
+        ? window.SolarEnergyMath.computeStableBatteryView(d, stableBattUiState)
+        : null;
+      if (battView) stableBattUiState = battView.nextState;
+
+      const no12v = battView ? battView.no12v : (ina.st === 'NO_12V' || Number(ina.busV || 0) < 5.0);
       liveNo12v = no12v;
       liveBusV = Number(ina.busV || 0);
+      const effBusV = (!no12v && battView) ? battView.effectiveV : liveBusV;
+      const effBattSt = (!no12v && battView) ? battView.state : (ina.st || 'NORMAL');
+      const effIsChg = (!no12v && battView) ? battView.isCharging : !!ina.isChg;
+      const sccDropSuspected = !!(battView && battView.sccDropSuspected);
       liveLoadW = no12v ? 0 : Number(ina.w || 0);
       const stMap = {
         CHARGING:  ['st-ok', 'Sedang Cas'],
@@ -1063,14 +1080,16 @@ function renderStatus(d) {
         CRITICAL:  ['st-err', 'Aki Kritis!'],
         NO_12V:    ['st-warn', 'Aki 12V Off']
       };
-      let [iCls, iLbl] = stMap[ina.st] || ['st-neutral', ina.st || 'OK'];
+      let [iCls, iLbl] = stMap[effBattSt] || ['st-neutral', effBattSt || 'OK'];
       if (!no12v && ina.stall) { iCls = 'st-err'; iLbl = 'Motor Tertahan!'; }
-      else if (!no12v && ina.bSave) { iCls = 'st-warn'; iLbl = 'Mode Hemat Aki'; }
+      else if (!no12v && ina.bSave && !sccDropSuspected) { iCls = 'st-warn'; iLbl = 'Mode Hemat Aki'; }
       setPill('inaStatePill', 'inaStateText', iCls, iLbl);
-      document.getElementById('inaBusV').textContent = `${liveBusV.toFixed(2)} V`;
+      document.getElementById('inaBusV').textContent = `${(no12v ? liveBusV : effBusV).toFixed(2)} V`;
       document.getElementById('inaMinMaxV').textContent = no12v
         ? 'Colok aki 12V / nyalakan tombol LOAD'
-        : `${Number(ina.minV || 0).toFixed(2)} / ${Number(ina.maxV || 0).toFixed(2)} V`;
+        : (sccDropSuspected
+          ? `LOAD+ ${liveBusV.toFixed(2)} V (drop −${battView.sccLoadDropV.toFixed(2)} V · cek SCC)`
+          : `${Number(ina.minV || 0).toFixed(2)} / ${Number(ina.maxV || 0).toFixed(2)} V`);
       document.getElementById('inaMa').textContent = no12v ? '0 mA' : `${ina.ma ?? 0} mA`;
       document.getElementById('inaPeakMa').textContent = no12v
         ? 'Jalur 12V belum aktif'
@@ -1082,7 +1101,7 @@ function renderStatus(d) {
       document.getElementById('inaSrv6Ma').textContent = no12v
         ? 'Jalur 12V belum aktif'
         : (recon ? recon.tab1Subtext : `Puncak ${Number(ina.peakW || 0).toFixed(2)} W · Motor ~${ina.srv6Ma ?? 0} mA`);
-      const soc = Math.max(0, Math.min(100, ina.soc ?? 0));
+      const soc = no12v ? 0 : Math.max(0, Math.min(100, battView ? battView.soc : (ina.soc ?? 0)));
       liveSoc = no12v ? null : soc;
       document.getElementById('inaSoc').textContent = no12v ? '--%' : `${soc}%`;
       const bar = document.getElementById('inaSocBar');
@@ -1096,10 +1115,10 @@ function renderStatus(d) {
 
       const chgBadge = document.getElementById('inaChgBadge');
       if (chgBadge) {
-        chgBadge.textContent = no12v ? '12V OFF' : (ina.isChg ? 'SEDANG CAS' : 'TIDAK CAS');
-        chgBadge.className = `batt-badge ${(!no12v && ina.isChg) ? 'batt-badge-chg' : 'batt-badge-idle'}`;
+        chgBadge.textContent = no12v ? '12V OFF' : (effIsChg ? 'SEDANG CAS' : 'TIDAK CAS');
+        chgBadge.className = `batt-badge ${(!no12v && effIsChg) ? 'batt-badge-chg' : 'batt-badge-idle'}`;
       }
-      const needPct = ina.needPct ?? (100 - soc);
+      const needPct = Math.max(0, 100 - soc);
       setTxt('inaNeedPctTxt', no12v ? '--%' : `+${needPct}%`);
       setTxt('inaNeedWhTxt', no12v ? '(aki 12V belum aktif)' : `(~${Number(ina.needWh || 0).toFixed(1)} Wh)`);
       setTxt('inaLastChgVal', ina.lastChg || '--');
@@ -1112,13 +1131,13 @@ function renderStatus(d) {
       setTxt('inaSunYieldVal', pvMeasured
         ? `${pvW.toFixed(2)} W (${pvTWh.toFixed(2)} Wh · Sensor Aktif)`
         : `~${pvW.toFixed(1)} W (~${pvTWh.toFixed(2)} Wh · Perkiraan)`);
-      const carObj = ina.car || (window.SolarEnergyMath ? window.SolarEnergyMath.computeChargeAcceptance({
-        startV: ina.minV || ina.busV,
-        currentV: ina.busV,
+      const carObj = window.SolarEnergyMath ? window.SolarEnergyMath.computeChargeAcceptance({
+        startV: ina.minV || effBusV,
+        currentV: effBusV,
         pvInWh: pvTWh,
         usableWh: 138.6,
-        isCharging: !!ina.isChg
-      }) : null);
+        isCharging: effIsChg
+      }) : ina.car;
       renderChargeAcceptanceUi(carObj, no12v);
       if (!no12v && carObj && carObj.grade !== 'OFFLINE') {
         liveCarPctTxt = `${Math.max(0, Math.min(100, Number(carObj.acceptancePct || 0))).toFixed(0)}%`;
@@ -1136,15 +1155,18 @@ function renderStatus(d) {
       } else if (ina.stall) {
         verdictTone = 'is-err';
         verdictMsg = 'Arus motor terlalu tinggi — motor kemungkinan tertahan. Cek engsel dan penggerak panel.';
-      } else if (ina.st === 'CRITICAL' || ina.bSave) {
+      } else if (effBattSt === 'CRITICAL' || (ina.bSave && !sccDropSuspected)) {
         verdictTone = 'is-err';
-        verdictMsg = `Isi aki 12V kritis (${soc}%, ${liveBusV.toFixed(2)} V) — alat membatasi gerak motor agar aki awet.`;
-      } else if (ina.st === 'LOW') {
+        verdictMsg = `Isi aki 12V kritis (${soc}%, ${effBusV.toFixed(2)} V) — alat membatasi gerak motor agar aki awet.`;
+      } else if (sccDropSuspected && ina.bSave) {
         verdictTone = 'is-warn';
-        verdictMsg = `Isi aki 12V mulai rendah (${soc}%, ${liveBusV.toFixed(2)} V) — butuh pengisian dari panel surya (saat ini ${pvW.toFixed(1)} W).`;
-      } else if (ina.isChg || diffW > 0.08) {
+        verdictMsg = `Aki sedang dicas panel (${effBusV.toFixed(2)} V · ${soc}%), namun jalur SCC LOAD+ drop ke ${liveBusV.toFixed(2)} V sehingga tracker otomatis dijeda. Kencangkan baut LOAD+/aki atau flash firmware terbaru.`;
+      } else if (effBattSt === 'LOW') {
+        verdictTone = 'is-warn';
+        verdictMsg = `Isi aki 12V mulai rendah (${soc}%, ${effBusV.toFixed(2)} V) — butuh pengisian dari panel surya (saat ini ${pvW.toFixed(1)} W).`;
+      } else if (effIsChg || diffW > 0.08) {
         verdictTone = 'is-ok';
-        verdictMsg = `Untung listrik (+${Math.max(0, diffW).toFixed(2)} W): Panel surya mencukupi pemakaian alat dan mengisi aki 12V (${soc}% · ${liveBusV.toFixed(2)} V).`;
+        verdictMsg = `Untung listrik (+${Math.max(0, diffW).toFixed(2)} W): Panel surya mencukupi pemakaian alat dan mengisi aki 12V (${soc}% · ${effBusV.toFixed(2)} V).`;
       } else {
         verdictTone = 'is-neutral';
         verdictMsg = `Kondisi normal: Alat memakai ${liveLoadW.toFixed(2)} W dari aki 12V (sisa ${soc}% · perkiraan tahan ${runFmt}).`;
@@ -1725,40 +1747,70 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
 function isDirectTransport() { return webSerialActive || mqttConnected; }
 
 function postServo(payload) {
-  if (!isAdmin) return;
+  if (!isAdmin) {
+    showMacToast('Login Admin terlebih dahulu untuk mengontrol penggerak.', 'warn');
+    return false;
+  }
   if (isDirectTransport()) {
     if (typeof payload.trimDelta === 'number') {
       wsLastTrim = Math.max(-45, Math.min(45, wsLastTrim + payload.trimDelta));
       sendSerialCmd('servo trim ' + wsLastTrim);
-      return;
+      return true;
     }
     if (typeof payload.deg === 'number') {
       sendSerialCmd('servo ' + Math.round(payload.deg));
-      return;
+      return true;
     }
     if (payload.mode) sendSerialCmd('servo ' + payload.mode);
-    return;
+    return true;
   }
-  if (!IS_LOCAL) { showMacToast('Hubungkan Cloud (MQTT) atau USB dulu untuk mengontrol motor.', 'warn'); return; }
+  if (!IS_LOCAL) { showMacToast('Hubungkan Cloud (MQTT) atau USB dulu untuk mengontrol motor.', 'warn'); return false; }
   fetch(API_BASE + '/api/servo', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
+  return true;
 }
 
 document.querySelectorAll('button[data-srv]').forEach((btn) => {
   btn.addEventListener('click', () => {
+    const cmd = btn.dataset.srv;
+    if (!cmd) return;
+    const isTrackCmd = (cmd === 'auto' || cmd === 'clock' || cmd === 'hybrid');
+    const wasLocked = !!(lastRenderedStatus?.servo?.locked);
+    const wasBSave = !!(lastRenderedStatus?.ina?.bSave);
+
+    if (servoModeRetryTimer) { clearTimeout(servoModeRetryTimer); servoModeRetryTimer = 0; }
+
+    let dispatched = false;
+    if (isTrackCmd && (wasLocked || wasBSave) && isDirectTransport() && isAdmin) {
+      sendSerialCmd('servo unlock');
+      setTimeout(() => { postServo({ mode: cmd }); }, 180);
+      dispatched = true;
+    } else {
+      dispatched = postServo({ mode: cmd });
+    }
+    if (!dispatched) return;
+
     if (btn.dataset.mode) {
       const m = btn.dataset.mode.toUpperCase();
-      window._pendingServoMode = { mode: m, until: Date.now() + 2800 };
+      window._pendingServoMode = { mode: m, until: Date.now() + 3500 };
       const sCls = (m === 'AUTO' || m === 'CLOCK' || m === 'HYBRID') ? 'st-ok' : 'st-warn';
       setPill('servoModePill', 'servoModeText', sCls, m);
       document.querySelectorAll('.mac-segmented .seg-btn[data-mode]').forEach((b) => {
         b.classList.toggle('active', b === btn);
       });
+      if (isDirectTransport()) {
+        servoModeRetryTimer = setTimeout(() => {
+          servoModeRetryTimer = 0;
+          if (window._pendingServoMode && window._pendingServoMode.mode === m && isDirectTransport()) {
+            sendSerialCmd('servo ' + cmd);
+          }
+        }, 1800);
+      }
     }
-    postServo({ mode: btn.dataset.srv });
+
     const toastLabels = {
       auto: 'Mode Otomatis (ikut cahaya) diaktifkan',
       clock: 'Mode Ikut Jam Matahari diaktifkan',
@@ -1775,7 +1827,11 @@ document.querySelectorAll('button[data-srv]').forEach((btn) => {
       resettrim: 'Pergeseran sudut dikembalikan ke 0°',
       resetlim: 'Batas aman dikembalikan ke 15°–165°'
     };
-    showMacToast(toastLabels[btn.dataset.srv] || 'Perintah motor dikirim', btn.dataset.srv === 'stop' ? 'warn' : 'ok');
+    if (isTrackCmd && wasBSave) {
+      showMacToast(`${toastLabels[cmd]} · Catatan: LOAD+ terbaca <11.8V (hemat aki), cek baut SCC atau flash firmware baru agar jalan normal.`, 'warn');
+    } else {
+      showMacToast(toastLabels[cmd] || 'Perintah motor dikirim', cmd === 'stop' ? 'warn' : 'ok');
+    }
   });
 });
 
