@@ -445,6 +445,12 @@ test('buildInaLaymanExplanations includes calculation row tooltips and Tab 2 en_
   assert.match(res.byKey.en_pv.origin, /INA219 #2/);
   assert.match(res.byKey.en_ratio.liveCalc, /4\.80 Wh/);
   assert.match(res.byKey.shunt_calc.liveCalc, /48 mA/);
+  assert.match(res.byKey.en_item_esp.title, /Estimasi/);
+  assert.match(res.byKey.en_waste_ups.origin, /Estimasi/i);
+  const serialized = JSON.stringify(res);
+  for (const sym of ['∑', 'Δ', 'η', 'Ω']) {
+    assert.ok(!serialized.includes(sym), `Unexpected alien symbol ${sym} in layman explanations`);
+  }
 });
 
 test('computeWattMeterReadout formats PV and 12V Load channels like the physical blue DC Watt Meter', () => {

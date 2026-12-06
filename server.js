@@ -700,6 +700,7 @@ function buildEnergyReport(horizon = '24h') {
     pvOk: !!state.pv.ok,
     source: state.pv.ok ? 'INA219_0x41' : 'EST_OPTIC',
     horizon,
+    disclaimer: MEASUREMENT_DISCLAIMER,
     instant: {
       pvW: r2(flows.pvW),
       pvPotentialW: r2(flows.pvPotentialW),
@@ -1515,7 +1516,52 @@ function runFastFlash(onDone) {
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type'
+  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Expose-Headers': 'X-Measurement-Disclaimer'
+};
+
+const MEASUREMENT_DISCLAIMER_HEADER = 'Measured: INA219 #1 (0x40 Load 12V) & #2 (0x41 PV); Estimated: UPS 5V ESP32/sensors (145mA@5V, 85% boost) & derived losses (AOI/SCC/Buck 12%/Batt 12%). See /api/disclaimers.';
+const MEASUREMENT_DISCLAIMER = {
+  version: '2026-12-06',
+  summary: 'Arus & tegangan Panel Surya (INA219 #2 0x41) dan Beban 12V/Servo (INA219 #1 0x40) diukur langsung dari 2 sensor fisik; konsumsi jalur UPS 5V (ESP32 + sensor + rugi boost 85% @ 145 mA) dan rincian rugi energi (AOI, SCC, Buck 12%, Cas Aki 12%) adalah estimasi turunan dari kalibrasi 2 sensor tersebut.',
+  measured: [
+    'INA219 #2 (0x41): Panel Surya (pv_v, pv_ma, pv_w)',
+    'INA219 #1 (0x40): Beban 12V & Motor Servo (load_v, load_ma, load_w)'
+  ],
+  estimated: [
+    'UPS 5V (ESP32 ~0.686 W + Sensor 0.039 W + Boost Loss ~0.128 W, baseline 145 mA @ 5V tanpa sensor arus fisik)',
+    'Rugi turunan: AOI sudut matahari, SCC (dropV*pvA + 0.14 W), Buck XL4015 (12%), Cas Aki VRLA (12%)'
+  ],
+  items: [
+    {
+      key: 'pv_rail',
+      scope: 'PV_INPUT',
+      method: 'MEASURED_HARDWARE',
+      sensorRef: 'INA219 #2 (0x41, shunt 0.1 ohm)',
+      summary: 'Tegangan, arus, dan daya panel surya (pv_v, pv_ma, pv_w) diukur langsung oleh sensor INA219 #2 (0x41) saat pv_ok=1.'
+    },
+    {
+      key: 'load_12v_rail',
+      scope: 'LOAD_12V',
+      method: 'MEASURED_HARDWARE',
+      sensorRef: 'INA219 #1 (0x40, shunt 0.1 ohm)',
+      summary: 'Tegangan, arus, dan daya beban 12V / motor servo (load_v, load_ma, load_w) diukur langsung oleh sensor INA219 #1 (0x40).'
+    },
+    {
+      key: 'ups_5v_rail',
+      scope: 'UPS_5V_ESP32',
+      method: 'ESTIMATED_CONSTANT',
+      sensorRef: 'Tanpa sensor arus fisik (baseline 145 mA @ 5V, boost 85%)',
+      summary: 'Konsumsi ESP32 (~0.686 W), sensor (0.039 W), dan rugi boost UPS 5V (~0.128 W) adalah estimasi model konstan 145 mA @ 5V — tidak diukur oleh sensor arus fisik.'
+    },
+    {
+      key: 'derived_losses',
+      scope: 'ENERGY_LOSSES',
+      method: 'ESTIMATED_DERIVED',
+      sensorRef: 'Turunan kalibrasi INA219 #1 (0x40) & #2 (0x41) + NOAA AOI',
+      summary: 'Rugi sudut AOI, rugi SCC (dropV*pvA + 0.14 W), rugi buck XL4015 (12% beban 12V), dan rugi cas aki VRLA (12% surplus) dihitung secara matematis dari data ukur 2 sensor INA219.'
+    }
+  ]
 };
 
 function sendJson(res, status, obj) {
@@ -1866,12 +1912,21 @@ const server = http.createServer(async (req, res) => {
     const cols = section === 'all' ? ALL_COLS : ALL_COLS.filter(([name]) => SECTION_ALLOW[section].has(name));
     const fname = (section === 'all' && range === 'all') ? 'solar-tracker-export.csv' : `solartracker-${dev}-${section}-${range}.csv`;
 
-    res.writeHead(200, { ...CORS, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${fname}"` });
+    res.writeHead(200, {
+      ...CORS,
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${fname}"`,
+      'X-Measurement-Disclaimer': MEASUREMENT_DISCLAIMER_HEADER
+    });
     res.write(cols.map(([name]) => name).join(',') + '\n');
     for (const pt of rows) {
       res.write(cols.map(([, fn]) => csvCell(fn(pt))).join(',') + '\n');
     }
     return res.end();
+  }
+
+  if (req.method === 'GET' && p === '/api/disclaimers') {
+    return sendJson(res, 200, { ok: true, disclaimer: MEASUREMENT_DISCLAIMER });
   }
 
   if (req.method === 'GET' && p === '/api/energy') {

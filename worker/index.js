@@ -5,11 +5,68 @@ const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Ingest-Key',
+  'Access-Control-Expose-Headers': 'X-Measurement-Disclaimer',
   'Cache-Control': 'no-store'
 };
 
 const ENERGY_CACHE_TTL_MS = 60000;
 const energyMemCache = new Map();
+
+const MEASUREMENT_DISCLAIMER_VERSION = '2026-12-06';
+const MEASUREMENT_DISCLAIMER_HEADER = 'Measured: INA219 #1 (0x40 Load 12V) & #2 (0x41 PV); Estimated: UPS 5V ESP32/sensors (145mA@5V, 85% boost) & derived losses (AOI/SCC/Buck 12%/Batt 12%). See /api/disclaimers.';
+const MEASUREMENT_DISCLAIMER_ROWS = [
+  {
+    key: 'pv_rail',
+    scope: 'PV_INPUT',
+    method: 'MEASURED_HARDWARE',
+    sensor_ref: 'INA219 #2 (0x41, shunt 0.1 ohm)',
+    summary: 'Tegangan, arus, dan daya panel surya (pv_v, pv_ma, pv_w) diukur langsung oleh sensor INA219 #2 (0x41) saat pv_ok=1.'
+  },
+  {
+    key: 'load_12v_rail',
+    scope: 'LOAD_12V',
+    method: 'MEASURED_HARDWARE',
+    sensor_ref: 'INA219 #1 (0x40, shunt 0.1 ohm)',
+    summary: 'Tegangan, arus, dan daya beban 12V / motor servo (load_v, load_ma, load_w) diukur langsung oleh sensor INA219 #1 (0x40).'
+  },
+  {
+    key: 'ups_5v_rail',
+    scope: 'UPS_5V_ESP32',
+    method: 'ESTIMATED_CONSTANT',
+    sensor_ref: 'Tanpa sensor arus fisik (baseline 145 mA @ 5V, boost 85%)',
+    summary: 'Konsumsi ESP32 (~0.686 W), sensor (0.039 W), dan rugi boost UPS 5V (~0.128 W) adalah estimasi model konstan 145 mA @ 5V — tidak diukur oleh sensor arus fisik.'
+  },
+  {
+    key: 'derived_losses',
+    scope: 'ENERGY_LOSSES',
+    method: 'ESTIMATED_DERIVED',
+    sensor_ref: 'Turunan kalibrasi INA219 #1 (0x40) & #2 (0x41) + NOAA AOI',
+    summary: 'Rugi sudut AOI, rugi SCC (dropV*pvA + 0.14 W), rugi buck XL4015 (12% beban 12V), dan rugi cas aki VRLA (12% surplus) dihitung secara matematis dari data ukur 2 sensor INA219.'
+  }
+];
+
+function buildDisclaimerPayload(rows = MEASUREMENT_DISCLAIMER_ROWS) {
+  return {
+    version: MEASUREMENT_DISCLAIMER_VERSION,
+    summary: 'Arus & tegangan Panel Surya (INA219 #2 0x41) dan Beban 12V/Servo (INA219 #1 0x40) diukur langsung dari 2 sensor fisik; konsumsi jalur UPS 5V (ESP32 + sensor + rugi boost 85% @ 145 mA) dan rincian rugi energi (AOI, SCC, Buck 12%, Cas Aki 12%) adalah estimasi turunan dari kalibrasi 2 sensor tersebut.',
+    measured: [
+      'INA219 #2 (0x41): Panel Surya (pv_v, pv_ma, pv_w)',
+      'INA219 #1 (0x40): Beban 12V & Motor Servo (load_v, load_ma, load_w)'
+    ],
+    estimated: [
+      'UPS 5V (ESP32 ~0.686 W + Sensor 0.039 W + Boost Loss ~0.128 W, baseline 145 mA @ 5V tanpa sensor arus fisik)',
+      'Rugi turunan: AOI sudut matahari, SCC (dropV*pvA + 0.14 W), Buck XL4015 (12%), Cas Aki VRLA (12%)'
+    ],
+    items: (rows || MEASUREMENT_DISCLAIMER_ROWS).map((r) => ({
+      key: r.key,
+      scope: r.scope,
+      method: r.method,
+      sensorRef: r.sensor_ref ?? r.sensorRef,
+      summary: r.summary,
+      updatedAt: r.updated_at ?? r.updatedAt ?? null
+    }))
+  };
+}
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -173,6 +230,24 @@ async function ensureSchema(db) {
         PRIMARY KEY (dev, hr)
       )`
     ).run();
+
+    await db.prepare(
+      `CREATE TABLE IF NOT EXISTS measurement_disclaimers (
+        key TEXT PRIMARY KEY,
+        scope TEXT NOT NULL,
+        method TEXT NOT NULL,
+        sensor_ref TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      )`
+    ).run();
+    const seededAt = Date.now();
+    for (const row of MEASUREMENT_DISCLAIMER_ROWS) {
+      await db.prepare(
+        `INSERT OR REPLACE INTO measurement_disclaimers (key, scope, method, sensor_ref, summary, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).bind(row.key, row.scope, row.method, row.sensor_ref, row.summary, seededAt).run();
+    }
 
     // One-time backfill of existing telemetry_history into energy_hourly if rollup table is empty
     const ehCheck = await db.prepare('SELECT hr FROM energy_hourly LIMIT 1').all();
@@ -426,6 +501,17 @@ export default {
 
     if (path === '/api/health' && request.method === 'GET') {
       return json({ ok: true, service: 'solartracker-api', ts: Date.now() });
+    }
+
+    if (path === '/api/disclaimers' && request.method === 'GET') {
+      await ensureSchema(env.DB);
+      const { results } = await env.DB.prepare(
+        'SELECT key, scope, method, sensor_ref, summary, updated_at FROM measurement_disclaimers ORDER BY key ASC'
+      ).all();
+      return json({
+        ok: true,
+        disclaimer: buildDisclaimerPayload(results && results.length ? results : MEASUREMENT_DISCLAIMER_ROWS)
+      });
     }
 
     // 1. Admin Login (Server-Side Credential Verification)
@@ -726,6 +812,7 @@ export default {
         ok: true,
         dev,
         range,
+        disclaimer: buildDisclaimerPayload(),
         total: rows.length,
         summary: {
           avgL1: rows.length ? Math.round(sum1 / rows.length) : 0,
@@ -806,6 +893,7 @@ export default {
         headers: {
           'Content-Type': 'text/csv; charset=utf-8',
           'Content-Disposition': `attachment; filename="solartracker-${fileSuffix}.csv"`,
+          'X-Measurement-Disclaimer': MEASUREMENT_DISCLAIMER_HEADER,
           ...CORS
         }
       });
@@ -952,6 +1040,7 @@ export default {
         ok: true,
         dev,
         horizon,
+        disclaimer: buildDisclaimerPayload(),
         pvOk: latestPvOk,
         pvSrc: latestPvOk ? 'INA219_0x41' : 'EST_OPTIC',
         instant: {

@@ -9,7 +9,7 @@
   <meta property="og:description" content="Single-file ESP32 LDR/RTC firmware + Bahasa Indonesia Web UI (GitHub Pages &amp; localhost:3000)">
   <link rel="icon" type="image/jpeg" href="./favicon.jpg?v=1">
   <link rel="apple-touch-icon" href="./favicon.jpg?v=1">
-  <link rel="stylesheet" href="./styles.css?v=50">
+  <link rel="stylesheet" href="./styles.css?v=51">
   <script type="importmap">
     {
       "imports": {
@@ -806,7 +806,7 @@
               <strong class="ina-v2-val mono" id="effLoadVal">0.00 W</strong>
               <div class="en-v2-mini-track"><div id="effLoadBar" class="en-v2-mini-fill is-load" style="width:0%"></div></div>
               <span class="ina-v2-sub mono en-v2-load-split">
-                Motor 12V <b id="effServoVal">0.00 W</b> · UPS 5V Terpisah: ESP <b id="effEspVal">0.00 W</b> + Sensor <b id="effSensorVal">0.00 W</b>
+                Motor 12V <b id="effServoVal">0.00 W</b> · UPS 5V (Est.): ESP <b id="effEspVal">0.00 W</b> + Sensor <b id="effSensorVal">0.00 W</b>
               </span>
             </div>
 
@@ -819,6 +819,14 @@
               <strong class="ina-v2-val mono" id="enSysEff">0.0%</strong>
               <span class="ina-v2-sub mono" id="enSysEffSub">Terpakai 0.00 W · Hilang 0.00 W</span>
             </div>
+          </div>
+
+          <div id="enMethodDisclaimer" class="en-v2-disclaimer" role="note" aria-label="Catatan sumber pengukuran dan estimasi">
+            <span class="en-v2-disclaimer-badge">Catatan Pengukuran</span>
+            <span>
+              <strong>Diukur Sensor:</strong> Panel Surya (<code>INA219 #2 · 0x41</code>) &amp; Beban 12V/Motor (<code>INA219 #1 · 0x40</code>).
+              <strong>Estimasi Kalibrasi:</strong> Jalur UPS 5V (ESP32, sensor, boost 85% ≈ <code>145 mA @ 5V</code>, tanpa sensor arus fisik 5V) dan rincian rugi daya (AOI, SCC, Buck 12%, Cas Aki 12%) dihitung dari kalibrasi 2 sensor INA219 tersebut.
+            </span>
           </div>
         </section>
 
@@ -1001,6 +1009,7 @@
               <span class="ina-v2-tech-title">Rincian Per Bagian &amp; Bagian yang Hilang</span>
               <button type="button" class="ina-info-btn" data-help="en_ledger" aria-label="Penjelasan rincian pemakaian dan listrik hilang">i</button>
             </div>
+            <p class="en-v2-ledger-note">Label <strong>Ukur Sensor</strong> = bacaan langsung 2 sensor INA219 (<code>0x40</code> &amp; <code>0x41</code>) · <strong>Estimasi</strong> = perhitungan turunan dari kalibrasi sensor &amp; model tetap 5V (<code>145 mA</code>).</p>
             <div class="energy-ledger-grid en-v2-ledger-grid">
               <div class="energy-ledger-col en-v2-ledger-col">
                 <div class="ledger-head">
@@ -1072,6 +1081,7 @@
             <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="dbg_tools" aria-label="Penjelasan tombol diagnostik dan ekspor data">i</button>
           </div>
           <div class="muted-sm mono" id="blackboxLabel">Status Jaringan: --</div>
+          <div class="muted-sm en-csv-disclaimer">Catatan DB &amp; CSV: kolom PV (<code>0x41</code>) &amp; Beban 12V (<code>0x40</code>) adalah hasil ukur langsung 2 sensor INA219; jalur UPS 5V (<code>145 mA @ 5V</code>) &amp; rugi energi adalah estimasi turunan (tercatat di tabel D1 <code>measurement_disclaimers</code> / <code>/api/disclaimers</code>).</div>
         </div>
 
         <div class="card terminal-full">
@@ -1507,8 +1517,8 @@
   <div id="macToast" class="mac-toast" role="status" aria-live="polite" hidden></div>
 
   <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"></script>
-  <script src="./energy-math.js?v=10"></script>
-  <script src="./app.js?v=54"></script>
+  <script src="./energy-math.js?v=11"></script>
+  <script src="./app.js?v=55"></script>
   <script type="module" src="./rig3d.js?v=23"></script>
 </body>
 </html>

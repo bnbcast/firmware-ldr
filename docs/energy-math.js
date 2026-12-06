@@ -1637,21 +1637,21 @@
         range: 'Normal: ~0.4 – 0.6 W.'
       },
       en_item_esp: {
-        title: 'Otak Alat (ESP32 & WiFi)',
-        desc: 'Listrik untuk menjalankan otak alat ESP32, membaca sensor, dan mengirim data ke dashboard.',
-        origin: `Dihitung dari baterai cadangan 5V (rata-rata ~${upsMa} mA).`,
+        title: 'Otak Alat (ESP32 & WiFi) — Estimasi',
+        desc: 'Estimasi listrik untuk menjalankan ESP32, membaca sensor, dan mengirim data ke dashboard.',
+        origin: `Estimasi model tetap tanpa sensor arus fisik 5V (rata-rata ~${upsMa} mA @ 5 V).`,
         analogy: 'Seperti pemakaian listrik sebuah router WiFi mini yang menyala terus.',
-        formula: `Daya ESP32 = (${upsMa} mA × 5 V ÷ 1000) dikurangi daya kecil sensor.`,
-        liveCalc: `Rentang ${hLabel}: ${fmtE(curH.esp32Wh, inst.esp32W)} (saat ini ${num(inst.esp32W, 0).toFixed(2)} W).`,
-        range: 'Normal: ~0.65 – 0.85 W.'
+        formula: `Estimasi Daya ESP32 = (${upsMa} mA × 5 V ÷ 1000) dikurangi daya kecil sensor.`,
+        liveCalc: `Rentang ${hLabel}: ${fmtE(curH.esp32Wh, inst.esp32W)} (estimasi saat ini ${num(inst.esp32W, 0).toFixed(2)} W).`,
+        range: 'Estimasi stabil: ~0.65 – 0.85 W.'
       },
       en_item_sensor: {
-        title: 'Sensor Cahaya, Jam & Daya',
-        desc: 'Pemakaian listrik sangat kecil untuk semua sensor (cahaya, jam, dan pengukur daya).',
-        origin: 'Kebutuhan listrik sangat kecil sesuai spesifikasi masing-masing sensor.',
+        title: 'Sensor Cahaya, Jam & Daya — Estimasi',
+        desc: 'Estimasi pemakaian listrik sangat kecil untuk semua sensor (cahaya, jam, dan 2x INA219).',
+        origin: 'Estimasi dari datasheet masing-masing sensor (tanpa sensor arus fisik di jalur 5V/3.3V).',
         analogy: 'Sangat irit — jauh lebih kecil dari lampu indikator kecil.',
-        formula: 'Total semua sensor sekitar 0.04 W.',
-        liveCalc: `Rentang ${hLabel}: ${fmtE(curH.sensorsWh, inst.sensorsW)} (saat ini ${num(inst.sensorsW, 0).toFixed(3)} W).`,
+        formula: 'Total estimasi semua sensor sekitar 0.039 W.',
+        liveCalc: `Rentang ${hLabel}: ${fmtE(curH.sensorsWh, inst.sensorsW)} (estimasi saat ini ${num(inst.sensorsW, 0).toFixed(3)} W).`,
         range: 'Normal: ~0.04 W (hampir tidak terasa).'
       },
       en_item_batt_in: {
@@ -1682,58 +1682,58 @@
         range: 'Normal: 0.15 – 0.9 W.'
       },
       en_item_ups: {
-        title: 'Dari Baterai Cadangan 5V',
-        desc: 'Total tarikan dari baterai cadangan 5V (2 baterai 18650) untuk menyalakan ESP32 dan sensor.',
-        origin: 'Pemakaian ESP32 & sensor ditambah sedikit hangat penaik tegangan 3.7V ke 5V.',
+        title: 'Dari Baterai Cadangan 5V — Estimasi',
+        desc: 'Estimasi total tarikan dari baterai cadangan 5V (2 baterai 18650) untuk menyalakan ESP32 dan sensor.',
+        origin: 'Estimasi model ~145 mA @ 5 V ditambah hangat penaik tegangan (tanpa sensor arus fisik di jalur 5V).',
         analogy: 'Total tenaga keluar dari powerbank 5V khusus otak alat.',
-        formula: 'Tarikan Baterai 5V = Pemakaian 5V ÷ 85%.',
-        liveCalc: `Rentang ${hLabel}: ${fmtE(curH.upsOutWh, inst.upsOutW)} (saat ini ${num(inst.upsOutW, 0).toFixed(2)} W).`,
-        range: 'Normal stabil: ~0.85 W.'
+        formula: 'Estimasi Tarikan Baterai 5V = Estimasi Pemakaian 5V ÷ 85%.',
+        liveCalc: `Rentang ${hLabel}: ${fmtE(curH.upsOutWh, inst.upsOutW)} (estimasi saat ini ${num(inst.upsOutW, 0).toFixed(2)} W).`,
+        range: 'Estimasi stabil: ~0.85 W.'
       },
       en_waste_aoi: {
-        title: 'Hilang Karena Sudut Panel Miring',
-        desc: 'Cahaya matahari yang terlewat karena posisi panel belum tepat lurus ke arah matahari.',
-        origin: 'Dihitung dari seberapa besar sudut meleset posisi panel terhadap posisi matahari.',
+        title: 'Hilang Karena Sudut Panel Miring — Estimasi',
+        desc: 'Estimasi cahaya matahari yang terlewat karena posisi panel belum tepat lurus ke arah matahari.',
+        origin: 'Dihitung matematis dari daya ukur INA219 #2 (0x41) dan sudut posisi matahari.',
         analogy: 'Seperti ember penampung hujan yang agak miring — sebagian air jatuh ke samping.',
         formula: 'Makin lurus panel ke matahari (100%), bagian hilang ini makin mendekati 0.',
-        liveCalc: `Ketepatan arah ${cosEff.toFixed(0)}% → hilang ${fmtE(curH.lossAoiWh, inst.lossAoiW)} pada ${hLabel}.`,
+        liveCalc: `Ketepatan arah ${cosEff.toFixed(0)}% -> estimasi hilang ${fmtE(curH.lossAoiWh, inst.lossAoiW)} pada ${hLabel}.`,
         range: 'Saat arah panel tepat, kehilangan ini sangat kecil (< 4%).'
       },
       en_waste_buck: {
-        title: 'Hangat Penurun Tegangan Motor (12V ke 6.5V)',
-        desc: 'Hangat wajar saat alat menurunkan voltase aki 12V menjadi ~6.5V agar aman untuk motor.',
-        origin: 'Sekitar 12% dari listrik jalur 12V berubah menjadi hangat ringan.',
+        title: 'Hangat Penurun Tegangan Motor (12V ke 6.5V) — Estimasi',
+        desc: 'Estimasi hangat wajar saat menurunkan voltase aki 12V menjadi ~6.5V agar aman untuk motor.',
+        origin: 'Estimasi turunan (~12%) dari pembacaan beban nyata INA219 #1 (0x40).',
         analogy: 'Seperti charger HP yang agak hangat saat dipakai — hal normal.',
-        formula: 'Hangat Penurun Tegangan = Pemakaian 12V × 12%.',
-        liveCalc: `Rentang ${hLabel}: ${fmtE(curH.lossBuckWh, inst.lossBuckW)} (saat ini ${num(inst.lossBuckW, 0).toFixed(2)} W).`,
+        formula: 'Estimasi Hangat Penurun Tegangan = Pemakaian 12V (INA219 #1) × 12%.',
+        liveCalc: `Rentang ${hLabel}: ${fmtE(curH.lossBuckWh, inst.lossBuckW)} (estimasi saat ini ${num(inst.lossBuckW, 0).toFixed(2)} W).`,
         range: 'Normal: sekitar 10–15% dari pemakaian 12V.'
       },
       en_waste_scc: {
-        title: 'Susut Pengatur Cas & Kabel Panel',
-        desc: 'Sedikit listrik yang hilang di kabel panel surya dan sirkuit pengatur cas aki.',
-        origin: 'Sekitar 4% dari listrik panel ditambah 0.14 W daya hidup pengatur cas.',
+        title: 'Susut Pengatur Cas & Kabel Panel — Estimasi',
+        desc: 'Estimasi listrik yang hilang di kabel panel surya dan sirkuit pengatur cas aki.',
+        origin: 'Estimasi turunan dari selisih voltase & arus bacaan 2 sensor INA219 (0x41 vs 0x40) ditambah 0.14 W daya hidup pengatur cas.',
         analogy: 'Seperti sedikit gesekan air di dalam selang.',
-        formula: 'Susut Kabel & Pengatur Cas = (Listrik Panel × 4%) + 0.14 W.',
-        liveCalc: `Rentang ${hLabel}: ${fmtE(curH.lossSccWh, inst.lossSccW)} (saat ini ${num(inst.lossSccW, 0).toFixed(2)} W).`,
-        range: 'Normal: 4–6% dari listrik panel surya.'
+        formula: 'Estimasi Susut Pengatur Cas = ((Tegangan PV − Tegangan 12V) × Arus PV) + 0.14 W.',
+        liveCalc: `Rentang ${hLabel}: ${fmtE(curH.lossSccWh, inst.lossSccW)} (estimasi saat ini ${num(inst.lossSccW, 0).toFixed(2)} W).`,
+        range: 'Normal: sekitar 4–6% dari listrik panel surya.'
       },
       en_waste_batt: {
-        title: 'Hangat Saat Mengisi Aki 12V',
-        desc: 'Energi yang berubah jadi hangat ringan di dalam aki ketika sedang diisi listrik.',
-        origin: 'Sekitar 12% dari listrik yang masuk ke aki berubah menjadi hangat alami.',
+        title: 'Hangat Saat Mengisi Aki 12V — Estimasi',
+        desc: 'Estimasi energi yang berubah jadi hangat ringan di dalam aki ketika sedang diisi listrik.',
+        origin: 'Estimasi turunan (~12%) dari selisih surplus bacaan INA219 #2 (PV) dikurangi INA219 #1 (beban).',
         analogy: 'Seperti baterai HP yang sedikit hangat saat dicas — sifat alami semua baterai.',
-        formula: 'Hangat Isi Aki = Listrik Masuk Aki × 12%.',
-        liveCalc: `Rentang ${hLabel}: ${fmtE(curH.lossBattWh, inst.lossBattW)} (saat ini ${num(inst.lossBattW, 0).toFixed(2)} W).`,
+        formula: 'Estimasi Hangat Isi Aki = Surplus Listrik Masuk Aki × 12%.',
+        liveCalc: `Rentang ${hLabel}: ${fmtE(curH.lossBattWh, inst.lossBattW)} (estimasi saat ini ${num(inst.lossBattW, 0).toFixed(2)} W).`,
         range: 'Normal: sekitar 10–15% dari listrik yang masuk mengisi aki.'
       },
       en_waste_ups: {
-        title: 'Hangat Penaik Tegangan Baterai 5V',
-        desc: 'Hangat wajar saat menaikkan listrik baterai cadangan (3.7V) menjadi 5V untuk ESP32.',
-        origin: 'Sekitar 15% dari tarikan baterai cadangan 5V berubah menjadi hangat.',
+        title: 'Hangat Penaik Tegangan Baterai 5V — Estimasi',
+        desc: 'Estimasi hangat wajar saat menaikkan listrik baterai cadangan (3.7V) menjadi 5V untuk ESP32.',
+        origin: 'Estimasi model tetap (tanpa sensor arus fisik 5V): 15% rugi efisiensi boost dari basis 145 mA @ 5 V.',
         analogy: 'Sama seperti powerbank HP yang hangat ringan saat dipakai.',
-        formula: 'Hangat Baterai 5V = Tarikan Baterai 5V × 15%.',
-        liveCalc: `Rentang ${hLabel}: ${fmtE(curH.lossUpsWh, inst.lossUpsW)} (saat ini ${num(inst.lossUpsW, 0).toFixed(3)} W).`,
-        range: 'Normal: sekitar 0.12 – 0.16 W.'
+        formula: 'Estimasi Hangat Baterai 5V = Estimasi Pemakaian 5V × (1 ÷ 0.85 − 1).',
+        liveCalc: `Rentang ${hLabel}: ${fmtE(curH.lossUpsWh, inst.lossUpsW)} (estimasi saat ini ${num(inst.lossUpsW, 0).toFixed(3)} W).`,
+        range: 'Estimasi stabil: sekitar 0.12 – 0.16 W.'
       }
     };
 

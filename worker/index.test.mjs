@@ -50,6 +50,22 @@ function createMockD1() {
             }
             return { success: true };
           }
+          if (/^CREATE TABLE IF NOT EXISTS measurement_disclaimers/i.test(normalized)) {
+            if (!tables.has('measurement_disclaimers')) {
+              tables.set('measurement_disclaimers', { cols: parseCreateTableColumns(sql), rows: [] });
+            }
+            return { success: true };
+          }
+          if (/^INSERT OR REPLACE INTO measurement_disclaimers/i.test(normalized)) {
+            const tbl = tables.get('measurement_disclaimers');
+            if (!tbl) throw new Error('no such table: measurement_disclaimers');
+            const [key, scope, method, sensor_ref, summary, updated_at] = boundArgs;
+            const idx = tbl.rows.findIndex(r => r.key === key);
+            const rec = { key, scope, method, sensor_ref, summary, updated_at };
+            if (idx >= 0) tbl.rows[idx] = rec;
+            else tbl.rows.push(rec);
+            return { success: true };
+          }
           if (/^INSERT OR IGNORE INTO energy_hourly/i.test(normalized)) {
             return { success: true };
           }
@@ -161,6 +177,12 @@ function createMockD1() {
             const limit = Number(boundArgs[boundArgs.length - 1] || 40);
             return { results: rows.slice(0, limit) };
           }
+          if (/FROM measurement_disclaimers/i.test(normalized)) {
+            const tbl = tables.get('measurement_disclaimers');
+            if (!tbl) throw new Error('no such table: measurement_disclaimers');
+            const rows = [...tbl.rows].sort((a, b) => String(a.key).localeCompare(String(b.key)));
+            return { results: rows };
+          }
           if (/FROM telemetry_history/i.test(normalized)) {
             const tbl = tables.get('telemetry_history');
             if (!tbl) throw new Error('no such table: telemetry_history');
@@ -249,35 +271,49 @@ test('Worker bootstraps brand-new D1 schema, ingests telemetry (ignoring legacy 
   assert.equal(ingestData.ok, true);
   assert.ok(db._tables.has('telemetry_history'));
   assert.ok(db._tables.has('admin_events'));
+  assert.ok(db._tables.has('measurement_disclaimers'));
+  assert.equal(db._tables.get('measurement_disclaimers').rows.length, 4);
   assert.ok(db._indexes.has('idx_telem_dev_ts'));
   assert.ok(db._indexes.has('idx_events_ts'));
   assert.ok(!db._tables.get('telemetry_history').cols.some((c) => c.startsWith('ups_')), 'No ups_* columns in D1 schema');
 
-  // 2. Query /api/history and verify PV sync without UPS fields
+  // 2. Query /api/history, /api/disclaimers and verify PV sync + disclaimers without UPS fields
+  const discRes = await worker.fetch(new Request('https://example.workers.dev/api/disclaimers'), env);
+  assert.equal(discRes.status, 200);
+  const discData = await discRes.json();
+  assert.equal(discData.ok, true);
+  assert.equal(discData.disclaimer.items.length, 4);
+  assert.ok(discData.disclaimer.items.some((x) => x.key === 'ups_5v_rail' && x.method === 'ESTIMATED_CONSTANT'));
+
   const histRes = await worker.fetch(new Request('https://example.workers.dev/api/history?dev=rig1&range=24h'), env);
   assert.equal(histRes.status, 200);
   const histData = await histRes.json();
   assert.equal(histData.total, 1);
+  assert.ok(histData.disclaimer?.summary);
+  assert.equal(histData.disclaimer?.items?.length, 4);
   assert.equal(histData.summary.latestUpsPct, undefined);
   assert.equal(histData.points[0].upsHw, undefined);
   assert.equal(histData.points[0].upsBatV, undefined);
   assert.equal(histData.points[0].upsUseW, undefined);
   assert.equal(histData.points[0].pvW, 6.97);
 
-  // 3. Query /api/history.csv and check header/row column match without UPS columns
+  // 3. Query /api/history.csv and check disclaimer header + header/row column match without UPS columns
   const csvRes = await worker.fetch(new Request('https://example.workers.dev/api/history.csv?dev=rig1&range=7d'), env);
   assert.equal(csvRes.status, 200);
+  assert.ok(/INA219/.test(csvRes.headers.get('X-Measurement-Disclaimer') || ''), 'CSV export must expose measurement disclaimer header');
   const csvText = await csvRes.text();
   const lines = csvText.trim().split('\n');
   assert.equal(lines.length, 2);
   assert.ok(!/ups_hw|ups_bat_v|ups_pct/.test(lines[0]), 'CSV export must omit ups_* columns');
   assert.equal(lines[0].split(',').length, lines[1].split(',').length);
 
-  // 4. Query /api/energy and verify fixed ESP32 5V baseline (145mA @ 5V = 0.725W, ~0.853W w/ boost) is reflected
+  // 4. Query /api/energy and verify fixed ESP32 5V baseline (145mA @ 5V = 0.725W, ~0.853W w/ boost) + disclaimer is reflected
   const energyRes = await worker.fetch(new Request('https://example.workers.dev/api/energy?dev=rig1&horizon=24h'), env);
   assert.equal(energyRes.status, 200);
   const energyData = await energyRes.json();
   assert.equal(energyData.ok, true);
+  assert.ok(energyData.disclaimer?.summary);
+  assert.equal(energyData.disclaimer?.items?.length, 4);
   assert.equal(energyData.instant.ups5vW, 0.725);
   assert.equal(energyData.instant.upsOutW, 0.853);
   assert.equal(energyData.instant.pvW, 6.97);

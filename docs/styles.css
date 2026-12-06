@@ -4152,7 +4152,30 @@ button.route-node:focus-visible,
   color: var(--text-primary);
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ledger-src-pill {
+  font-size: 0.64rem;
+  font-weight: 600;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  letter-spacing: 0.01em;
+}
+
+.ledger-src-pill.is-measured {
+  color: #15803d;
+  background: rgba(22, 163, 74, 0.1);
+  border-color: rgba(22, 163, 74, 0.25);
+}
+
+.ledger-src-pill.is-estimated {
+  color: #92400e;
+  background: rgba(245, 158, 11, 0.11);
+  border-color: rgba(245, 158, 11, 0.26);
 }
 
 .ledger-dot {
@@ -5559,6 +5582,52 @@ button.route-node:focus-visible,
 .en-v2-load-split b {
   font-weight: 600;
   color: var(--text-primary);
+}
+
+.en-v2-disclaimer {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  background: rgba(245, 158, 11, 0.06);
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.en-v2-disclaimer code,
+.en-v2-ledger-note code,
+.en-csv-disclaimer code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.71rem;
+}
+
+.en-v2-disclaimer-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #92400e;
+  background: rgba(245, 158, 11, 0.16);
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.en-v2-ledger-note {
+  margin: 0 0 8px;
+  font-size: 0.73rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.en-csv-disclaimer {
+  width: 100%;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--hairline);
+  line-height: 1.4;
 }
 
 .en-v2-chart-section {

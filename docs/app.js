@@ -3383,6 +3383,13 @@ function renderLedgerRows(containerId, items, totalRefWh, isInstantMode) {
       lblSpan.className = 'ledger-label-txt';
       lblSpan.textContent = it.label;
       nameEl.appendChild(lblSpan);
+      let srcPill = null;
+      if (it.srcTag === 'measured' || it.srcTag === 'estimated') {
+        srcPill = document.createElement('span');
+        srcPill.className = `ledger-src-pill ${it.srcTag === 'measured' ? 'is-measured' : 'is-estimated'}`;
+        srcPill.textContent = it.srcTag === 'measured' ? 'Ukur Sensor' : 'Estimasi';
+        nameEl.appendChild(srcPill);
+      }
       if (it.helpKey) {
         const infoBtn = document.createElement('button');
         infoBtn.type = 'button';
@@ -3422,13 +3429,19 @@ function renderLedgerRows(containerId, items, totalRefWh, isInstantMode) {
       row.appendChild(top);
       row.appendChild(mid);
       row.appendChild(track);
-      row._refs = { dot, lblSpan, numEl, descEl, shareEl, fill };
+      row._refs = { dot, lblSpan, srcPill, numEl, descEl, shareEl, fill };
     } else {
       // Patch values in-place so <button class="ina-info-btn"> is NEVER destroyed between mousedown & mouseup!
       existingByKey.delete(rowKey);
       const r = row._refs;
       if (r) {
         if (r.lblSpan.textContent !== it.label) r.lblSpan.textContent = it.label;
+        if (r.srcPill && (it.srcTag === 'measured' || it.srcTag === 'estimated')) {
+          const nextCls = `ledger-src-pill ${it.srcTag === 'measured' ? 'is-measured' : 'is-estimated'}`;
+          const nextTxt = it.srcTag === 'measured' ? 'Ukur Sensor' : 'Estimasi';
+          if (r.srcPill.className !== nextCls) r.srcPill.className = nextCls;
+          if (r.srcPill.textContent !== nextTxt) r.srcPill.textContent = nextTxt;
+        }
         if (r.numEl.textContent !== numTxt) r.numEl.textContent = numTxt;
         if (r.descEl.textContent !== it.desc) r.descEl.textContent = it.desc;
         if (r.shareEl.textContent !== shareTxt) r.shareEl.textContent = shareTxt;
@@ -3506,8 +3519,8 @@ function drawEnergyDetailChart(series) {
         items: [
           { key: 'servo', label: 'Servo MG996R', v: val('servoWh'), color: '#007aff' },
           { key: 'idle12v', label: 'Standby XL4015', v: val('idle12vWh'), color: '#60a5fa' },
-          { key: 'esp32', label: 'ESP32 MCU', v: val('esp32Wh'), color: '#7c3aed' },
-          { key: 'sensors', label: 'Komponen Sensor', v: val('sensorsWh'), color: '#14b8a6' },
+          { key: 'esp32', label: 'ESP32 MCU (Est.)', v: val('esp32Wh'), color: '#7c3aed' },
+          { key: 'sensors', label: 'Komponen Sensor (Est.)', v: val('sensorsWh'), color: '#14b8a6' },
           { key: 'scc', label: 'Panel/SCC Drop', v: val('lossSccWh'), color: '#f97316' },
           { key: 'waste', label: 'Terbuang Lain', v: val('lossAoiWh') + val('lossBuckWh') + val('lossBattWh') + val('lossUpsWh'), color: '#9ca3af' }
         ]
@@ -3520,7 +3533,7 @@ function drawEnergyDetailChart(series) {
           { key: 'pv', label: 'PV Masuk', v: val('pvWh'), color: '#f59e0b' },
           { key: 'battIn', label: 'Masuk Cas Aki (+)', v: val('battInWh'), color: '#16a34a' },
           { key: 'battOut', label: 'Dari Aki 12V (-)', v: val('battOutWh'), color: '#ef4444' },
-          { key: 'upsOut', label: 'Dari UPS 5V', v: val('upsOutWh') || (val('esp32Wh') + val('sensorsWh') + val('lossUpsWh')), color: '#8b5cf6' },
+          { key: 'upsOut', label: 'Dari UPS 5V (Est.)', v: val('upsOutWh') || (val('esp32Wh') + val('sensorsWh') + val('lossUpsWh')), color: '#8b5cf6' },
           { key: 'tracker', label: 'Dipakai Tracker', v: val('servoWh') + val('idle12vWh') + val('esp32Wh') + val('sensorsWh'), color: '#007aff' }
         ]
       };
@@ -3533,7 +3546,7 @@ function drawEnergyDetailChart(series) {
           { key: 'buck', label: 'Buck XL4015', v: val('lossBuckWh'), color: '#ef4444' },
           { key: 'scc', label: 'SCC & PV Drop', v: val('lossSccWh'), color: '#f97316' },
           { key: 'batt', label: 'Cas Aki VRLA', v: val('lossBattWh'), color: '#8b5cf6' },
-          { key: 'ups', label: 'Boost UPS 5V', v: val('lossUpsWh'), color: '#64748b' }
+          { key: 'ups', label: 'Boost UPS 5V (Est.)', v: val('lossUpsWh'), color: '#64748b' }
         ]
       };
     }
@@ -3952,25 +3965,25 @@ function renderEnergyAnalytics() {
     : Math.max(curH.pvWh, compLoadWh, battGrossInWh, curH.battOutWh, upsTotalWh, 0.00001);
 
   renderLedgerRows('enComponentRows', [
-    { helpKey: 'en_item_pv', label: 'Listrik Masuk Panel Surya', w: inst.pvW, wh: curH.pvWh, color: '#f59e0b', desc: pvOk ? 'Dibaca langsung dari sensor Panel Surya' : 'Diperkirakan dari terang cahaya matahari', tip: pvOk ? 'Dibaca langsung dari sensor di jalur Panel Surya.' : 'Diperkirakan dari terang cahaya matahari di sensor cahaya.' },
-    { helpKey: 'en_item_load', label: 'Beban Jalur 12V (Dari Panel/Aki)', w: load12vW, wh: load12vWh, color: '#0284c7', desc: 'Hanya motor penggerak & penurun tegangan 12V (ESP32 terpisah di UPS 5V)', tip: 'Listrik yang benar-benar ditarik dari jalur Panel/Aki 12V.' },
-    { helpKey: 'en_item_servo', label: 'Motor Penggerak Panel (12V → 6.5V)', w: inst.servoW, wh: curH.servoWh, color: '#007aff', desc: 'Tenaga gerak saat panel memutar arah', tip: 'Listrik tambahan saat motor menggeser panel mengikuti matahari.' },
-    { helpKey: 'en_item_idle', label: 'Siaga Penurun Tegangan & Motor (12V)', w: inst.idle12vW, wh: curH.idle12vWh, color: '#60a5fa', desc: 'Listrik kecil saat motor diam menunggu', tip: 'Listrik siaga kecil saat motor dalam posisi diam.' },
-    { helpKey: 'en_item_esp', label: 'Otak Alat (ESP32 & WiFi · UPS 5V)', w: inst.esp32W, wh: curH.esp32Wh, color: '#7c3aed', desc: 'Diambil dari Baterai Cadangan UPS 5V (tidak ambil dari Panel/Aki)', tip: 'Listrik untuk otak alat ESP32 dan koneksi WiFi dari UPS 5V.' },
-    { helpKey: 'en_item_sensor', label: 'Sensor Cahaya, Jam & Daya (UPS 5V)', w: inst.sensorsW, wh: curH.sensorsWh, color: '#14b8a6', desc: 'Disuplai 3.3V dari ESP32 / UPS 5V', tip: 'Pemakaian listrik sangat kecil untuk sensor cahaya, jam, dan daya.' },
-    { helpKey: 'en_item_batt_in', label: 'Mengalir Mengisi Aki 12V (+)', w: battGrossInW, wh: battGrossInWh, color: '#16a34a', desc: `Tersimpan bersih ${isInst ? inst.battInW.toFixed(2) + 'W' : fmtEnergyVal(curH.battInWh)} ke aki`, tip: 'Kelebihan listrik panel yang masuk menabung ke aki 12V.' },
-    { helpKey: 'en_item_batt_out', label: 'Keluar dari Aki 12V (-)', w: inst.battOutW, wh: curH.battOutWh, color: '#ef4444', desc: 'Cadangan aki dipakai saat mendung/malam', tip: 'Listrik yang diambil dari aki 12V saat matahari tidak mencukupi.' },
-    { helpKey: 'en_item_scc', label: 'Dipakai Pengatur Cas & Kabel', w: inst.lossSccW, wh: curH.lossSccWh, color: '#f97316', desc: 'Pemakaian pengatur cas aki & susut kabel', tip: 'Listrik kecil untuk pengatur cas aki dan susut alami kabel.' },
-    { helpKey: 'en_item_ups', label: 'Dari Baterai Cadangan 5V', w: inst.upsOutW, wh: upsTotalWh, color: '#a855f7', desc: 'Penopang daya khusus otak ESP32 & sensor', tip: 'Total tarikan dari baterai cadangan 5V untuk ESP32 dan sensor.' }
+    { helpKey: 'en_item_pv', srcTag: pvOk ? 'measured' : 'estimated', label: 'Listrik Masuk Panel Surya', w: inst.pvW, wh: curH.pvWh, color: '#f59e0b', desc: pvOk ? 'Dibaca langsung dari sensor Panel Surya (INA219 #2 · 0x41)' : 'Diperkirakan dari terang cahaya matahari', tip: pvOk ? 'Dibaca langsung dari sensor di jalur Panel Surya.' : 'Diperkirakan dari terang cahaya matahari di sensor cahaya.' },
+    { helpKey: 'en_item_load', srcTag: 'measured', label: 'Beban Jalur 12V (Dari Panel/Aki)', w: load12vW, wh: load12vWh, color: '#0284c7', desc: 'Dibaca langsung sensor beban 12V (INA219 #1 · 0x40)', tip: 'Listrik yang benar-benar ditarik dari jalur Panel/Aki 12V.' },
+    { helpKey: 'en_item_servo', srcTag: 'estimated', label: 'Motor Penggerak Panel (12V → 6.5V)', w: inst.servoW, wh: curH.servoWh, color: '#007aff', desc: 'Pecahan estimasi daya gerak motor dari bacaan INA219 #1', tip: 'Listrik tambahan saat motor menggeser panel mengikuti matahari.' },
+    { helpKey: 'en_item_idle', srcTag: 'estimated', label: 'Siaga Penurun Tegangan & Motor (12V)', w: inst.idle12vW, wh: curH.idle12vWh, color: '#60a5fa', desc: 'Pecahan estimasi arus siaga (~45 mA) dari bacaan INA219 #1', tip: 'Listrik siaga kecil saat motor dalam posisi diam.' },
+    { helpKey: 'en_item_esp', srcTag: 'estimated', label: 'Otak Alat (ESP32 & WiFi · UPS 5V)', w: inst.esp32W, wh: curH.esp32Wh, color: '#7c3aed', desc: 'Estimasi 145 mA @ 5V dari UPS (tanpa sensor arus fisik 5V)', tip: 'Listrik untuk otak alat ESP32 dan koneksi WiFi dari UPS 5V.' },
+    { helpKey: 'en_item_sensor', srcTag: 'estimated', label: 'Sensor Cahaya, Jam & Daya (UPS 5V)', w: inst.sensorsW, wh: curH.sensorsWh, color: '#14b8a6', desc: 'Estimasi datasheet suplai 3.3V sensor (tanpa sensor arus 5V)', tip: 'Pemakaian listrik sangat kecil untuk sensor cahaya, jam, dan daya.' },
+    { helpKey: 'en_item_batt_in', srcTag: 'estimated', label: 'Mengalir Mengisi Aki 12V (+)', w: battGrossInW, wh: battGrossInWh, color: '#16a34a', desc: `Estimasi tersimpan bersih ${isInst ? inst.battInW.toFixed(2) + 'W' : fmtEnergyVal(curH.battInWh)} ke aki`, tip: 'Kelebihan listrik panel yang masuk menabung ke aki 12V.' },
+    { helpKey: 'en_item_batt_out', srcTag: 'estimated', label: 'Keluar dari Aki 12V (-)', w: inst.battOutW, wh: curH.battOutWh, color: '#ef4444', desc: 'Estimasi cadangan aki dipakai saat PV < beban 12V', tip: 'Listrik yang diambil dari aki 12V saat matahari tidak mencukupi.' },
+    { helpKey: 'en_item_scc', srcTag: 'estimated', label: 'Dipakai Pengatur Cas & Kabel', w: inst.lossSccW, wh: curH.lossSccWh, color: '#f97316', desc: 'Estimasi turunan selisih tegangan PV−Load & quiescent SCC', tip: 'Listrik kecil untuk pengatur cas aki dan susut alami kabel.' },
+    { helpKey: 'en_item_ups', srcTag: 'estimated', label: 'Dari Baterai Cadangan 5V', w: inst.upsOutW, wh: upsTotalWh, color: '#a855f7', desc: 'Estimasi total tarikan sel 18650 (145 mA @ 5V, boost 85%)', tip: 'Total tarikan dari baterai cadangan 5V untuk ESP32 dan sensor.' }
   ], refFlow, isInst);
 
   const refWaste = isInst ? Math.max(inst.pvPotentialW || inst.pvW, inst.wasteW, 0.1) : Math.max(totalPotWh, curH.wasteWh, 0.00001);
   renderLedgerRows('enWasteRows', [
-    { helpKey: 'en_waste_aoi', label: 'Hilang Karena Sudut Panel Miring', w: inst.lossAoiW, wh: curH.lossAoiWh, color: '#f59e0b', desc: 'Cahaya terlewat saat posisi panel belum tegak lurus', tip: 'Makin lurus panel menghadap matahari, bagian ini makin kecil.' },
-    { helpKey: 'en_waste_buck', label: 'Hangat Penurun Tegangan Motor', w: inst.lossBuckW, wh: curH.lossBuckWh, color: '#ef4444', desc: 'Hangat wajar saat menurunkan 12V ke ~6.5V untuk motor', tip: 'Sekitar 12% dari listrik 12V wajar berubah menjadi hangat ringan.' },
-    { helpKey: 'en_waste_scc', label: 'Susut Pengatur Cas & Kabel Panel', w: inst.lossSccW, wh: curH.lossSccWh, color: '#f97316', desc: 'Susut alami di kabel panel & pengatur cas', tip: 'Susut ringan di kabel panel dan pengatur cas aki.' },
-    { helpKey: 'en_waste_batt', label: 'Hangat Saat Mengisi Aki 12V', w: inst.lossBattW, wh: curH.lossBattWh, color: '#8b5cf6', desc: 'Hangat ringan alami saat aki sedang diisi', tip: 'Sekitar 12% dari listrik cas wajar berubah menjadi hangat ringan di aki.' },
-    { helpKey: 'en_waste_ups', label: 'Hangat Penaik Tegangan Baterai 5V', w: inst.lossUpsW, wh: curH.lossUpsWh, color: '#64748b', desc: 'Hangat wajar saat menaikkan daya baterai ke 5V', tip: 'Hangat ringan saat menaikkan tegangan baterai cadangan ke 5V.' }
+    { helpKey: 'en_waste_aoi', srcTag: 'estimated', label: 'Hilang Karena Sudut Panel Miring', w: inst.lossAoiW, wh: curH.lossAoiWh, color: '#f59e0b', desc: 'Estimasi cahaya terlewat dari perhitungan AOI matahari', tip: 'Makin lurus panel menghadap matahari, bagian ini makin kecil.' },
+    { helpKey: 'en_waste_buck', srcTag: 'estimated', label: 'Hangat Penurun Tegangan Motor', w: inst.lossBuckW, wh: curH.lossBuckWh, color: '#ef4444', desc: 'Estimasi 12% rugi konversi buck XL4015 (12V ke ~6.5V)', tip: 'Sekitar 12% dari listrik 12V wajar berubah menjadi hangat ringan.' },
+    { helpKey: 'en_waste_scc', srcTag: 'estimated', label: 'Susut Pengatur Cas & Kabel Panel', w: inst.lossSccW, wh: curH.lossSccWh, color: '#f97316', desc: 'Estimasi susut dari beda voltase INA219 #2 vs #1', tip: 'Susut ringan di kabel panel dan pengatur cas aki.' },
+    { helpKey: 'en_waste_batt', srcTag: 'estimated', label: 'Hangat Saat Mengisi Aki 12V', w: inst.lossBattW, wh: curH.lossBattWh, color: '#8b5cf6', desc: 'Estimasi 12% rugi pengisian kimia aki VRLA', tip: 'Sekitar 12% dari listrik cas wajar berubah menjadi hangat ringan di aki.' },
+    { helpKey: 'en_waste_ups', srcTag: 'estimated', label: 'Hangat Penaik Tegangan Baterai 5V', w: inst.lossUpsW, wh: curH.lossUpsWh, color: '#64748b', desc: 'Estimasi rugi boost 15% (basis 145 mA @ 5V, tanpa sensor 5V)', tip: 'Hangat ringan saat menaikkan tegangan baterai cadangan ke 5V.' }
   ], refWaste, isInst);
 
   const canvasWrap = document.getElementById('energyCanvasWrap');
