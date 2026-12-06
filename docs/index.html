@@ -9,7 +9,7 @@
   <meta property="og:description" content="Single-file ESP32 LDR/RTC firmware + Bahasa Indonesia Web UI (GitHub Pages &amp; localhost:3000)">
   <link rel="icon" type="image/jpeg" href="./favicon.jpg?v=1">
   <link rel="apple-touch-icon" href="./favicon.jpg?v=1">
-  <link rel="stylesheet" href="./styles.css?v=51">
+  <link rel="stylesheet" href="./styles.css?v=52">
   <script type="importmap">
     {
       "imports": {
@@ -523,6 +523,14 @@
             </div>
           </div>
 
+          <div id="inaMethodDisclaimer" class="en-v2-disclaimer" role="note" aria-label="Catatan sumber pengukuran dan estimasi Tab 1">
+            <span class="en-v2-disclaimer-badge">Catatan Pengukuran</span>
+            <span>
+              <strong>Diukur Sensor:</strong> Panel Surya (<code>INA219 #2 · 0x41</code>) &amp; Beban 12V/Motor (<code>INA219 #1 · 0x40</code>).
+              <strong>Estimasi Turunan:</strong> % &amp; lama tahan Aki 12V (kurva VRLA), Efisiensi Isi Aki (kenaikan voltase vs Wh panel), Ketepatan Arah (NOAA AOI), dan porsi ESP32+Sensor (<code>~0.73 W</code> model tetap <code>145 mA @ 5V</code>, tanpa sensor arus fisik 5V).
+            </span>
+          </div>
+
           <!-- Layer 2: Interactive Area Chart (PV vs 12V Load with Crosshair) -->
           <div class="ina-v2-chart-section">
             <div class="ina-v2-chart-head">
@@ -576,7 +584,7 @@
 
                   <div class="ina-v2-car-block" id="inaCarBox">
                     <div class="car-head-row">
-                      <span class="ina-v2-sub-heading">Efisiensi Isi Aki</span>
+                      <span class="ina-v2-sub-heading">Efisiensi Isi Aki <span class="ledger-src-pill is-estimated">Estimasi</span></span>
                       <span id="inaCarGradePill" class="car-grade-pill car-grade-idle">SIAGA</span>
                     </div>
                     <div class="car-hero-row">
@@ -813,7 +821,7 @@
             <!-- KPI 4: Efisiensi Pemakaian -->
             <div class="en-v2-kpi">
               <div class="ina-v2-kpi-head">
-                <span class="ina-v2-lbl">Efisiensi Pemakaian</span>
+                <span class="ina-v2-lbl">Efisiensi Pemakaian <span class="ledger-src-pill is-estimated">Estimasi</span></span>
                 <button type="button" class="ina-info-btn" data-help="en_conv" aria-label="Penjelasan efisiensi pemakaian listrik">i</button>
               </div>
               <strong class="ina-v2-val mono" id="enSysEff">0.0%</strong>
@@ -822,10 +830,11 @@
           </div>
 
           <div id="enMethodDisclaimer" class="en-v2-disclaimer" role="note" aria-label="Catatan sumber pengukuran dan estimasi">
-            <span class="en-v2-disclaimer-badge">Catatan Pengukuran</span>
+            <span class="en-v2-disclaimer-badge">Rumus &amp; Disclaimer Estimasi</span>
             <span>
               <strong>Diukur Sensor:</strong> Panel Surya (<code>INA219 #2 · 0x41</code>) &amp; Beban 12V/Motor (<code>INA219 #1 · 0x40</code>).
-              <strong>Estimasi Kalibrasi:</strong> Jalur UPS 5V (ESP32, sensor, boost 85% ≈ <code>145 mA @ 5V</code>, tanpa sensor arus fisik 5V) dan rincian rugi daya (AOI, SCC, Buck 12%, Cas Aki 12%) dihitung dari kalibrasi 2 sensor INA219 tersebut.
+              <strong>Energi Hilang (Estimasi 5 Pos):</strong> Sudut AOI + Buck XL4015 (<code>12%</code>) + SCC (<code>(V_PV−V_12V)×A_PV + 0.14W</code>) + Cas Aki (<code>12%</code> surplus) + Boost UPS 5V (<code>15% @ 145 mA</code>).
+              <strong>Efisiensi (Estimasi):</strong> <code>Masuk vs Pakai = PV ÷ (Beban 12V + Est. 5V) × 100%</code> · <code>Efisiensi Pemakaian = Manfaat ÷ (Manfaat + Hilang) × 100%</code>. Jalur 5V &amp; seluruh angka rugi/efisiensi adalah estimasi kalibrasi 2 sensor INA219 (tanpa sensor arus fisik 5V).
             </span>
           </div>
         </section>
@@ -1009,7 +1018,7 @@
               <span class="ina-v2-tech-title">Rincian Per Bagian &amp; Bagian yang Hilang</span>
               <button type="button" class="ina-info-btn" data-help="en_ledger" aria-label="Penjelasan rincian pemakaian dan listrik hilang">i</button>
             </div>
-            <p class="en-v2-ledger-note">Label <strong>Ukur Sensor</strong> = bacaan langsung 2 sensor INA219 (<code>0x40</code> &amp; <code>0x41</code>) · <strong>Estimasi</strong> = perhitungan turunan dari kalibrasi sensor &amp; model tetap 5V (<code>145 mA</code>).</p>
+            <p class="en-v2-ledger-note">Label <strong>Ukur Sensor</strong> = bacaan langsung 2 sensor INA219 (<code>0x40</code> &amp; <code>0x41</code>) · <strong>Estimasi</strong> = perhitungan turunan dari kalibrasi sensor &amp; model tetap 5V (<code>145 mA</code>). <strong>Total Hilang</strong> = Sudut AOI + Buck 12% + SCC + Cas Aki 12% + Boost UPS 5V 15%.</p>
             <div class="energy-ledger-grid en-v2-ledger-grid">
               <div class="energy-ledger-col en-v2-ledger-col">
                 <div class="ledger-head">
@@ -1081,7 +1090,7 @@
             <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="dbg_tools" aria-label="Penjelasan tombol diagnostik dan ekspor data">i</button>
           </div>
           <div class="muted-sm mono" id="blackboxLabel">Status Jaringan: --</div>
-          <div class="muted-sm en-csv-disclaimer">Catatan DB &amp; CSV: kolom PV (<code>0x41</code>) &amp; Beban 12V (<code>0x40</code>) adalah hasil ukur langsung 2 sensor INA219; jalur UPS 5V (<code>145 mA @ 5V</code>) &amp; rugi energi adalah estimasi turunan (tercatat di tabel D1 <code>measurement_disclaimers</code> / <code>/api/disclaimers</code>).</div>
+          <div class="muted-sm en-csv-disclaimer">Catatan DB &amp; CSV: kolom PV (<code>0x41</code>) &amp; Beban 12V (<code>0x40</code>) adalah hasil ukur langsung 2 sensor INA219. Jalur UPS 5V (<code>145 mA @ 5V</code>), <strong>Energi Hilang 5 pos</strong> (AOI + Buck 12% + SCC + Cas Aki 12% + Boost UPS 15%), dan angka <strong>Efisiensi</strong> adalah estimasi turunan dari kalibrasi 2 sensor tersebut (tercatat di tabel D1 <code>measurement_disclaimers</code> / <code>/api/disclaimers</code>).</div>
         </div>
 
         <div class="card terminal-full">
@@ -1184,6 +1193,10 @@
               <div class="kv"><span>Kestabilan Listrik 3.3V</span><strong class="mono" id="metaPower">--</strong></div>
               <div class="kv"><span>Riwayat Restart &amp; Drop</span><strong class="mono" id="brownoutTxt">Drop 0x</strong></div>
             </div>
+            <div class="en-v2-disclaimer" role="note" style="margin-top:10px">
+              <span class="en-v2-disclaimer-badge">Batas Sensor Fisik</span>
+              <span>Hanya terpasang <strong>2 sensor arus fisik</strong> (<code>INA219 #1 · 0x40</code> beban 12V &amp; <code>INA219 #2 · 0x41</code> PV). Jalur UPS 5V → ESP32 tidak memakai sensor arus fisik, sehingga konsumsi 5V (<code>145 mA @ 5V</code>), 5 pos energi hilang, dan persentase efisiensi di Tab 1–2 merupakan <strong>estimasi kalibrasi</strong>.</span>
+            </div>
             <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
               <span class="muted-sm" style="font-weight:600">Unduh CSV Sensor &amp; Alat:</span>
               <div class="btn-group" style="flex-wrap:wrap">
@@ -1248,6 +1261,7 @@
               <button id="btnCamHelp" class="hud-help-btn" type="button" aria-expanded="false" aria-controls="rig3dHelpPopover" title="Lihat panduan mouse & keyboard">? Panduan</button>
             </div>
             <div id="rig3dHudTelemetry" class="rig3d-hud-sub mono">Menghubungkan data langsung...</div>
+            <div class="rig3d-hud-note">Sensor fisik: INA #1 (0x40) &amp; INA #2 (0x41) · Porsi ESP32 5V (~0.73 W), energi hilang &amp; efisiensi = estimasi.</div>
             <div id="rig3dHelpPopover" class="rig3d-help-popover" style="display:none">
               <div><strong>Putar kamera:</strong> Seret kiri / 1 jari</div>
               <div><strong>Geser (pan):</strong> Seret kanan / 2 jari / tombol arah</div>
@@ -1517,8 +1531,8 @@
   <div id="macToast" class="mac-toast" role="status" aria-live="polite" hidden></div>
 
   <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"></script>
-  <script src="./energy-math.js?v=11"></script>
-  <script src="./app.js?v=55"></script>
+  <script src="./energy-math.js?v=12"></script>
+  <script src="./app.js?v=56"></script>
   <script type="module" src="./rig3d.js?v=23"></script>
 </body>
 </html>

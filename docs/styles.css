@@ -1740,6 +1740,15 @@ body.role-admin .mac-ico {
   color: #1c4e80;
 }
 
+.rig3d-hud-note {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(15, 23, 42, 0.12);
+  font-size: 0.67rem;
+  line-height: 1.3;
+  color: var(--text-secondary);
+}
+
 .rig3d-help-popover {
   margin-top: 8px;
   padding-top: 7px;

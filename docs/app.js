@@ -4422,8 +4422,8 @@ const INA_HELP_CATALOG = {
     range: 'Cukup dilakukan sekali saat pemasangan baru atau pindah lokasi.'
   },
   dbg_tools: {
-    title: 'Alat Ekspor & Uji Mandiri',
-    desc: 'Salin laporan lengkap untuk dibagikan saat mengecek masalah, unduh tabel Excel (CSV) untuk laporan, atau jalankan Tes Mandiri 8 Titik guna memeriksa seluruh sensor dan koneksi secara otomatis.',
+    title: 'Alat Ekspor, DB D1 & Uji Mandiri',
+    desc: 'Salin laporan lengkap (JSON), unduh tabel Excel (CSV), atau jalankan Tes Mandiri 8 Titik. Catatan DB/CSV: kolom PV (0x41) & Beban 12V (0x40) diukur sensor INA219, sedangkan jalur UPS 5V (145 mA @ 5V), Energi Hilang 5 pos, dan Efisiensi adalah estimasi kalibrasi (lihat /api/disclaimers & header X-Measurement-Disclaimer).',
     range: 'Aman dijalankan kapan saja tanpa mengubah setelan kalibrasi.'
   },
   dbg_terminal: {
@@ -4442,13 +4442,13 @@ const INA_HELP_CATALOG = {
     range: 'Sehat: tegangan 150–3100 mV, kestabilan sinyal < 25, dan kondisi OK.'
   },
   chk_hardware: {
-    title: 'Info Perangkat & Jalur Kabel (Pin ESP32)',
-    desc: 'Panduan cepat pin yang terpasang di alat asli sesuai tampilan 3D: jam RTC (0x68), sensor daya beban INA #1 (0x40), dan sensor daya panel INA #2 (0x41, pad A0 disambung) berbagi jalur I2C bersama di Pin 21 (SDA) dan Pin 22 (SCL), dengan jalur cadangan opsional Pin 25/26.',
+    title: 'Info Perangkat, Batas Sensor & Jalur Kabel',
+    desc: 'Panduan jalur I2C Pin 21/22: jam RTC (0x68), sensor Beban 12V INA219 #1 (0x40), dan sensor Panel PV INA219 #2 (0x41, A0 disambung). Catatan: hanya ada 2 sensor arus fisik INA219 — jalur UPS 5V ke ESP32 tidak memakai sensor arus fisik, sehingga konsumsi 5V (145 mA @ 5V), 5 pos energi hilang, dan persentase efisiensi adalah estimasi kalibrasi.',
     range: 'Pastikan kabel minus (GND) keempat bagian terhubung bersama dan Error I2C = 0.'
   },
   rig3d_hud: {
-    title: 'Data Langsung di Tampilan 3D',
-    desc: 'Sudut panel, persentase cahaya Timur/Barat, daya masuk Panel Surya, dan Total Pemakaian Alat (+ESP32) diambil dari sumber hitung yang sama dengan Tab 1 dan Tab 2.',
+    title: 'Data Langsung & Batas Estimasi di 3D',
+    desc: 'Sudut panel, cahaya Timur/Barat, dan daya Panel Surya (INA #2 · 0x41) serta Beban 12V (INA #1 · 0x40) berasal dari pembacaan sensor nyata. Porsi ESP32 5V (~0.73 W dari model 145 mA @ 5V), energi hilang, dan efisiensi yang tampil pada dashboard merupakan estimasi.',
     range: 'Klik komponen atau kabel mana saja di 3D untuk melihat jalur sambungannya.'
   },
   servo_target_range: {
@@ -4512,23 +4512,23 @@ const INA_HELP_CATALOG = {
     range: 'Normal siang hari: Cas Surya atau Aki Penuh. Malam hari: Pakai Aki.'
   },
   aki: {
-    title: 'Sisa Tenaga & Tegangan Aki 12V',
-    desc: 'Persentase sisa tenaga di aki utama 12V yang menggerakkan motor panel surya, beserta perkiraan berapa lama lagi aki bisa bertahan pada pemakaian saat ini.',
+    title: 'Sisa Tenaga & Tegangan Aki 12V — Estimasi',
+    desc: 'Tegangan dibaca langsung oleh sensor INA219 #1 (0x40), sedangkan persentase sisa tenaga (%) dan perkiraan jam bertahan adalah estimasi dari kurva voltase aki VRLA 12V.',
     range: 'Normal: 12.0 V – 13.8 V (Aman di atas 50%). Waspada jika di bawah 11.8 V.'
   },
   pv: {
     title: 'Listrik Masuk dari Panel Surya',
-    desc: 'Jumlah tenaga listrik (Watt) yang sedang dihasilkan panel surya detik ini dan total tenaga terkumpul hari ini (Wh). Semakin cerah matahari dan pas arah panel, angkanya semakin besar.',
+    desc: 'Jumlah tenaga listrik (Watt) dari panel surya yang dibaca langsung sensor INA219 #2 (0x41) — atau estimasi cahaya jika sensor PV offline — serta total terkumpul hari ini (Wh).',
     range: 'Siang cerah: 5 W – 20 W · Mendung: 1 W – 5 W · Malam: 0 W.'
   },
   load: {
-    title: 'Listrik Dipakai Alat 12V (Motor Penggerak)',
-    desc: 'Listrik (Watt & mA) yang sedang dipakai oleh motor penggerak panel. Angka akan naik sebentar saat panel bergerak mengikuti matahari, lalu turun kembali saat diam.',
+    title: 'Listrik Dipakai Alat 12V (INA219 #1) + Est. 5V',
+    desc: 'Beban 12V (motor servo & buck XL4015) dibaca langsung oleh sensor INA219 #1 (0x40). Sub-label "Total alat (+ESP32)" menambahkan estimasi jalur 5V (~0.73 W, model tetap 145 mA @ 5V tanpa sensor arus fisik 5V).',
     range: 'Saat diam: 0.2 W – 1.2 W · Saat motor bergerak: 2 W – 8 W.'
   },
   net: {
-    title: 'Selisih Listrik Hari Ini (Masuk − Pakai)',
-    desc: 'Selisih antara total listrik yang masuk dari panel surya hari ini dikurangi total listrik yang dipakai alat. Tanda plus (+) berarti untung (aki terisi); tanda minus (−) berarti alat lebih banyak mengambil tenaga aki.',
+    title: 'Selisih Listrik Hari Ini (Panel − Beban 12V)',
+    desc: 'Selisih total Wh masuk Panel Surya (INA219 #2 · 0x41) dikurangi total Wh Beban 12V (INA219 #1 · 0x40). Jalur ESP32 5V terpisah pada UPS 2×18650.',
     range: 'Sehat di siang hari: angka positif (+ Wh) dan aki sedang terisi.'
   },
   chart: {
@@ -4537,39 +4537,39 @@ const INA_HELP_CATALOG = {
     range: 'Ideal siang hari: grafik kuning konsisten di atas grafik biru.'
   },
   car: {
-    title: 'Detail Pengisian & Kondisi Aki',
-    desc: 'Menunjukkan seberapa baik tenaga dari panel surya tersimpan ke dalam aki berdasarkan kenaikan tegangan aki, arus tertinggi yang tercatat, serta sisa tenaga yang dibutuhkan agar aki penuh.',
-    range: 'Pengisian baik: di atas 80% · Sedang: 50% – 80%.'
+    title: 'Efisiensi Isi Aki & Detail Voltase — Estimasi',
+    desc: 'Estimasi persentase efisiensi pengisian aki VRLA 12V yang dihitung dari kenaikan tegangan aki (INA219 #1 · 0x40) dibanding total Wh masuk panel surya (INA219 #2 · 0x41), bukan diukur langsung oleh sensor kimia aki.',
+    range: 'Pengisian baik (estimasi): di atas 75% · Sedang: 45% – 75%.'
   },
   tracking: {
-    title: 'Ketepatan Arah Panel ke Matahari',
-    desc: 'Menunjukkan seberapa pas permukaan panel menghadap arah cahaya matahari. Semakin mendekati 100%, semakin banyak cahaya matahari yang bisa diubah menjadi listrik.',
+    title: 'Ketepatan Arah Panel ke Matahari — Estimasi',
+    desc: 'Estimasi seberapa lurus panel menghadap arah matahari, dihitung secara matematis dari posisi astronomi NOAA (jam RTC) versus sudut motor servo.',
     range: 'Arah sangat baik: 90% – 100%.'
   },
   en_overview: {
-    title: 'Ringkasan Listrik Masuk & Pemakaian Alat',
-    desc: 'Membandingkan listrik yang masuk dari panel surya dengan seluruh listrik yang dipakai motor penggerak, ESP32, dan sensor pada rentang waktu yang dipilih. Data riwayat tersimpan otomatis ke database.',
+    title: 'Ringkasan Energi & Efisiensi Panel',
+    desc: 'Membandingkan Panel Surya (ukur INA219 #2 · 0x41) & Beban 12V (ukur INA219 #1 · 0x40) melawan estimasi konsumsi UPS 5V (145 mA @ 5V tanpa sensor arus 5V), 5 pos energi hilang, dan persentase efisiensi.',
     range: 'Mandiri listrik: Masuk vs Pakai minimal 100% di siang hari.'
   },
   en_ratio: {
-    title: 'Perbandingan Masuk vs Pakai',
-    desc: 'Rumus: (Listrik Masuk Panel dibagi Total Listrik Dipakai) × 100%. Garis tengah 100% artinya pas. Di atas 100% berarti listrik lebih banyak masuk daripada dipakai, sehingga sisanya mengisi aki.',
+    title: 'Perbandingan Masuk vs Pakai (Campur Est. 5V)',
+    desc: 'Rumus: Panel ÷ (Beban 12V Nyata + Est. ESP32 0.69 W + Est. Sensor 0.04 W) × 100%. Di atas 100% berarti surplus mengisi aki; porsi ESP32 5V memakai estimasi konstan.',
     range: 'Surplus sehat: ≥ 125% · Pas: 95% – 124% · Kurang: < 95%.'
   },
   en_pv: {
     title: 'Listrik dari Panel Surya',
-    desc: 'Pada pilihan "Saat Ini", angka tampil dalam Watt (W) seperti layar Watt Meter fisik. Pada pilihan 1 Menit hingga 1 Bulan, angka dijumlahkan tiap detik menjadi Watt-jam (Wh) dan disimpan otomatis.',
+    desc: 'Pada pilihan "Saat Ini", angka tampil dalam Watt (W) sesuai sensor INA219 #2 (0x41). Pada 1 Menit hingga 1 Bulan, angka dijumlahkan tiap detik menjadi Watt-jam (Wh).',
     range: 'Siang cerah: sekitar 4 – 18 W (atau 4 – 18 Wh setiap 1 jam).'
   },
   en_load: {
-    title: 'Total Listrik Dipakai Alat',
-    desc: 'Gabungan pemakaian listrik dari motor penggerak panel, otak alat ESP32 + WiFi, serta sensor cahaya dan jam. Diambil dari sensor beban alat ditambah perkiraan pemakaian ESP32.',
+    title: 'Total Listrik Dipakai Alat (Ukur 12V + Est. 5V)',
+    desc: 'Gabungan Beban 12V yang diukur langsung INA219 #1 (0x40) ditambah estimasi konsumsi ESP32 & sensor dari UPS 5V (~0.725 W, model tetap 145 mA @ 5V tanpa sensor arus fisik 5V).',
     range: 'Pemakaian normal: sekitar 1.1 – 2.2 W (hemat listrik).'
   },
   en_conv: {
-    title: 'Efisiensi Pemakaian Listrik',
-    desc: 'Persentase listrik dari panel yang benar-benar bermanfaat (dipakai alat dan masuk ke aki) dibandingkan total listrik yang hilang karena arah panel miring atau panas wajar rangkaian.',
-    range: 'Baik: 65% – 85%. Menurun bila panel belum menghadap tepat ke matahari.'
+    title: 'Efisiensi Pemakaian Listrik — Estimasi',
+    desc: 'Estimasi persentase Manfaat ÷ (Manfaat + 5 Pos Energi Hilang) × 100%. Manfaat = Motor + Siaga 12V + Est. 5V + Masuk Aki Bersih (88%). Energi Hilang = AOI + Buck 12% + SCC + Cas Aki 12% + Boost UPS 5V 15%.',
+    range: 'Estimasi wajar sistem panel surya kecil: 65% – 85%.'
   },
   en_chart: {
     title: 'Cara Membaca Grafik Listrik',
@@ -4578,43 +4578,43 @@ const INA_HELP_CATALOG = {
   },
   en_sim: {
     title: 'Coba Hitung Manual & Perkiraan Pemakaian',
-    desc: 'Pilih "Coba Hitung" untuk mencoba angka simulasi (misalnya cuaca mendung atau menambah beban) tanpa mengubah data sensor asli. Di bawahnya tampil perkiraan per jam, hari, minggu, dan bulan.',
+    desc: 'Pilih "Coba Hitung" untuk mencoba angka simulasi tanpa mengubah data sensor asli. Di bawahnya tampil perkiraan per jam, hari (10 jam matahari vs 24 jam pakai), minggu, dan bulan.',
     range: 'Perkiraan harian memakai patokan sekitar 10 jam matahari efektif per hari.'
   },
   en_ledger: {
-    title: 'Rincian Pemakaian Bagian Alat & Listrik Hilang',
-    desc: 'Kolom kiri merinci ke mana listrik dipakai di tiap bagian alat. Kolom kanan menjelaskan listrik yang hilang karena arah panel sedikit miring atau berubah jadi panas wajar pada rangkaian.',
-    range: 'Panas wajar rangkaian sekitar 10–15% adalah hal normal.'
+    title: 'Rincian Pemakaian & 5 Pos Listrik Hilang',
+    desc: 'Setiap baris diberi label "Ukur Sensor" (INA219 #1 & #2) atau "Estimasi" (jalur 5V 145 mA, pecahan beban, dan 5 pos energi hilang: AOI + Buck 12% + SCC + Cas Aki 12% + Boost UPS 5V 15%).',
+    range: 'Estimasi panas wajar rangkaian sekitar 15–30% adalah hal normal.'
   },
   en_comp_ledger: {
     title: 'Aliran Listrik & Pemakaian Alat',
-    desc: 'Merinci sumber listrik masuk dari panel surya, pemakaian tiap bagian alat (motor, siaga 12V, ESP32, sensor), serta aliran mengisi atau menarik dari Aki 12V dan Baterai 5V.',
+    desc: 'Panel Surya (INA219 #2) & Beban 12V (INA219 #1) diukur langsung oleh sensor fisik, sedangkan pecahan Motor/Siaga, ESP32/Sensor 5V (145 mA @ 5V), Aki (+)/(−), dan SCC merupakan estimasi turunan.',
     range: 'Saat siang cerah, listrik masuk panel idealnya lebih besar dari total pemakaian alat.'
   },
   en_waste_ledger: {
-    title: 'Listrik yang Hilang / Hangat',
-    desc: 'Memecah energi yang tidak jadi kerja berguna: karena sudut panel masih miring terhadap matahari dan panas wajar di penurun tegangan 12V→6V, pengatur cas, pengisian aki, dan konverter baterai 5V.',
-    range: 'Panas wajar komponen elektronik biasanya sekitar 10–20% dari daya yang lewat.'
+    title: 'Listrik yang Hilang / Hangat (5 Pos Estimasi)',
+    desc: 'Seluruh 5 pos energi hilang ini adalah estimasi kalibrasi: (1) Sudut AOI, (2) Buck XL4015 12% × Beban 12V, (3) SCC ((V_PV − V_12V) × A_PV + 0.14 W), (4) Cas Aki 12% × Surplus, dan (5) Boost UPS 5V 15% (~0.128 W).',
+    range: 'Estimasi rugi sistem wajar: 15–30%.'
   },
   en_mode_flow: {
     title: 'Tab Ringkasan (Aliran Listrik)',
-    desc: 'Menampilkan gambaran besar 4 garis utama sekaligus: listrik masuk Panel Surya, total pemakaian semua alat, aliran Aki 12V (positif mengisi / negatif dipakai), dan total listrik hilang.',
-    range: 'Bagus: garis kuning (Panel) berada di atas garis biru (Alat) sehingga aki terisi.'
+    desc: 'Menampilkan 4 batang utama: Panel (ukur INA219 #2), Total Alat (12V ukur + 5V estimasi), aliran Aki 12V (estimasi), dan Total Hilang 5 pos (estimasi).',
+    range: 'Bagus: batang kuning (Panel) berada di atas batang biru (Alat) sehingga aki terisi.'
   },
   en_mode_components: {
     title: 'Tab Per Bagian (Rincian Pemakaian)',
-    desc: 'Memecah beban alat menjadi 4 bagian terpisah: gerak Motor Servo, siaga jalur 12V, otak ESP32 + WiFi, dan sensor kecil agar mudah melihat bagian mana yang paling boros.',
+    desc: 'Memecah beban & rugi per komponen: Motor & Standby 12V (pecahan INA219 #1), ESP32 & Sensor (estimasi 145 mA @ 5V), serta SCC & Terbuang Lain (estimasi).',
     range: 'Normal: motor hanya melonjak sebentar saat menggeser panel, selebihnya datar.'
   },
   en_mode_battery: {
     title: 'Tab Aki & Panel (Tabungan Listrik)',
-    desc: 'Fokus memantau kesehatan tabungan listrik: persentase isi Aki 12V dan Baterai Cadangan 5V dibandingkan dengan daya masuk panel surya sepanjang waktu.',
-    range: 'Aman: Aki 12V terjaga di atas 50% dan tren naik selama siang hari.'
+    desc: 'Membandingkan Panel Masuk (ukur INA219 #2), Masuk/Keluar Aki 12V (estimasi neraca), Tarikan UPS 5V (estimasi ~0.85 W tanpa sensor arus 5V), dan Dipakai Tracker.',
+    range: 'Aman: siang hari batang Hijau (+) terisi aktif dan Merah (−) tetap 0.'
   },
   en_mode_waste: {
-    title: 'Tab Listrik Hilang (Panas & Sudut)',
-    desc: 'Grafik tumpuk yang memisahkan 5 penyebab hilangnya listrik: sudut panel meleset, panas penurun tegangan 12V→6V, pengatur cas, efisiensi kimia aki, dan konverter baterai 5V.',
-    range: 'Jika lapisan kuning (Sudut Miring) paling tebal, cek arah servo atau kalibrasi sensor cahaya.'
+    title: 'Tab Listrik Hilang (5 Pos Estimasi)',
+    desc: 'Grafik tumpuk 5 pos rugi (semua estimasi kalibrasi): Sudut AOI, Buck XL4015 (12%), SCC ((V_PV − V_12V) × A_PV + 0.14 W), Cas Aki VRLA (12%), dan Boost UPS 5V (15% @ 145 mA).',
+    range: 'Jika lapisan kuning (Sudut AOI) paling tebal, cek arah servo atau kalibrasi sensor cahaya.'
   },
   en_mode_raw: {
     title: 'Tab Data Mentah Sensor',
@@ -5256,7 +5256,7 @@ function initInaPowerCardInteractions() {
     if (!liveItem && !baseItem) return null;
     return {
       title: (liveItem && liveItem.title) || (baseItem && baseItem.title) || 'Info',
-      desc: (baseItem && baseItem.desc) || (liveItem && liveItem.desc) || '',
+      desc: (liveItem && liveItem.desc) || (baseItem && baseItem.desc) || '',
       origin: (liveItem && liveItem.origin) || '',
       formula: (liveItem && liveItem.formula) || '',
       liveCalc: (liveItem && liveItem.liveCalc) || '',

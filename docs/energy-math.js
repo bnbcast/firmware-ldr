@@ -896,15 +896,15 @@
 
     const akiItem = {
       key: 'aki',
-      title: 'Aki 12V (% Sisa & Perkiraan Tahan)',
-      sourceTag: no12v ? 'Aki 12V Off' : 'Sensor Aki 12V',
-      sourceKind: no12v ? 'offline' : 'measured',
-      origin: 'Dibaca langsung dari sensor daya di jalur Aki 12V (INA219 #1).',
+      title: 'Aki 12V (% Sisa & Perkiraan Tahan — Estimasi)',
+      sourceTag: no12v ? 'Aki 12V Off' : 'Voltase Nyata + % Est.',
+      sourceKind: no12v ? 'offline' : 'estimated',
+      origin: 'Tegangan aki dibaca langsung sensor INA219 #1 (0x40), sedangkan % sisa & lama tahan (jam) adalah estimasi kurva voltase VRLA 12V.',
       analogy: 'Bayangkan aki seperti tangki air 22 liter. Supaya aki awet dan tidak cepat rusak, sistem hanya menghitung separuhnya (11 Ah / 138.6 Wh) sebagai isi aman.',
-      formula: 'Persen Aki dilihat dari voltase (11.60 V kosong s/d 12.75 V penuh) · Perkiraan tahan = Sisa isi aman ÷ rata-rata arus dipakai.',
+      formula: 'Estimasi % Aki = kurva voltase VRLA (11.60 V kosong s/d 12.75 V penuh) · Estimasi tahan = Sisa Wh aman ÷ beban rata-rata.',
       liveCalc: no12v
         ? 'Belum terbaca karena jalur aki 12V sedang mati (di bawah 5 V).'
-        : `Voltase ${busV.toFixed(2)} V → sisa sekitar ${soc}% (${remAh.toFixed(2)} Ah aman) · perkiraan tahan ${runFmt}.`,
+        : `Voltase nyata ${busV.toFixed(2)} V → estimasi sisa ~${soc}% (${remAh.toFixed(2)} Ah aman) · estimasi tahan ${runFmt}.`,
       normalRange: 'Sehat: 12.20 – 13.80 V (di atas 50%). Mulai rendah jika di bawah 11.90 V.'
     };
 
@@ -928,41 +928,41 @@
 
     const loadItem = {
       key: 'load',
-      title: 'Pemakaian Alat 12V (Motor Penggerak Panel)',
-      sourceTag: no12v ? 'Jalur 12V Off' : 'Sensor Aki 12V',
+      title: 'Pemakaian Alat 12V (INA219 #1) + Est. ESP32',
+      sourceTag: no12v ? 'Jalur 12V Off' : 'Ukur 12V + Est. 5V',
       sourceKind: no12v ? 'offline' : 'measured',
-      origin: 'Dibaca langsung dari sensor daya (INA219 #1) di kabel yang menyalakan penurun tegangan dan motor penggerak panel.',
-      analogy: 'Seperti meteran listrik kecil khusus untuk mengukur berapa banyak tenaga yang dipakai motor saat memutar panel.',
-      formula: 'Daya Dipakai (W) = Voltase Aki (V) × Arus Dipakai (A).',
+      origin: 'Jalur 12V (motor & buck XL4015) dibaca langsung oleh sensor INA219 #1 (0x40). Angka "Total alat (+ESP32)" menambahkan estimasi jalur UPS 5V (~0.73 W dari model tetap 145 mA @ 5 V karena tidak ada sensor arus fisik 5V).',
+      analogy: 'Seperti meteran listrik khusus motor: tarikan motor 12V benar-benar diukur sensor, lalu ditambah perkiraan tetap konsumsi otak ESP32.',
+      formula: 'Daya 12V Nyata (W) = Voltase Aki × Arus INA219 #1 · Total Alat (+ESP32) = Daya 12V Nyata + Estimasi 5V (~0.73 W).',
       liveCalc: no12v
-        ? '0.00 W (jalur aki 12V belum menyala).'
-        : `${busV.toFixed(2)} V × ${(ma12 / 1000).toFixed(2)} A = ${loadW.toFixed(2)} W (di sisi motor ~${srv6Ma} mA).`,
+        ? '0.00 W (jalur aki 12V belum menyala; ESP32 berjalan terpisah di UPS 5V ~0.73 W estimasi).'
+        : `Ukur INA219 #1: ${busV.toFixed(2)} V × ${(ma12 / 1000).toFixed(2)} A = ${loadW.toFixed(2)} W (motor ~${srv6Ma} mA) · + Est. 5V ~0.73 W.`,
       normalRange: 'Saat motor diam: 0.2 – 1.2 W · Saat motor bergerak: 2 – 8 W.'
     };
 
     const netItem = {
       key: 'net',
       title: 'Untung / Rugi Hari Ini & Status Cas',
-      sourceTag: pvMeasured && !no12v ? 'Sensor Aktif Penuh' : (no12v ? 'Menunggu Aki 12V' : 'Sensor + Perkiraan'),
+      sourceTag: pvMeasured && !no12v ? '2 Sensor INA219' : (no12v ? 'Menunggu Aki 12V' : 'Sensor + Perkiraan'),
       sourceKind: pvMeasured && !no12v ? 'measured' : (no12v ? 'offline' : 'estimated'),
-      origin: 'Membandingkan total listrik masuk dari Panel Surya hari ini melawan total listrik yang dipakai alat hari ini (reset otomatis tiap pergantian hari).',
-      analogy: 'Seperti catatan uang jajan harian: uang masuk dikurangi uang keluar. Kalau plus (+) berarti untung dan menabung ke aki; kalau minus (-) berarti sedang mengambil dari aki.',
-      formula: 'Untung/Rugi Hari Ini (Wh) = Total Masuk Panel (Wh) − Total Dipakai Alat (Wh).',
-      liveCalc: `${pvTodayWh.toFixed(2)} Wh masuk − ${loadTodayWh.toFixed(2)} Wh dipakai = ${netWh >= 0 ? '+' : ''}${netWh.toFixed(2)} Wh (${isChg ? 'SEDANG CAS' : 'TIDAK CAS'}).`,
+      origin: 'Membandingkan total listrik masuk Panel Surya (INA219 #2 · 0x41) dikurangi total pemakaian beban 12V (INA219 #1 · 0x40). Jalur ESP32 5V terpisah di baterai UPS 2x18650.',
+      analogy: 'Seperti catatan uang jajan harian: uang masuk panel dikurangi uang keluar motor. Plus (+) berarti surplus menabung ke aki; minus (-) berarti sedang mengambil dari aki.',
+      formula: 'Untung/Rugi Hari Ini (Wh) = Total Masuk Panel (INA219 #2) − Total Beban 12V (INA219 #1).',
+      liveCalc: `${pvTodayWh.toFixed(2)} Wh masuk − ${loadTodayWh.toFixed(2)} Wh dipakai 12V = ${netWh >= 0 ? '+' : ''}${netWh.toFixed(2)} Wh (${isChg ? 'SEDANG CAS' : 'TIDAK CAS'}).`,
       normalRange: 'Siang cerah idealnya positif (+ Wh) dan status SEDANG CAS.'
     };
 
     const carTrackItem = {
       key: 'car_track',
-      title: 'Efisiensi Isi Aki & Ketepatan Arah Panel',
-      sourceTag: no12v ? 'Menunggu Aki 12V' : 'Hitung Otomatis',
-      sourceKind: no12v ? 'offline' : 'measured',
-      origin: 'Efisiensi isi aki dilihat dari kenaikan voltase aki saat dicas. Ketepatan arah panel dilihat dari posisi matahari sekarang dibandingkan kemiringan panel.',
-      analogy: 'Arah panel itu seperti mengarahkan senter lurus ke dinding: makin lurus (mendekati 100%), makin maksimal sinar matahari yang kena panel.',
-      formula: 'Efisiensi Isi Aki = (Tambahan Isi Aki ÷ Listrik Masuk Panel) × 100% · Ketepatan Arah = seberapa lurus panel menghadap matahari (0%–100%).',
+      title: 'Efisiensi Isi Aki & Ketepatan Arah — Estimasi',
+      sourceTag: no12v ? 'Menunggu Aki 12V' : 'Estimasi Kalibrasi',
+      sourceKind: no12v ? 'offline' : 'estimated',
+      origin: 'Keduanya merupakan estimasi turunan: Efisiensi Isi Aki dihitung dari kenaikan voltase aki (INA219 #1) dibanding Wh masuk panel (INA219 #2); Ketepatan Arah dihitung dari rumus posisi matahari NOAA (jam RTC) vs sudut servo.',
+      analogy: 'Arah panel seperti mengarahkan senter lurus ke dinding (makin lurus makin maksimal); Efisiensi Isi Aki seperti mengecek berapa banyak air panel yang benar-benar menaikkan isi tangki aki.',
+      formula: 'Est. Efisiensi Isi Aki = (Kenaikan Voltase × Kapasitas Wh/V ÷ Wh Panel) × 100% · Est. Ketepatan Arah = cos(sudut meleset) × 100%.',
       liveCalc: no12v
-        ? `Ketepatan arah saat ini: ${cosEff.toFixed(1)}% (meleset ${aoiDeg.toFixed(1)}°) · Efisiensi isi aki menunggu aki aktif.`
-        : `Kenaikan voltase ${carDv >= 0 ? '+' : ''}${carDv.toFixed(3)} V (≈ ${carStoredWh.toFixed(2)} Wh masuk aki) → ${carPct.toFixed(1)}% · Ketepatan arah ${cosEff.toFixed(1)}%.`,
+        ? `Estimasi ketepatan arah saat ini: ${cosEff.toFixed(1)}% (meleset ${aoiDeg.toFixed(1)}°) · Efisiensi isi aki menunggu aki aktif.`
+        : `Kenaikan voltase ${carDv >= 0 ? '+' : ''}${carDv.toFixed(3)} V (est. ${carStoredWh.toFixed(2)} Wh masuk aki) → ${carPct.toFixed(1)}% · Ketepatan arah ${cosEff.toFixed(1)}%.`,
       normalRange: 'Isi aki baik: > 75% saat cas stabil · Ketepatan arah ideal: 90% – 100%.'
     };
 
@@ -990,6 +990,11 @@
     const enEspVal = isInstMode ? num(inst.esp32W, 0) : num(curH.esp32Wh, 0);
     const enSensVal = isInstMode ? num(inst.sensorsW, 0) : num(curH.sensorsWh, 0);
     const enWasteVal = isInstMode ? num(inst.wasteW, 0) : num(curH.wasteWh, 0);
+    const enLossAoi = isInstMode ? num(inst.lossAoiW, 0) : num(curH.lossAoiWh, 0);
+    const enLossBuck = isInstMode ? num(inst.lossBuckW, 0) : num(curH.lossBuckWh, 0);
+    const enLossScc = isInstMode ? num(inst.lossSccW, 0) : num(curH.lossSccWh, 0);
+    const enLossBatt = isInstMode ? num(inst.lossBattW, 0) : num(curH.lossBattWh, 0);
+    const enLossUps = isInstMode ? num(inst.lossUpsW, 0) : num(curH.lossUpsWh, 0);
     const enUsefulVal = isInstMode
       ? num(inst.usefulW, 0)
       : (num(curH.servoWh, 0) + num(curH.idle12vWh, 0) + num(curH.esp32Wh, 0) + num(curH.sensorsWh, 0) + num(curH.battInWh, 0));
@@ -1307,23 +1312,23 @@
         range: 'Siang cerah idealnya garis kuning selalu di atas garis biru.'
       },
       car: {
-        title: 'Efisiensi Isi Aki & Detail Voltase',
-        desc: 'Melihat seberapa besar listrik matahari yang benar-benar menambah isi aki (sisanya wajar berubah jadi hangat ringan).',
-        origin: 'Dihitung dari kenaikan voltase aki dibandingkan total listrik yang masuk dari panel surya.',
-        analogy: 'Seperti menuang 10 liter air ke tangki lalu mengecek berapa liter yang benar-benar tersimpan.',
-        formula: 'Efisiensi Isi Aki (%) = (Tambahan Isi Aki ÷ Listrik Masuk Panel) × 100%.',
+        title: 'Efisiensi Isi Aki & Detail Voltase — Estimasi',
+        desc: 'Estimasi seberapa besar listrik panel surya yang berhasil menaikkan energi tersimpan di aki VRLA 12V (sisanya hilang menjadi hangat ringan saat pengisian).',
+        origin: 'Estimasi turunan dari kenaikan voltase aki (INA219 #1 · 0x40) dibandingkan total Wh masuk panel surya (INA219 #2 · 0x41) — tidak ada sensor kimia di dalam sel aki.',
+        analogy: 'Seperti menuang 10 liter air ke tangki lalu mengecek berapa liter yang benar-benar menambah tinggi permukaan air.',
+        formula: 'Estimasi Efisiensi Isi Aki (%) = (Kenaikan Voltase × Kapasitas Wh/V ÷ Wh Masuk Panel) × 100%.',
         liveCalc: no12v
           ? 'Menunggu aki 12V aktif dan proses pengisian berjalan.'
-          : `Kenaikan voltase ${carDv >= 0 ? '+' : ''}${carDv.toFixed(3)} V (≈ ${carStoredWh.toFixed(2)} Wh) dari ${carPvWh.toFixed(2)} Wh masuk → ${carPct.toFixed(1)}%.`,
+          : `Kenaikan voltase ${carDv >= 0 ? '+' : ''}${carDv.toFixed(3)} V (est. ${carStoredWh.toFixed(2)} Wh) dari ${carPvWh.toFixed(2)} Wh masuk → est. ${carPct.toFixed(1)}%.`,
         range: 'Bagus: di atas 75% · Sedang: 45% – 75%.'
       },
       tracking: {
-        title: 'Ketepatan Arah Panel ke Matahari',
-        desc: 'Menunjukkan seberapa lurus posisi panel menghadap arah matahari sekarang.',
-        origin: 'Membandingkan posisi matahari berdasarkan jam di alat dengan sudut motor penggerak panel.',
+        title: 'Ketepatan Arah Panel ke Matahari — Estimasi',
+        desc: 'Estimasi seberapa lurus permukaan panel menghadap arah matahari berdasarkan posisi astronomi matahari.',
+        origin: 'Dihitung matematis dari sudut matahari NOAA (jam RTC DS1307 + koordinat lokasi) dibandingkan sudut motor servo sekarang.',
         analogy: 'Seperti mengarahkan telapak tangan lurus ke matahari: saat tegak lurus (100%), semua cahaya tertangkap penuh.',
-        formula: 'Makin kecil sudut melesetnya, makin dekat ke 100%.',
-        liveCalc: `Sudut meleset ${aoiDeg.toFixed(1)}° → ketepatan tangkap cahaya ${cosEff.toFixed(1)}%.`,
+        formula: 'Estimasi Ketepatan (%) = cos(sudut meleset AOI) × 100%.',
+        liveCalc: `Sudut meleset ${aoiDeg.toFixed(1)}° → estimasi ketepatan tangkap cahaya ${cosEff.toFixed(1)}%.`,
         range: 'Sangat baik: 90% – 100%.'
       },
 
@@ -1385,10 +1390,10 @@
       // --- Tab 2 (Energi & Efisiensi) Layman Calculation Tooltips ---
       en_overview: {
         title: 'Ringkasan Energi & Efisiensi Panel',
-        desc: 'Membandingkan listrik yang masuk dari Panel Surya melawan seluruh listrik yang dipakai motor penggerak, otak ESP32, dan sensor.',
-        origin: `Data rentang "${hLabel}". Panel Surya dari ${enPvOk ? 'sensor Panel Surya (INA219 #2)' : 'perkiraan cahaya matahari'}, motor dari sensor Aki 12V (INA219 #1), dan ESP32 dari baterai cadangan 5V. Riwayat per menit disimpan otomatis di database.`,
-        analogy: 'Seperti laporan uang masuk vs uang keluar: langsung kelihatan apakah listrik matahari cukup menanggung semua kebutuhan alat.',
-        formula: 'Selisih = Listrik dari Panel − Listrik Dipakai Alat.',
+        desc: 'Membandingkan listrik yang masuk dari Panel Surya melawan seluruh listrik yang dipakai motor penggerak, otak ESP32, sensor, dan energi hilang.',
+        origin: `Data rentang "${hLabel}". Diukur langsung: Panel Surya (${enPvOk ? 'INA219 #2 · 0x41' : 'estimasi cahaya'}) & Beban 12V/Motor (INA219 #1 · 0x40). Estimasi kalibrasi: jalur UPS 5V (model tetap 145 mA @ 5 V tanpa sensor arus fisik 5V), 5 pos energi hilang, dan persentase efisiensi.`,
+        analogy: 'Seperti laporan uang masuk vs uang keluar: langsung kelihatan mana angka hasil meteran sensor langsung dan mana bagian yang diestimasi sistem.',
+        formula: 'Selisih = Listrik dari Panel − (Beban 12V Nyata + Estimasi UPS 5V).',
         liveCalc: `Rentang ${hLabel}: Panel ${enPvVal.toFixed(2)} ${enUnit} − Dipakai ${enLoadVal.toFixed(2)} ${enUnit} = ${(enPvVal - enLoadVal) >= 0 ? '+' : ''}${(enPvVal - enLoadVal).toFixed(2)} ${enUnit}.`,
         range: 'Siang cerah yang bagus: listrik masuk jauh di atas pemakaian (≥ 125%).'
       },
@@ -1420,11 +1425,11 @@
         range: 'Klik "Data Live" kapan saja untuk kembali ke bacaan alat asli.'
       },
       en_ratio: {
-        title: 'Cara Hitung Masuk vs Pakai',
-        desc: 'Persentase yang menunjukkan apakah hasil panel surya lebih besar atau lebih kecil daripada listrik yang dipakai alat.',
-        origin: `Perbandingan Listrik dari Panel (${enPvOk ? 'sensor Panel Surya' : 'perkiraan cahaya'}) dibagi Listrik Dipakai Alat pada rentang "${hLabel}".`,
-        analogy: 'Kalau uang masuk Rp 200 ribu dan pengeluaran Rp 100 ribu, hasilnya 200% (untung, separuhnya ditabung ke aki). Kalau 100% berarti pas impas.',
-        formula: 'Masuk vs Pakai (%) = (Listrik dari Panel ÷ Listrik Dipakai Alat) × 100%.',
+        title: 'Cara Hitung Masuk vs Pakai (Campur Est. 5V)',
+        desc: 'Persentase yang membandingkan listrik masuk panel surya terhadap total kebutuhan alat (Beban 12V nyata + Estimasi ESP32 & sensor 5V).',
+        origin: `Panel (${enPvOk ? 'ukur INA219 #2' : 'estimasi cahaya'}) dibagi Total Beban (ukur 12V INA219 #1 + estimasi 5V 145 mA @ 5 V tanpa sensor arus fisik 5V) pada "${hLabel}".`,
+        analogy: 'Kalau uang masuk Rp 200 ribu dan pengeluaran Rp 100 ribu, hasilnya 200% (untung, separuhnya ditabung ke aki). Catatan: porsi ESP32 5V memakai estimasi tetap.',
+        formula: 'Masuk vs Pakai (%) = Panel ÷ (Beban 12V + Est. ESP32 0.69 W + Est. Sensor 0.04 W) × 100%.',
         liveCalc: `(${enPvVal.toFixed(2)} ${enUnit} ÷ ${Math.max(0.0001, enLoadVal).toFixed(2)} ${enUnit}) × 100% = ${enRatioPct.toFixed(1)}%.`,
         range: 'Surplus: ≥ 125% · Pas: 95% – 124% · Pakai Aki: < 95%.'
       },
@@ -1446,22 +1451,22 @@
         range: 'Siang cerah: 4 – 18 W (atau 4 – 18 Wh per jam).'
       },
       en_load: {
-        title: 'Cara Hitung Listrik Dipakai Alat',
-        desc: 'Penjumlahan semua listrik yang dipakai motor penggerak, otak ESP32, dan sensor-sensor kecil.',
-        origin: 'Motor & penurun tegangan dibaca langsung dari sensor Aki 12V (INA219 #1), ditambah listrik otak ESP32 & sensor dari jalur 5V.',
-        analogy: 'Seperti total tagihan listrik rumah: listrik motor + listrik WiFi/ESP32 + listrik sensor kecil.',
-        formula: 'Total Dipakai = Motor & Penurun Tegangan + ESP32/WiFi + Sensor.',
-        liveCalc: `Motor ${enServoVal.toFixed(2)} + ESP32 ${enEspVal.toFixed(2)} + Sensor ${enSensVal.toFixed(3)} = ${enLoadVal.toFixed(2)} ${enUnit} (${hLabel}).`,
+        title: 'Cara Hitung Listrik Dipakai Alat (Ukur 12V + Est. 5V)',
+        desc: 'Penjumlahan listrik nyata motor/buck jalur 12V dengan estimasi konsumsi otak ESP32 & sensor di jalur UPS 5V.',
+        origin: 'Ukur langsung: Beban 12V & motor dibaca sensor INA219 #1 (0x40). Estimasi: porsi ESP32 (~0.686 W) & sensor (0.039 W) berasal dari model tetap 145 mA @ 5 V (tanpa sensor arus fisik 5V).',
+        analogy: 'Seperti menggabungkan tagihan listrik motor yang ada meterannya (INA219 #1) dengan perkiraan tetap konsumsi WiFi ESP32.',
+        formula: 'Total Dipakai = (Motor + Siaga 12V dari INA219 #1) + (Est. ESP32 + Est. Sensor 5V).',
+        liveCalc: `12V nyata ${enServoVal.toFixed(2)} + Est. ESP32 ${enEspVal.toFixed(2)} + Est. Sensor ${enSensVal.toFixed(3)} = ${enLoadVal.toFixed(2)} ${enUnit} (${hLabel}).`,
         range: 'Saat diam normal sekitar 1.1 – 2.2 W.'
       },
       en_conv: {
-        title: 'Cara Hitung Efisiensi Pemakaian',
-        desc: 'Berapa persen listrik yang benar-benar terpakai untuk alat & mengisi aki dibanding yang hilang jadi hangat ringan atau sudut miring.',
-        origin: 'Membandingkan listrik yang berguna (dipakai alat + masuk aki) dengan seluruh listrik termasuk susut hangat di kabel/alat.',
-        analogy: 'Seperti menuang air lewat corong: kalau 80% masuk ke botol dan 20% menetes di jalan, berarti efisiensinya 80%.',
-        formula: 'Efisiensi (%) = Listrik Berguna ÷ (Listrik Berguna + Listrik Hilang) × 100%.',
-        liveCalc: `${enUsefulVal.toFixed(2)} ÷ (${enUsefulVal.toFixed(2)} + ${enWasteVal.toFixed(2)}) × 100% = ${enConvPct.toFixed(1)}%.`,
-        range: 'Sehat & wajar untuk sistem panel surya: 65% – 85%.'
+        title: 'Cara Hitung Efisiensi Pemakaian — Estimasi',
+        desc: 'Estimasi persentase energi yang benar-benar menjadi kerja berguna (dipakai alat & masuk ke aki) dibanding total energi berguna ditambah 5 pos energi hilang.',
+        origin: 'Estimasi sistem dari kalibrasi 2 sensor INA219 (0x41 & 0x40) + model tetap UPS 5V (145 mA, boost 85%): Manfaat = Motor + Siaga 12V + Est. ESP32 + Est. Sensor + Masuk Aki Bersih (88% surplus). Hilang = AOI + Buck 12% + SCC + Cas Aki 12% + Boost UPS 5V 15%.',
+        analogy: 'Seperti menuang air lewat corong: kalau 80% masuk ke botol/dipakai dan 20% menetes jadi hangat/sudut miring, efisiensinya 80%.',
+        formula: 'Estimasi Efisiensi (%) = Manfaat ÷ (Manfaat + 5 Pos Energi Hilang) × 100%.',
+        liveCalc: `Manfaat ${enUsefulVal.toFixed(2)} ÷ (${enUsefulVal.toFixed(2)} + Hilang ${enWasteVal.toFixed(2)}) × 100% = ${enConvPct.toFixed(1)}% (AOI ${enLossAoi.toFixed(2)} + Buck ${enLossBuck.toFixed(2)} + SCC ${enLossScc.toFixed(2)} + Aki ${enLossBatt.toFixed(2)} + UPS ${enLossUps.toFixed(2)} ${enUnit}).`,
+        range: 'Estimasi wajar sistem surya kecil: 65% – 85%.'
       },
       en_chart: {
         title: 'Cara Membaca Grafik Aliran Listrik',
@@ -1519,30 +1524,30 @@
       },
       en_ledger: {
         title: 'Rincian Pemakaian & Listrik Terbuang',
-        desc: 'Memecah seluruh aliran listrik secara transparan: sisi kiri menunjukkan sumber masuk & siapa yang memakai listrik, sisi kanan menunjukkan bagian yang hilang karena sudut miring atau hangat komponen.',
-        origin: 'Gabungan bacaan langsung kedua sensor daya (INA219 #1 & #2) dan perhitungan wajar panas komponen elektronika.',
-        analogy: 'Seperti struk belanja lengkap — langsung terlihat setiap Watt mengalir ke mana dan berapa persen porsinya.',
+        desc: 'Memecah seluruh aliran listrik secara transparan dengan label "Ukur Sensor" (bacaan langsung INA219 #1 & #2) vs "Estimasi" (jalur 5V, pecahan beban, dan 5 pos rugi daya).',
+        origin: 'Gabungan bacaan langsung kedua sensor daya (INA219 #1 & #2) dan estimasi turunan dari kalibrasi sensor serta model tetap UPS 5V (145 mA @ 5 V).',
+        analogy: 'Seperti struk belanja lengkap — langsung terlihat setiap Watt berasal dari meteran nyata atau estimasi model.',
         formula: 'Panjang garis bar menunjukkan porsi tiap baris dibanding angka terbesar pada rentang waktu yang dipilih.',
-        liveCalc: `Rentang ${hLabel}: Panel ${enPvVal.toFixed(2)} ${enUnit} · Dipakai alat ${enLoadVal.toFixed(2)} ${enUnit} · Hilang ${enWasteVal.toFixed(2)} ${enUnit} (${wastePctOfPv.toFixed(1)}%).`,
+        liveCalc: `Rentang ${hLabel}: Panel ${enPvVal.toFixed(2)} ${enUnit} · Dipakai alat ${enLoadVal.toFixed(2)} ${enUnit} · Hilang (Est.) ${enWasteVal.toFixed(2)} ${enUnit} (${wastePctOfPv.toFixed(1)}%).`,
         range: 'Kehilangan total 15–30% (panas charger/regulator + sudut) adalah hal normal pada sistem surya kecil.'
       },
       en_comp_ledger: {
         title: `Aliran Listrik & Pemakaian Alat (${hLabel})`,
-        desc: 'Merinci 10 jalur aliran listrik utama: mulai dari listrik masuk Panel Surya, total pemakaian alat (Motor, Siaga 12V, ESP32, Sensor), aliran masuk/keluar Aki 12V, pemakaian Pengatur Cas, hingga tarikan Baterai Cadangan 5V.',
-        origin: 'Panel Surya & Motor 12V diukur langsung oleh INA219 #2 dan #1; ESP32 & sensor dihitung dari jalur 5V; Aki (+) / (-) adalah selisih bersihnya.',
-        analogy: 'Seperti buku kas pemasukan dan pengeluaran per pos — Anda bisa melihat komponen mana yang paling hemat dan mana yang paling besar tarikan listriknya.',
-        formula: 'Total Dipakai Alat = Motor + Siaga 12V + ESP32/WiFi + Sensor. Jika Panel > Total Dipakai, sisanya masuk mengisi Aki 12V (+).',
-        liveCalc: `Panel ${enPvVal.toFixed(2)} ${enUnit} → Dipakai Alat ${enLoadVal.toFixed(2)} ${enUnit} (Motor ${enServoVal.toFixed(2)}, ESP ${enEspVal.toFixed(2)}, Sensor ${enSensVal.toFixed(3)}) · Sisa masuk/keluar Aki otomatis terhitung.`,
-        range: 'Klik ikon "i" di setiap baris di bawah untuk melihat rumus & angka live masing-masing bagian.'
+        desc: 'Merinci 10 jalur aliran listrik utama dengan tag sumber: Panel Surya (INA219 #2) & Beban 12V (INA219 #1) berlabel "Ukur Sensor", sedangkan pecahan Motor/Siaga, ESP32/Sensor 5V (145 mA), Aki (+)/(−), dan Pengatur Cas berlabel "Estimasi".',
+        origin: 'Hanya Panel Surya (INA219 #2 · 0x41) dan total Beban 12V (INA219 #1 · 0x40) yang diukur langsung; pecahan beban & seluruh jalur 5V adalah estimasi turunan.',
+        analogy: 'Seperti buku kas pemasukan dan pengeluaran per pos — jelas mana angka meteran langsung dan mana angka estimasi.',
+        formula: 'Total Dipakai = Motor + Siaga 12V (INA219 #1) + Est. ESP32/Sensor 5V. Surplus masuk estimasi Aki 12V (+).',
+        liveCalc: `Panel ${enPvVal.toFixed(2)} ${enUnit} → Dipakai Alat ${enLoadVal.toFixed(2)} ${enUnit} (12V ${enServoVal.toFixed(2)}, Est. ESP ${enEspVal.toFixed(2)}, Est. Sensor ${enSensVal.toFixed(3)}).`,
+        range: 'Klik ikon "i" di setiap baris di bawah untuk melihat rumus & apakah baris tersebut diukur atau estimasi.'
       },
       en_waste_ledger: {
-        title: `Listrik yang Hilang / Hangat (${hLabel})`,
-        desc: 'Memecah 5 penyebab listrik tidak 100% sampai ke aki/motor: (1) Sudut panel belum tegak lurus matahari, (2) Hangat penurun tegangan motor 12V→6.5V, (3) Susut kabel & pengatur cas, (4) Hangat alami pengisian aki 12V, dan (5) Hangat penaik tegangan baterai 5V.',
-        origin: 'Sudut miring dihitung dari posisi matahari & sensor cahaya; panas komponen dihitung dari efisiensi nyata modul elektronika (85%–96%).',
-        analogy: 'Seperti menuang air melewati beberapa corong & selang — sedikit percikan dan hangat komponen tidak bisa 0%, tapi bisa dipantau supaya tetap kecil.',
-        formula: 'Total Hilang = Sudut Miring + Hangat Motor (12%) + Pengatur Cas (4% + 0.14W) + Hangat Aki (12%) + Penaik 5V (15%).',
-        liveCalc: `Total Hilang (${hLabel}): ${enWasteVal.toFixed(2)} ${enUnit} (~${wastePctOfPv.toFixed(1)}% dari total energi), sedangkan Terpakai Berguna ${enUsefulVal.toFixed(2)} ${enUnit}.`,
-        range: 'Wajar jika total hilang 15–30%. Bila "Sudut Panel Miring" besar di siang hari, cek arah sensor cahaya.'
+        title: `Listrik yang Hilang / Hangat (${hLabel}) — Semua Estimasi`,
+        desc: 'Seluruh 5 pos energi hilang di kolom ini adalah estimasi turunan dari kalibrasi 2 sensor INA219 & model UPS 5V (tidak diukur oleh termometer atau sensor rugi khusus): (1) Sudut AOI, (2) Buck XL4015 12%, (3) Susut SCC & kabel, (4) Hangat Cas Aki 12%, dan (5) Boost UPS 5V 15%.',
+        origin: 'Dihitung matematis: AOI = (PV ÷ cosEff) − PV · Buck = 12% × Beban 12V · SCC = ((V_PV − V_12V) × A_PV) + 0.14 W · Cas Aki = 12% × Surplus · Boost UPS 5V = 0.725 W × (1 ÷ 0.85 − 1).',
+        analogy: 'Seperti menaksir percikan air di tiap sambungan corong — dihitung dari efisiensi modul agar rugi sistem tetap terpantau.',
+        formula: 'Total Hilang = AOI + Buck 12% + SCC (dropV×pvA + 0.14 W) + Cas Aki 12% + Boost UPS 5V (~0.128 W).',
+        liveCalc: `Est. Total Hilang (${hLabel}): ${enWasteVal.toFixed(2)} ${enUnit} → AOI ${enLossAoi.toFixed(2)} + Buck ${enLossBuck.toFixed(2)} + SCC ${enLossScc.toFixed(2)} + Cas Aki ${enLossBatt.toFixed(2)} + Boost 5V ${enLossUps.toFixed(2)} ${enUnit}.`,
+        range: 'Estimasi wajar: total hilang 15–30%. Bila "Sudut Panel Miring" besar di siang hari, cek arah sensor cahaya.'
       },
       en_mode_flow: {
         title: 'Tab Grafik: Ringkasan (Aliran Utama)',
@@ -1572,12 +1577,12 @@
         range: 'Ideal siang hari: batang Kuning & Hijau tinggi, batang Merah 0.'
       },
       en_mode_waste: {
-        title: 'Tab Grafik: Listrik Hilang (Susut & Hangat)',
-        desc: 'Memecah khusus bagian listrik yang hilang di tiap titik waktu menjadi 5 warna: Kuning (Sudut Panel Miring), Merah (Penurun Tegangan Motor), Oranye (Pengatur Cas & Kabel), Ungu (Hangat Isi Aki), dan Abu (Penaik Tegangan Baterai 5V).',
-        origin: 'Membantu menemukan dari mana kehilangan energi terbesar berasal agar efisiensi alat bisa ditingkatkan.',
+        title: 'Tab Grafik: Listrik Hilang (5 Pos Estimasi)',
+        desc: 'Memecah khusus 5 pos energi hilang (semuanya estimasi turunan dari kalibrasi 2 INA219 + model tetap UPS 5V): Kuning (Sudut AOI), Merah (Buck XL4015 12%), Oranye (SCC & kabel), Ungu (Cas Aki VRLA 12%), dan Abu (Boost UPS 5V 15%).',
+        origin: 'Estimasi matematis: AOI (PV ÷ cosEff − PV), Buck (12% × 12V), SCC ((V_PV − V_12V) × A_PV + 0.14 W), Cas Aki (12% × surplus), Boost UPS 5V (0.725 W × 15% efisiensi rugi).',
         analogy: 'Seperti mencari titik kebocoran kecil pada pipa air agar aliran yang sampai ke bak lebih maksimal.',
-        formula: 'Total Hilang = Sudut Miring + Penurun Tegangan + Pengatur Cas + Hangat Aki + Baterai 5V.',
-        liveCalc: `Total Hilang (${hLabel}): ${enWasteVal.toFixed(2)} ${enUnit} (~${wastePctOfPv.toFixed(1)}% dari total energi).`,
+        formula: 'Total Hilang = AOI + Buck 12% + SCC + Cas Aki 12% + Boost UPS 5V 15% (semua estimasi).',
+        liveCalc: `Est. Hilang (${hLabel}): ${enWasteVal.toFixed(2)} ${enUnit} (AOI ${enLossAoi.toFixed(2)} + Buck ${enLossBuck.toFixed(2)} + SCC ${enLossScc.toFixed(2)} + Aki ${enLossBatt.toFixed(2)} + UPS ${enLossUps.toFixed(2)}).`,
         range: 'Jika warna Kuning (Sudut Miring) tinggi di siang hari, kalibrasi ulang sensor cahaya atau cek mode pelacakan.'
       },
       en_mode_raw: {
@@ -1901,51 +1906,51 @@
     const cards = [
       {
         key: 'pv_wh',
-        title: '1. Listrik dari Panel — Bedanya W dan Wh',
-        sourceTag: pvOk ? 'Sensor Panel Aktif' : 'Perkiraan Cahaya',
+        title: '1. Listrik dari Panel (Ukur Sensor INA219 #2) — W vs Wh',
+        sourceTag: pvOk ? 'Ukur Sensor · 0x41' : 'Perkiraan Cahaya',
         sourceKind: pvOk ? 'measured' : 'estimated',
         origin: pvOk
-          ? 'Dibaca langsung dari sensor daya di kabel Panel Surya (sama seperti tampilan Watt Meter biru fisik).'
+          ? 'Dibaca langsung dari sensor daya INA219 #2 (0x41) di kabel Panel Surya (sama seperti tampilan Watt Meter biru fisik).'
           : 'Sementara diperkirakan dari terang cahaya matahari di sensor cahaya karena sensor panel belum mengirim angka.',
         analogy: 'Watt (W) itu seperti kecepatan keran air detik ini. Watt-jam (Wh) itu total air yang sudah terkumpul di ember. Kalau panel menghasilkan 3.6 W terus selama 1 jam, terkumpul 3.6 Wh.',
         formula: 'Daya (W) = Volt × Ampere · Total Energi (Wh) = Daya rata-rata (W) × lama waktu (jam).',
         liveCalc: pvOk
-          ? `Saat ini: ${pvBusV.toFixed(2)} V × ${(pvMa / 1000).toFixed(2)} A = ${pvLiveW.toFixed(2)} W · Pada rentang ${hLabel}: ${pvVal.toFixed(2)} ${unit}.`
+          ? `Ukur nyata: ${pvBusV.toFixed(2)} V × ${(pvMa / 1000).toFixed(2)} A = ${pvLiveW.toFixed(2)} W · Pada rentang ${hLabel}: ${pvVal.toFixed(2)} ${unit}.`
           : `Cahaya ${lux.toFixed(0)} lux → perkiraan ${pvLiveW.toFixed(2)} W · Pada rentang ${hLabel}: ${pvVal.toFixed(2)} ${unit}.`,
         normalRange: 'Pilih "Saat Ini" untuk angka Watt yang persis sejalan dengan Watt Meter fisik.'
       },
       {
         key: 'masuk_vs_pakai',
-        title: '2. Masuk vs Pakai (Untung atau Tekor?)',
-        sourceTag: ratioPct >= 125 ? 'Untung' : (ratioPct >= 95 ? 'Pas-pasan' : 'Pakai Aki'),
+        title: '2. Masuk vs Pakai (Ukur Panel ÷ Total Beban + Est. 5V)',
+        sourceTag: ratioPct >= 125 ? 'Surplus (Campur Est. 5V)' : (ratioPct >= 95 ? 'Pas (Campur Est. 5V)' : 'Pakai Aki (Campur Est. 5V)'),
         sourceKind: ratioPct >= 125 ? 'measured' : (ratioPct >= 95 ? 'estimated' : 'offline'),
-        origin: `Membandingkan listrik yang masuk dari Panel Surya melawan seluruh listrik yang dipakai alat pada rentang "${hLabel}".`,
-        analogy: 'Sama seperti uang masuk dibagi uang keluar. Di atas 100% berarti untung (sisanya ditabung ke aki 12V). Di bawah 100% berarti sedang mengambil cadangan dari aki.',
-        formula: 'Persentase = (Listrik dari Panel ÷ Listrik Dipakai Alat) × 100%.',
+        origin: `Membandingkan listrik masuk Panel Surya (INA219 #2) melawan total pemakaian alat: Beban 12V nyata (INA219 #1) ditambah estimasi ESP32 & sensor 5V (model 145 mA @ 5 V) pada rentang "${hLabel}".`,
+        analogy: 'Sama seperti uang masuk dibagi uang keluar. Di atas 100% berarti untung (sisanya ditabung ke aki 12V). Catatan: porsi ESP32 5V memakai estimasi tetap tanpa sensor arus 5V.',
+        formula: 'Masuk vs Pakai (%) = Panel ÷ (Beban 12V Nyata + Est. ESP32 + Est. Sensor 5V) × 100%.',
         liveCalc: `${pvVal.toFixed(2)} ${unit} ÷ ${Math.max(0.01, loadVal).toFixed(2)} ${unit} = ${ratioPct.toFixed(1)}% · Selisih: ${netVal >= 0 ? '+' : ''}${netVal.toFixed(2)} ${unit}.`,
         normalRange: 'Siang cerah yang bagus biasanya di atas 125% supaya aki ikut terisi untuk malam.'
       },
       {
         key: 'total_pakai',
-        title: '3. Listrik Dipakai Alat (Semua Komponen)',
-        sourceTag: busV >= 5 ? 'Sensor Aki + ESP32' : 'Aki 12V Off',
+        title: '3. Listrik Dipakai Alat (Ukur 12V + Estimasi UPS 5V)',
+        sourceTag: busV >= 5 ? 'INA219 #1 + Est. 5V' : 'Aki 12V Off · Est. 5V',
         sourceKind: busV >= 5 ? 'measured' : 'offline',
-        origin: 'Gabungan pemakaian motor penggerak panel (dibaca sensor jalur aki 12V) ditambah listrik untuk otak alat ESP32 & sensor (dari baterai cadangan 5V).',
-        analogy: 'Seperti total tagihan listrik rumah: listrik motor penggerak + listrik otak WiFi (ESP32) + sensor-sensor kecil.',
-        formula: 'Total Dipakai = Motor Servo + Siaga Penurun Tegangan + ESP32/WiFi + Sensor.',
-        liveCalc: `Servo & siaga ${servoVal.toFixed(2)} + ESP32 ${espVal.toFixed(2)} + Sensor ${sensVal.toFixed(2)} = ${loadVal.toFixed(2)} ${unit} (jalur 12V live: ${load12W.toFixed(2)} W).`,
-        normalRange: 'Saat panel diam, pemakaian normal sekitar 1.1 – 1.8 W saja.'
+        origin: 'Jalur 12V motor & penurun tegangan dibaca langsung sensor INA219 #1 (0x40), sedangkan jalur ESP32 & sensor dari UPS 5V (~0.725 W) adalah estimasi model tetap 145 mA @ 5 V (tanpa sensor arus fisik 5V).',
+        analogy: 'Seperti menggabungkan listrik motor yang diukur meteran fisik dengan taksiran tetap konsumsi otak WiFi ESP32.',
+        formula: 'Total Dipakai = (Motor + Siaga 12V dari INA219 #1) + (Est. ESP32 ~0.69 W + Est. Sensor 0.04 W).',
+        liveCalc: `Ukur 12V ${servoVal.toFixed(2)} + Est. ESP32 ${espVal.toFixed(2)} + Est. Sensor ${sensVal.toFixed(2)} = ${loadVal.toFixed(2)} ${unit} (live 12V: ${load12W.toFixed(2)} W).`,
+        normalRange: 'Saat panel diam, total pemakaian normal sekitar 1.1 – 1.8 W.'
       },
       {
         key: 'efisiensi_pakai',
-        title: '4. Efisiensi Pemakaian & Penyimpanan Data',
-        sourceTag: `Efisiensi ${convPct.toFixed(0)}%`,
-        sourceKind: convPct >= 65 ? 'measured' : 'estimated',
-        origin: 'Membandingkan listrik yang benar-benar terpakai (untuk alat + masuk ke aki) melawan listrik yang hilang jadi hangat ringan di alat/kabel dan sudut panel yang agak miring.',
-        analogy: 'Seperti menuang air lewat corong: kalau 80% masuk botol dan 20% menetes di jalan, efisiensinya 80%. Catatan angka per menit disimpan otomatis ke database (Cloud 30 hari / Lokal).',
-        formula: 'Efisiensi (%) = Listrik Berguna ÷ (Listrik Berguna + Listrik Hilang) × 100%.',
-        liveCalc: `Berguna ${usefulVal.toFixed(2)} ${unit}, hilang ${wasteVal.toFixed(2)} ${unit} → Efisiensi ${convPct.toFixed(1)}%.`,
-        normalRange: 'Untuk alat tenaga surya dengan aki, 65% – 85% sudah sangat wajar dan sehat.'
+        title: '4. Energi Hilang (5 Pos) & Efisiensi Pemakaian (Estimasi)',
+        sourceTag: `Estimasi · ${convPct.toFixed(0)}%`,
+        sourceKind: 'estimated',
+        origin: 'Energi Hilang & Efisiensi Pemakaian adalah estimasi turunan dari kalibrasi 2 sensor INA219 (0x41 & 0x40) dan model tetap UPS 5V. Total Hilang menjumlahkan 5 pos: (1) Sudut AOI, (2) Buck XL4015 12%, (3) Susut SCC ((V_PV − V_12V) × A_PV + 0.14 W), (4) Hangat Cas Aki 12%, dan (5) Rugi Boost UPS 5V 15% (~0.128 W).',
+        analogy: 'Seperti menuang air lewat beberapa corong: sebagian berguna (dipakai alat + masuk bersih ke aki 88%), sisanya dianggap hilang jadi sudut miring dan hangat komponen.',
+        formula: 'Efisiensi (%) = Manfaat ÷ (Manfaat + 5 Pos Hilang) × 100% · Total Hilang = AOI + Buck 12% + SCC + Cas Aki 12% + Boost UPS 5V.',
+        liveCalc: `Manfaat ${usefulVal.toFixed(2)} ${unit}, Est. Hilang ${wasteVal.toFixed(2)} ${unit} (AOI ${(isInstMode ? num(inst.lossAoiW, 0) : num(curH.lossAoiWh, 0)).toFixed(2)} + Buck ${(isInstMode ? num(inst.lossBuckW, 0) : num(curH.lossBuckWh, 0)).toFixed(2)} + SCC ${(isInstMode ? num(inst.lossSccW, 0) : num(curH.lossSccWh, 0)).toFixed(2)} + Aki ${(isInstMode ? num(inst.lossBattW, 0) : num(curH.lossBattWh, 0)).toFixed(2)} + UPS ${(isInstMode ? num(inst.lossUpsW, 0) : num(curH.lossUpsWh, 0)).toFixed(2)}) → Est. Efisiensi ${convPct.toFixed(1)}%.`,
+        normalRange: 'Untuk sistem panel surya kecil dengan aki, estimasi efisiensi 65% – 85% adalah wajar dan sehat.'
       }
     ];
 

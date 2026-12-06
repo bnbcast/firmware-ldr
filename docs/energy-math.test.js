@@ -447,6 +447,11 @@ test('buildInaLaymanExplanations includes calculation row tooltips and Tab 2 en_
   assert.match(res.byKey.shunt_calc.liveCalc, /48 mA/);
   assert.match(res.byKey.en_item_esp.title, /Estimasi/);
   assert.match(res.byKey.en_waste_ups.origin, /Estimasi/i);
+  assert.match(res.byKey.car.title, /Estimasi/);
+  assert.match(res.byKey.en_conv.title, /Estimasi/);
+  assert.match(res.byKey.en_conv.liveCalc, /AOI .*Buck .*SCC .*Aki .*UPS/);
+  assert.match(res.byKey.en_waste_ledger.desc, /Estimasi/i);
+  assert.match(res.byKey.en_mode_waste.liveCalc, /AOI .*Buck .*SCC .*Aki .*UPS/);
   const serialized = JSON.stringify(res);
   for (const sym of ['∑', 'Δ', 'η', 'Ω']) {
     assert.ok(!serialized.includes(sym), `Unexpected alien symbol ${sym} in layman explanations`);
@@ -534,6 +539,9 @@ test('buildSimpleEnergyGuide returns 4 plain-language cards without Hal Penting,
   assert.equal(guide.keyFacts, undefined);
   assert.equal(guide.lecturerQa, undefined);
   assert.match(guide.previewBadge, /4 Penjelasan Singkat/);
+  assert.equal(guide.cards[3].sourceKind, 'estimated');
+  assert.match(guide.cards[3].title, /Energi Hilang \(5 Pos\).*Estimasi/);
+  assert.match(guide.cards[3].liveCalc, /AOI .*Buck .*SCC .*Aki .*UPS/);
   const serialized = JSON.stringify(guide);
   for (const sym of ['∑', 'Δ', 'η', 'Ω', 'Tanya-Jawab', 'Hal Penting']) {
     assert.ok(!serialized.includes(sym), `Unexpected forbidden text/symbol ${sym} in simple energy guide`);
