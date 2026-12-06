@@ -1986,23 +1986,6 @@ if (btnServoFree) {
   });
 }
 
-document.querySelectorAll('button[data-nudge]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    if (!isAdmin) { showMacToast('Login Admin terlebih dahulu untuk menggerakkan panel.', 'warn'); return; }
-    const delta = Number(btn.dataset.nudge || 0);
-    const srv = lastRenderedStatus?.servo || {};
-    const sMin = Number(srv.min ?? 15);
-    const sMax = Number(srv.max ?? 165);
-    const curTarget = Number(srv.target ?? srv.deg ?? 90);
-    const nextDeg = Math.max(sMin, Math.min(sMax, Math.round(curTarget + delta)));
-    postServo({ nudge: nextDeg });
-    const modeNow = String(srv.mode || 'AUTO').toUpperCase();
-    document.getElementById('servoTargetTxt').textContent = `${nextDeg}°`;
-    if (!sliderDragging && slider) slider.value = String(nextDeg);
-    showMacToast(`Geser ${delta >= 0 ? '+' : ''}${delta}° → ${nextDeg}° (tetap di mode ${modeNow})`, 'ok');
-  });
-});
-
 const slider = document.getElementById('servoSlider');
 slider.addEventListener('input', () => {
   sliderDragging = true;

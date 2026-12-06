@@ -9,7 +9,7 @@
   <meta property="og:description" content="Single-file ESP32 LDR/RTC firmware + Bahasa Indonesia Web UI (GitHub Pages &amp; localhost:3000)">
   <link rel="icon" type="image/jpeg" href="./favicon.jpg?v=1">
   <link rel="apple-touch-icon" href="./favicon.jpg?v=1">
-  <link rel="stylesheet" href="./styles.css?v=49">
+  <link rel="stylesheet" href="./styles.css?v=50">
   <script type="importmap">
     {
       "imports": {
@@ -270,12 +270,6 @@
 
             <div id="servoFreeRow" class="servo-free-row admin-only">
               <button id="btnServoFreeMode" type="button" class="btn btn-secondary servo-free-btn" aria-pressed="false" title="Aktifkan agar Otomatis, Ikut Jam, Gabungan, &amp; Manual bergerak bebas tanpa jeda hemat aki/parkir malam/batas gelap">Mode Bebas: OFF</button>
-              <div class="nudge-group" role="group" aria-label="Geser sudut cepat di mode aktif">
-                <button type="button" class="btn btn-secondary nudge-btn" data-nudge="-15" title="Geser ke Timur 15° tanpa keluar mode aktif">−15°</button>
-                <button type="button" class="btn btn-secondary nudge-btn" data-nudge="-5" title="Geser ke Timur 5° tanpa keluar mode aktif">−5°</button>
-                <button type="button" class="btn btn-secondary nudge-btn" data-nudge="5" title="Geser ke Barat 5° tanpa keluar mode aktif">+5°</button>
-                <button type="button" class="btn btn-secondary nudge-btn" data-nudge="15" title="Geser ke Barat 15° tanpa keluar mode aktif">+15°</button>
-              </div>
             </div>
 
             <!-- macOS Progressive Disclosure: Advanced Servo Controls, Limits, Trim & Schedule -->
@@ -1558,7 +1552,7 @@
 
   <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"></script>
   <script src="./energy-math.js?v=9"></script>
-  <script src="./app.js?v=52"></script>
+  <script src="./app.js?v=53"></script>
   <script type="module" src="./rig3d.js?v=22"></script>
 </body>
 </html>

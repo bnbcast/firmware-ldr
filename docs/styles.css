@@ -6706,11 +6706,11 @@ button.route-node:focus-visible,
   .ikea-parts-grid { grid-template-columns: repeat(2, 1fr); }
 }
 
-/* Mode Bebas Gerak + Quick Nudge Row inside Servo Card */
+/* Mode Bebas Gerak Row inside Servo Card */
 .servo-free-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 8px;
   flex-wrap: wrap;
   margin-top: 8px;
@@ -6727,17 +6727,6 @@ button.route-node:focus-visible,
   color: #fff;
   border-color: #16a34a;
   box-shadow: 0 2px 8px rgba(22, 163, 74, 0.28);
-}
-.nudge-group {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.nudge-btn {
-  padding: 4px 8px;
-  font-size: 0.74rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
 
 /* Superadmin Remote OTA Modal */
