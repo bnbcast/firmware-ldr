@@ -400,7 +400,10 @@ function computePowerRates(row) {
   const cosEff = Math.max(5, Math.min(100, safeNum(r.cos_eff ?? r.avg_cos, 100)));
   const pvOk = !!(r.pv_ok ?? r.max_pv_ok ?? 0);
 
-  const pvPotentialW = pvW > 0.02 ? (pvW / Math.max(0.25, cosEff / 100)) : 0;
+  const hasLuxField = r.lux !== undefined && r.lux !== null;
+  const rowLux = hasLuxField ? safeNum(r.lux, 0) : null;
+  const hasOutdoorSun = pvW >= 0.50 && (rowLux === null || rowLux >= 500);
+  const pvPotentialW = hasOutdoorSun ? (pvW / Math.max(0.25, cosEff / 100)) : pvW;
   const lossAoiW = Math.max(0, pvPotentialW - pvW);
   const sccDropW = (pvOk && pvV > 1 && loadV > 5 && pvV > loadV)
     ? ((pvV - loadV) * (pvMa / 1000))
@@ -638,19 +641,25 @@ export default {
         const faultsStr = Array.isArray(j.faults) ? j.faults.join(',') : '';
         const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
+        const hasIngestLux = typeof j.light?.lux === 'number' && Number.isFinite(j.light.lux);
+        const ingestLux = hasIngestLux ? Math.max(0, j.light.lux) : 0;
         const pvOk = j.pv?.ok ? 1 : 0;
         const pvSrc = String(j.pv?.src || (pvOk ? 'INA219_0x41' : 'EST_OPTIC')).slice(0, 20);
-        const pvSt = String(j.pv?.st || 'DARK').slice(0, 20);
+        const rawPvSt = String(j.pv?.st || 'DARK').slice(0, 20);
         const pvSan = sanitizeElectricalPower(j.pv?.busV, j.pv?.ma, j.pv?.w ?? j.ina?.sunW, 3500, 60);
         const pvV = pvSan.v;
-        const pvMa = pvSan.ma;
-        const pvW = pvOk ? pvSan.w : clampVal(safeNum(j.pv?.w ?? j.ina?.sunW, 0), 0, 60);
+        const rawPvMa = pvSan.ma;
+        const rawPvW = pvOk ? pvSan.w : clampVal(safeNum(j.pv?.w ?? j.ina?.sunW, 0), 0, 60);
         const pvTWh = Math.max(0, safeNum(j.pv?.tWh ?? j.ina?.sunWh, 0));
         const loadSan = sanitizeElectricalPower(j.ina?.busV, Math.abs(safeNum(j.ina?.ma, 0)), j.ina?.w, 3500, 60);
         const loadV = loadSan.v;
         const loadMa = loadSan.ma;
         const loadW = loadSan.w;
         const loadTWh = Math.max(0, safeNum(j.ina?.tWh, 0));
+        const isIndoorGhostPv = !!pvOk && hasIngestLux && ingestLux < 350 && loadV >= 10.0 && pvV <= (loadV + 0.08) && rawPvMa >= 80;
+        const pvMa = isIndoorGhostPv ? 0 : rawPvMa;
+        const pvW = isIndoorGhostPv ? 0 : rawPvW;
+        const pvSt = isIndoorGhostPv ? 'LOW_LIGHT' : rawPvSt;
         const netWh = safeNum(j.pv?.netWh, pvTWh - loadTWh);
         const battComp = computeCompensatedBatt(loadV, loadMa, !!pvOk, pvV, pvMa, safeNum(j.ina?.effV, 0), j.ina?.soc, String(j.ina?.st || 'OFFLINE'));
 
@@ -939,7 +948,7 @@ export default {
            LIMIT 800`
         ).bind(dev, since30dHr).all(),
         env.DB.prepare(
-          `SELECT ts, pv_w, load_w, cos_eff, pv_ok, pv_v, pv_ma, load_v
+          `SELECT ts, pv_w, load_w, cos_eff, pv_ok, pv_v, pv_ma, load_v, lux
            FROM telemetry_history
            WHERE dev = ? AND ts >= ?
            ORDER BY ts DESC

@@ -740,5 +740,36 @@ test('computeStableBatteryView eliminates Dec 6 SCC-drop cliff jumps, enforces 5
   assert.equal(openPv.sccDropSuspected, false);
 });
 
+test('computeInstantPowerFlows gates AOI loss on outdoor sunlight so indoor efficiency stays high (~75%)', () => {
+  // Indoor low light (lux=26, manual tilt -> cosEff=0%) with 0W PV -> no fake AOI loss, high efficiency
+  const indoorZero = computeInstantPowerFlows({
+    pv: { ok: true, busV: 12.40, ma: 0, w: 0 },
+    ina: { busV: 12.41, ma: 14, w: 0.17, idleMa: 45 },
+    light: { lux: 26 },
+    astro: { eff: 0, el: 36 }
+  });
+  assert.equal(indoorZero.lossAoiW, 0, 'Indoor 0W PV must not compute AOI loss');
+  const indoorEff = (indoorZero.usefulW / (indoorZero.usefulW + indoorZero.wasteW)) * 100;
+  assert.ok(indoorEff >= 70, `Expected indoor Efisiensi Pemakaian >= 70%, got ${indoorEff.toFixed(1)}%`);
+
+  // Indoor low light with small residual PV (0.3W, lux=26) -> still gated off
+  const indoorTiny = computeInstantPowerFlows({
+    pv: { ok: true, busV: 12.40, ma: 24, w: 0.30 },
+    ina: { busV: 12.41, ma: 14, w: 0.17, idleMa: 45 },
+    light: { lux: 26 },
+    astro: { eff: 0, el: 36 }
+  });
+  assert.equal(indoorTiny.lossAoiW, 0, 'Indoor low-lux PV must not incur phantom AOI loss');
+
+  // Real outdoor sun (lux=45000, el=45, pvW=6.0W, cosEff=80%) -> AOI loss = 6/0.8 - 6 = 1.5W
+  const outdoorSun = computeInstantPowerFlows({
+    pv: { ok: true, busV: 16.5, ma: 364, w: 6.0, dropV: 0.5 },
+    ina: { busV: 12.8, ma: 45, w: 0.58, idleMa: 45 },
+    light: { lux: 45000 },
+    astro: { eff: 80, el: 45 }
+  });
+  assert.ok(Math.abs(outdoorSun.lossAoiW - 1.5) < 0.01, `Expected 1.5W outdoor AOI loss, got ${outdoorSun.lossAoiW}`);
+});
+
 
 

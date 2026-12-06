@@ -55,6 +55,7 @@
     const ina = d.ina || {};
     const servo = d.servo || {};
     const astro = d.astro || {};
+    const light = d.light || {};
 
     return {
       pvBusV: clampFinite(pv.busV, 0, 60, 0),
@@ -66,6 +67,12 @@
       upsMa: 145,
       tempC: (typeof d.tempC === 'number' && Number.isFinite(d.tempC))
         ? clampFinite(d.tempC, -10, 110, 0)
+        : null,
+      lux: (typeof light.lux === 'number' && Number.isFinite(light.lux))
+        ? clampFinite(light.lux, 0, 200000, 0)
+        : null,
+      sunEl: (typeof astro.el === 'number' && Number.isFinite(astro.el))
+        ? clampFinite(astro.el, -90, 90, 0)
         : null,
       servoDeg: clampFinite(servo.deg, 0, 180, 90),
       cosEff: clampFinite(astro.eff, 5, 100, 100)
@@ -81,7 +88,10 @@
     const pvW = safe.pvW;
     const load12vW = safe.inaW;
     const cosEff = safe.cosEff;
-    const pvPotentialW = pvW > 0.02 ? (pvW / Math.max(0.25, cosEff / 100)) : 0;
+    const hasOutdoorSun = pvW >= 0.50
+      && (safe.lux === null || safe.lux >= 500)
+      && (safe.sunEl === null || safe.sunEl >= 5);
+    const pvPotentialW = hasOutdoorSun ? (pvW / Math.max(0.25, cosEff / 100)) : pvW;
     const lossAoiW = Math.max(0, pvPotentialW - pvW);
 
     const dropV = clampFinite(pv.dropV, 0, 30, 0);

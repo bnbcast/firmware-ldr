@@ -429,3 +429,38 @@ test('Worker /api/auth/superadmin verifies SUPERADMIN_PASS and logs OTA_AUTH aud
   assert.equal(evRows[0].detail, 'SUPERADMIN_OTA_AUTH_FAILED');
   assert.equal(evRows[1].detail, 'SUPERADMIN_OTA_AUTH_OK');
 });
+
+test('Worker /api/ingest zeroes indoor below-battery ghost PV spikes and keeps indoor /api/energy efficiency high', async () => {
+  const db = createMockD1();
+  const env = makeEnv(db);
+
+  const res = await worker.fetch(new Request('https://example.workers.dev/api/ingest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Ingest-Key': 'test-ingest-key' },
+    body: JSON.stringify({
+      mqtt: { dev: 'rig1' },
+      l1: { raw: 4050, mv: 3250, pct: 1 },
+      l2: { raw: 4055, mv: 3255, pct: 1 },
+      srv: { deg: 15, mode: 'MANUAL', moves: 0 },
+      dec: 'MANUAL',
+      light: { lux: 26, wm2: 0.2 },
+      astro: { el: 36, az: 260, aoi: 88, eff: 0, clrWm2: 500 },
+      ina: { busV: 12.42, ma: 14, w: 0.17, soc: 72, st: 'STANDBY' },
+      pv: { ok: true, src: 'INA219_0x41', st: 'PRODUCING', busV: 12.40, ma: 252, w: 3.13 }
+    })
+  }), env);
+  assert.equal(res.status, 200);
+
+  const hist = await (await worker.fetch(new Request('https://example.workers.dev/api/history?dev=rig1&range=24h'), env)).json();
+  assert.equal(hist.total, 1);
+  assert.equal(hist.points[0].pvMa, 0, 'Indoor ghost PV current must be zeroed on ingest');
+  assert.equal(hist.points[0].pvW, 0, 'Indoor ghost PV power must be zeroed on ingest');
+  assert.equal(db._tables.get('telemetry_history').rows[0].pv_st, 'LOW_LIGHT');
+
+  const energy = await (await worker.fetch(new Request('https://example.workers.dev/api/energy?dev=rig1&horizon=1h'), env)).json();
+  assert.equal(energy.ok, true);
+  assert.equal(energy.instant.pvW, 0);
+  assert.equal(energy.instant.lossAoiW, 0, 'Indoor /api/energy must not report phantom AOI loss');
+  const effPct = (energy.instant.usefulW / (energy.instant.usefulW + energy.instant.wasteW)) * 100;
+  assert.ok(effPct >= 70, `Expected indoor /api/energy efficiency >= 70%, got ${effPct.toFixed(1)}%`);
+});

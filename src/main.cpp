@@ -1,5 +1,5 @@
 // ============================================================================
-// ESP32 Solar-Tracker Sensor & Servo MG996R Rig — Single-File Firmware v0.8.5-ota-pvfix
+// ESP32 Solar-Tracker Sensor & Servo MG996R Rig — Single-File Firmware v0.8.6-ota-pvclean
 // Features: LDR1(Timur)/LDR2(Barat) + DS1307 RTC + Dual INA219 (0x40 Load / 0x41 PV on shared I2C)
 //           + Dual XL4015 (#1 ~6.5V Servo, #2 ~17.0V PV Clamp)
 //           + MG996R Soft-Start/Slew + Brownout Safe-Lock + Captive Portal WiFi + MQTT TLS + NOAA Astro
@@ -69,7 +69,7 @@
 // 1. Hardware Pins & Configuration Constants
 // ============================================================================
 namespace Config {
-constexpr const char* FIRMWARE_VERSION = "0.8.5-ota-pvfix";
+constexpr const char* FIRMWARE_VERSION = "0.8.6-ota-pvclean";
 constexpr const char* PROJECT_NAME     = "Solar Tracker ESP32 + Optical & Solar Physics";
 constexpr const char* DEFAULT_OTA_URL  = "https://bnbcast.github.io/firmware-ldr/firmware.bin";
 
@@ -782,6 +782,7 @@ static uint32_t gLastSagLogMs = 0;
 static float    gIdleNoiseEma = 0.0f;
 static int16_t  gEmiDeltaSd = 0;
 static uint32_t gLastEmiLogMs = 0;
+static uint32_t gLastEmiSpikeMs = 0;
 static uint32_t gLoopMaxMs = 0;
 static uint32_t gLoopPeakMs = 0;
 static uint32_t gHoldSec = 0, gTrackSec = 0, gSatSec = 0;
@@ -948,6 +949,7 @@ struct Ina219Monitor {
         if (!writeReg16(0x00, 0x3E67)) { present = false; battState = "OFFLINE"; return false; }
         // Cal = 4096 (0x1000) for R100 (0.1 ohm): Current_LSB = 0.1 mA, Power_LSB = 2 mW
         if (!writeReg16(0x05, 0x1000)) { present = false; battState = "OFFLINE"; return false; }
+        delay(15); // Wait for first 16-sample avg (8.51ms) conversion to settle
         present = true;
         i2cErrStreak = 0;
         lastSampleMs = millis();
@@ -1305,12 +1307,25 @@ struct PvIna219Monitor {
     uint32_t lastProbeMs  = 0;
     uint32_t lastWarnMs   = 0;
     uint32_t lastCalRetryMs = 0;
+    uint32_t lastGlitchLogMs = 0;
+    uint32_t suppressedGlitches = 0;
     float    lastCleanMa  = 0.0f;
+    float    medBuf[3]    = {0.0f, 0.0f, 0.0f};
+    uint8_t  medIdx       = 0;
+    uint8_t  medCount     = 0;
+    uint8_t  overCurrStreak = 0;
     uint16_t glitchCount  = 0;
     uint8_t  i2cErrStreak = 0;
     TwoWire* bus          = &Wire;                      // Shared I2C-1 (GPIO21 SDA / GPIO22 SCL, 0x41 A0 bridged) primary matching 3D IRL rig; Wire1 fallback
     uint8_t  i2cAddr      = Config::I2C_ADDR_INA219_PV; // Auto-detects 0x41 on Wire (or 0x40/0x41 on Wire1)
     const char* pvState   = "OFFLINE"; // PRODUCING | OPEN_CIRCUIT | LOW_LIGHT | NIGHT_CUTOFF | OFFLINE
+
+    static float median3(float a, float b, float c) {
+        if (a > b) { float t = a; a = b; b = t; }
+        if (b > c) { float t = b; b = c; c = t; }
+        if (a > b) { float t = a; a = b; b = t; }
+        return b;
+    }
 
     const char* busName() const {
         return (bus == &Wire1) ? "Wire1(25/26)" : "Wire(21/22)";
@@ -1346,10 +1361,17 @@ struct PvIna219Monitor {
         if (!writeReg16(0x00, 0x3E67)) { present = false; pvState = "OFFLINE"; return false; }
         // Cal = 4096 (0x1000) for R100 (0.1 ohm)
         if (!writeReg16(0x05, 0x1000)) { present = false; pvState = "OFFLINE"; return false; }
+        delay(15); // Wait for first 16-sample avg (8.51ms) conversion to settle
         present = true;
         i2cErrStreak = 0;
         glitchCount = 0;
+        suppressedGlitches = 0;
+        lastGlitchLogMs = 0;
         lastCleanMa = 0.0f;
+        medBuf[0] = medBuf[1] = medBuf[2] = 0.0f;
+        medIdx = 0;
+        medCount = 0;
+        overCurrStreak = 0;
         lastSampleMs = millis();
         lastCalRetryMs = lastSampleMs;
         pvState = "LOW_LIGHT";
@@ -1384,6 +1406,12 @@ struct PvIna219Monitor {
         minBusV  = busV;
         maxBusV  = busV;
         sampleCount = 0;
+        medBuf[0] = medBuf[1] = medBuf[2] = 0.0f;
+        medIdx = 0;
+        medCount = 0;
+        overCurrStreak = 0;
+        suppressedGlitches = 0;
+        lastCleanMa = 0.0f;
     }
 
     void sample(uint8_t rtcDay, bool rtcValid, float refLoadBusV = 0.0f, uint32_t maxLux = 99999UL) {
@@ -1416,6 +1444,7 @@ struct PvIna219Monitor {
             return;
         }
         i2cErrStreak = 0;
+        bool rawOvf = (rawBus & 0x0001) != 0;
         float busVPreview = static_cast<float>(rawBus >> 3) * 0.004f;
         int16_t rawShuntSigned = static_cast<int16_t>(rawShunt);
         float rawShuntMvCand = static_cast<float>(rawShuntSigned) * 0.01f;
@@ -1424,24 +1453,20 @@ struct PvIna219Monitor {
         uint16_t dist4096 = (rem4096 <= 2048U) ? rem4096 : static_cast<uint16_t>(4096U - rem4096);
         bool near4096Step = (abs(rawShuntSigned) >= 3500) && (dist4096 <= 80U);
         bool isQuantGlitch = near4096Step && !(lastCleanMa >= 300.0f && fabsf(candMa - lastCleanMa) <= 80.0f);
-        bool isDarkReverseGhost = (refLoadBusV >= 10.0f && busVPreview <= (refLoadBusV + 0.05f) && maxLux < 50UL && candMa >= 150.0f);
-        bool isGlitchSample = isQuantGlitch || isDarkReverseGhost;
+        bool isFullScaleSpike = (abs(rawShuntSigned) >= 31500 || rawOvf) && (lastCleanMa < 2000.0f);
+        bool isDarkReverseGhost = (refLoadBusV >= 10.0f && busVPreview <= (refLoadBusV + 0.08f) && maxLux < 350UL && candMa >= 80.0f);
+        bool isGlitchSample = isQuantGlitch || isFullScaleSpike || isDarkReverseGhost;
         if (isGlitchSample) {
             ++glitchCount;
-            if (glitchCount >= 5 && (now - lastCalRetryMs) >= 10000UL) {
-                (void)writeReg16(0x00, 0x8000);
-                delay(2);
-                (void)writeReg16(0x00, 0x3E67);
-                (void)writeReg16(0x05, 0x1000);
-                lastCalRetryMs = now;
-                glitchCount = 0;
-                logf(LogLevel::WARN, "PWR", "INA219 #2 PV shunt 0x%04X glitch diabaikan (dist=%u, lux=%lu)",
-                     static_cast<unsigned>(rawShunt), static_cast<unsigned>(dist4096), static_cast<unsigned long>(maxLux));
+            ++suppressedGlitches;
+            if (suppressedGlitches >= 5 && (lastGlitchLogMs == 0 || (now - lastGlitchLogMs) >= 300000UL)) {
+                lastGlitchLogMs = now;
+                logf(LogLevel::INFO, "PWR", "INA219 #2 PV filter: %lu glitch shunt disaring (terakhir 0x%04X, lux=%lu)",
+                     static_cast<unsigned long>(suppressedGlitches), static_cast<unsigned>(rawShunt), static_cast<unsigned long>(maxLux));
             }
         } else {
             glitchCount = 0;
             if (readReg16(0x04, &rawCurr) && rawCurr == 0 && abs(rawShuntSigned) >= 30 && (now - lastCalRetryMs) >= 5000UL) {
-                (void)writeReg16(0x00, 0x3E67);
                 (void)writeReg16(0x05, 0x1000);
                 lastCalRetryMs = now;
             }
@@ -1462,7 +1487,7 @@ struct PvIna219Monitor {
             }
         }
 
-        ovf     = (rawBus & 0x0001) != 0;
+        ovf     = isGlitchSample ? false : rawOvf;
         busV    = busVPreview;
         shuntMv = isGlitchSample ? 0.0f : rawShuntMvCand;
         if (!isfinite(busV) || busV < 0.0f) busV = 0.0f;
@@ -1479,14 +1504,30 @@ struct PvIna219Monitor {
             dispBusV  = 0.0f;
             dispMa    = 0.0f;
             dispW     = 0.0f;
+            medBuf[0] = medBuf[1] = medBuf[2] = 0.0f;
+            medIdx    = 0;
+            medCount  = 0;
+            overCurrStreak = 0;
+            lastCleanMa = 0.0f;
             ovf       = false;
             pvState   = "NIGHT_CUTOFF";
         } else {
-            // Absolute magnitude tolerates either wiring polarity on PV+ shunt
-            currentMa = fabsf(shuntMv * 10.0f);
-            if (!isfinite(currentMa) || currentMa < 1.5f) currentMa = 0.0f;
-            if (currentMa > 5000.0f) currentMa = 5000.0f;
+            // Absolute magnitude tolerates either wiring polarity on PV+ shunt; 3-sample median kills 1-tick spikes
+            float rawCurrentMa = fabsf(shuntMv * 10.0f);
+            if (!isfinite(rawCurrentMa) || rawCurrentMa < 1.5f) rawCurrentMa = 0.0f;
+            if (rawCurrentMa > 5000.0f) rawCurrentMa = 5000.0f;
+            medBuf[medIdx] = rawCurrentMa;
+            medIdx = static_cast<uint8_t>((medIdx + 1U) % 3U);
+            if (medCount < 3) ++medCount;
+            currentMa = (medCount >= 3) ? median3(medBuf[0], medBuf[1], medBuf[2]) : rawCurrentMa;
             if (!isGlitchSample) lastCleanMa = currentMa;
+            if (isGlitchSample && lastCleanMa < 15.0f) {
+                medBuf[0] = medBuf[1] = medBuf[2] = 0.0f;
+                currentMa = 0.0f;
+                avgMa     = 0.0f;
+                dispMa    = 0.0f;
+                dispW     = 0.0f;
+            }
             powerW = busV * currentMa / 1000.0f;
             if (!isfinite(powerW) || powerW < 0.0f) powerW = 0.0f;
             if (minBusV < 1.0f || busV < minBusV) minBusV = busV;
@@ -1524,8 +1565,13 @@ struct PvIna219Monitor {
             if (isfinite(dWh)  && dWh  >= 0.0f) { totalWh  += dWh;  todayWh  += dWh; }
         }
 
-        overVolt    = (busV > 24.5f);
-        overCurrent = (currentMa > 3100.0f);
+        overVolt = (busV > 24.5f);
+        if (!isGlitchSample && currentMa > 3100.0f) {
+            if (overCurrStreak < 10) ++overCurrStreak;
+        } else {
+            overCurrStreak = 0;
+        }
+        overCurrent = (overCurrStreak >= 3);
         if ((overVolt || overCurrent) && (now - lastWarnMs) >= 10000UL) {
             lastWarnMs = now;
             if (overVolt) logf(LogLevel::ERROR, "PWR", "INA219 PV OVERVOLTAGE! %.2f V mendekati batas 26V — turunkan trimpot XL4015 #2 ke ~%.1fV!", busV, gXl2OutV);
@@ -4332,12 +4378,16 @@ static void updateFastDiagnostics(uint32_t now) {
         }
     }
 
-    // 2. Servo EMI-to-LDR Noise Detector
+    // 2. Servo EMI-to-LDR Noise Detector (auto-clears after 60s calm when servo is idle)
     float curSd = (gLdr1.sd > gLdr2.sd) ? gLdr1.sd : gLdr2.sd;
     if (!gServo.isMoving() && !gServo.pwmActive) {
         gIdleNoiseEma = (gIdleNoiseEma == 0.0f) ? curSd : (gIdleNoiseEma * 0.9f + curSd * 0.1f);
+        if (gEmiDeltaSd >= 35 && (now - gLastEmiSpikeMs) >= 60000UL) {
+            gEmiDeltaSd = 0;
+        }
     } else {
         int16_t diff = static_cast<int16_t>(curSd - gIdleNoiseEma);
+        if (diff >= 35) gLastEmiSpikeMs = now;
         if (diff > gEmiDeltaSd) gEmiDeltaSd = diff;
         if (diff >= 35 && (now - gLastEmiLogMs) >= 8000UL) {
             gLastEmiLogMs = now;
@@ -4379,6 +4429,9 @@ static void updateNtpSync() {
 }
 
 static void update1HzDiagnostics() {
+    if (gBrownoutDetected && millis() >= 120000UL && gLastSagMv < 40) {
+        gBrownoutDetected = false;
+    }
     updateNtpSync();
     TrackingDecision dec = evaluateDelta(gLdr1.pct, gLdr2.pct);
     bool bothSat = (gLdr1.health == SensorHealth::SATURATED_HIGH && gLdr2.health == SensorHealth::SATURATED_HIGH) ||
