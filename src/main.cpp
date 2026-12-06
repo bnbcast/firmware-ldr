@@ -1,5 +1,5 @@
 // ============================================================================
-// ESP32 Solar-Tracker Sensor & Servo MG996R Rig — Single-File Firmware v0.8.1-ota-stable
+// ESP32 Solar-Tracker Sensor & Servo MG996R Rig — Single-File Firmware v0.8.2-ota-free
 // Features: LDR1(Timur)/LDR2(Barat) + DS1307 RTC + Dual INA219 (0x40 Load / 0x41 PV on shared I2C)
 //           + Dual XL4015 (#1 ~6.5V Servo, #2 ~17.0V PV Clamp) + UPS 5V ADC (GPIO32/33)
 //           + UPS Charge/Discharge Daily Telemetry (mAh/Wh/chgMin/lastChg/useW/chgW)
@@ -71,7 +71,7 @@
 // 1. Hardware Pins & Configuration Constants
 // ============================================================================
 namespace Config {
-constexpr const char* FIRMWARE_VERSION = "0.8.1-ota-stable";
+constexpr const char* FIRMWARE_VERSION = "0.8.2-ota-free";
 constexpr const char* PROJECT_NAME     = "Solar Tracker ESP32 + Optical & Solar Physics";
 constexpr const char* DEFAULT_OTA_URL  = "https://bnbcast.github.io/firmware-ldr/firmware.bin";
 
@@ -834,6 +834,8 @@ static float    gGeoLat         = -6.20f;   // Default Jakarta / Indonesia (S = 
 static float    gGeoLon         = 106.82f;  // Default Jakarta (E = positive)
 static float    gGeoTz          = 7.0f;     // Default WIB (UTC+7)
 static int      gCosineStepDeg  = 4;        // Lambert cos(4 deg)=99.76% -> saves ~75% servo power
+static bool     gServoFreeMode  = false;    // Mode Bebas: bypass BATT_SAVE_PARK, Night-Park & deadband pauses
+static int      gModeTrimOffsetDeg = 0;     // User offset (+-90 deg) when nudging inside CLOCK/HYBRID modes
 
 // Dual XL4015 calibrated output voltages (saved in NVS, editable via `buck <xl1V> [xl2V]`)
 // XL4015 #1 (Servo Buck): ~12.6V aki -> ~6.5V (+-0.3V) untuk MG996R
@@ -990,7 +992,8 @@ struct Ina219Monitor {
     void sample(bool servoMoving, bool pwmActive, uint32_t moveCount,
                 uint8_t rtcDay, bool rtcValid, bool sunDetected,
                 uint32_t maxLux, float cosEffPct,
-                bool pvPresent = false, float pvBusV = 0.0f, float pvMa = 0.0f) {
+                bool pvPresent = false, float pvBusV = 0.0f, float pvMa = 0.0f,
+                bool disableBattSave = false) {
         uint32_t now = millis();
         if (!present) {
             // Auto-recover INA219 Load (0x40) every 5s after transient EMI/disconnect
@@ -1234,16 +1237,16 @@ struct Ina219Monitor {
             stallStartMs = 0;
         }
 
-        // Low-Battery Auto-Park & Power-Save Guard (uses compensated effBattV, ignores while PV charging or override window)
-        bool overrideActive = (battSaveOverrideUntilMs != 0 && static_cast<int32_t>(now - battSaveOverrideUntilMs) < 0);
-        if (railOn && effBattV >= 5.0f && effBattV < 11.60f && !pvMeasuredCharging && !overrideActive) {
+        // Low-Battery Auto-Park & Power-Save Guard (bypassed immediately in Mode Bebas or PV charging/override)
+        bool overrideActive = disableBattSave || (battSaveOverrideUntilMs != 0 && static_cast<int32_t>(now - battSaveOverrideUntilMs) < 0);
+        if (!disableBattSave && railOn && effBattV >= 5.0f && effBattV < 11.60f && !pvMeasuredCharging && !overrideActive) {
             if (battLowStartMs == 0) battLowStartMs = now;
             else if ((now - battLowStartMs) >= 30000UL && !battSaveMode) {
                 battSaveMode = true;
             }
         } else {
             battLowStartMs = 0;
-            if (battSaveMode && (effBattV >= 12.05f || pvMeasuredCharging || overrideActive)) {
+            if (battSaveMode && (disableBattSave || effBattV >= 12.05f || pvMeasuredCharging || overrideActive)) {
                 battSaveMode = false;
             }
         }
@@ -2149,6 +2152,7 @@ static void loadCalAndCounters() {
         if (savedMode == static_cast<uint8_t>(ServoMode::CLOCK)) gServo.mode = ServoMode::CLOCK;
         else if (savedMode == static_cast<uint8_t>(ServoMode::HYBRID)) gServo.mode = ServoMode::HYBRID;
         else gServo.mode = ServoMode::AUTO;
+        gServoFreeMode = gPrefs.getBool("srv_free", false);
         gBootCount     = gPrefs.getUInt("boot_cnt", 0) + 1;
         gBrownoutTotal = gPrefs.getUInt("bo_cnt", 0) + (gBrownoutDetected ? 1 : 0);
         bool isWdt = (gResetReason == ESP_RST_INT_WDT || gResetReason == ESP_RST_TASK_WDT || gResetReason == ESP_RST_WDT);
@@ -2212,6 +2216,7 @@ static void saveCal() {
         if (gServo.mode != ServoMode::MANUAL) {
             gPrefs.putUChar("srv_mode", static_cast<uint8_t>(gServo.mode));
         }
+        gPrefs.putBool("srv_free", gServoFreeMode);
         gPrefs.end();
     }
 }
@@ -2221,6 +2226,7 @@ static void saveServoModeOnly() {
         if (gServo.mode != ServoMode::MANUAL) {
             gPrefs.putUChar("srv_mode", static_cast<uint8_t>(gServo.mode));
         }
+        gPrefs.putBool("srv_free", gServoFreeMode);
         gPrefs.putInt("srv_last", gServo.currentDeg);
         gPrefs.end();
     }
@@ -3292,6 +3298,12 @@ static TrackingDecision evaluateSmartDecision(bool* outHighSensUsed = nullptr) {
 }
 
 static void updateNightPark(uint32_t now) {
+    if (gServoFreeMode) {
+        gNightParked = false;
+        gDarkSinceMs = 0;
+        gParkDarkSec = 0;
+        return;
+    }
     if (gSetupMode || gServo.safeLock || gIna.battSaveMode) return;
     bool isEveningRtc = (gRtcPresent && gRtcPlausible && (gRtcH >= 18 || gRtcH < 5));
     uint32_t parkMs = isEveningRtc ? Config::NIGHT_PARK_EVE_MS : Config::NIGHT_PARK_DARK_MS;
@@ -3500,7 +3512,7 @@ static void updateClockAndHybrid(uint32_t now) {
     float stabConf = 1.0f / (1.0f + (maxSd / 30.0f));
     gFusionWeight = (gClockDay && gSunDiag.sunDetected) ? (luxConf * stabConf) : 0.0f;
 
-    if (gSetupMode || gServo.safeLock || gIna.battSaveMode) return;
+    if (gSetupMode || gServo.safeLock || (!gServoFreeMode && gIna.battSaveMode)) return;
     if (gServo.mode != ServoMode::CLOCK && gServo.mode != ServoMode::HYBRID) return;
 
     if (!gRtcPresent || !gRtcPlausible) {
@@ -3512,28 +3524,33 @@ static void updateClockAndHybrid(uint32_t now) {
     }
     gClockRtcWarned = false;
 
+    int effClockDeg = gClockDeg + gModeTrimOffsetDeg;
+    if (effClockDeg < gServo.minDeg) effClockDeg = gServo.minDeg;
+    if (effClockDeg > gServo.maxDeg) effClockDeg = gServo.maxDeg;
+
     if (gServo.mode == ServoMode::CLOCK) {
         gHybridBiasF = 0.0f;
         gHybridBiasDeg = 0;
-        gNightParked = !gClockDay;
-        // Lambert Cosine-Law energy-optimal deadband: only wake servo when error >= gCosineStepDeg (or day/night change / force sync)
+        gNightParked = gServoFreeMode ? false : !gClockDay;
+        // Lambert Cosine-Law energy-optimal deadband (bypassed to 1 deg in Mode Bebas)
+        int effStep = gServoFreeMode ? 1 : gCosineStepDeg;
         bool dayChanged = (gClockDay != prevDay);
-        int deltaTarget = abs(gClockDeg - gServo.targetDeg);
-        if (gClockForceSync || dayChanged || deltaTarget >= gCosineStepDeg) {
+        int deltaTarget = abs(effClockDeg - gServo.targetDeg);
+        if (gClockForceSync || dayChanged || deltaTarget >= effStep) {
             gClockForceSync = false;
-            if (gServo.targetDeg != gClockDeg) {
-                gServo.setTargetDeg(gClockDeg);
+            if (gServo.targetDeg != effClockDeg) {
+                gServo.setTargetDeg(effClockDeg);
             }
         }
         return;
     }
 
     // HYBRID mode: Complementary Confidence-Weighted Fusion + PD Damped Log-Ratio Control
-    if (!gClockDay) {
+    if (!gClockDay && !gServoFreeMode) {
         gHybridBiasF = 0.0f;
         gHybridBiasDeg = 0;
         gNightParked = true;
-        if (gServo.targetDeg != gClockDeg) gServo.setTargetDeg(gClockDeg);
+        if (gServo.targetDeg != effClockDeg) gServo.setTargetDeg(effClockDeg);
         return;
     }
 
@@ -3549,9 +3566,12 @@ static void updateClockAndHybrid(uint32_t now) {
     gPrevLogErr = gLdrLogErr;
 
     bool ldrOk = (gLdr1.health != SensorHealth::CHECK_WIRING) && (gLdr2.health != SensorHealth::CHECK_WIRING);
-    if (ldrOk && gFusionWeight >= 0.15f && gHybridMaxBias > 0) {
-        // PD controller on Weber-Fechner log-ratio error (deadband |e| < 0.12 -> ~12% brightness ratio)
-        float eNorm = (fabsf(gLdrLogErr) > 0.12f) ? (gLdrLogErr / 2.0f) : 0.0f;
+    float hybConf = gServoFreeMode ? fmaxf(0.50f, gFusionWeight) : gFusionWeight;
+    int effMaxBias = gServoFreeMode ? max(gHybridMaxBias, 35) : gHybridMaxBias;
+    float logDeadband = gServoFreeMode ? 0.05f : 0.12f;
+    if (ldrOk && hybConf >= 0.15f && effMaxBias > 0) {
+        // PD controller on Weber-Fechner log-ratio error
+        float eNorm = (fabsf(gLdrLogErr) > logDeadband) ? (gLdrLogErr / 2.0f) : 0.0f;
         if (eNorm != 0.0f) {
             constexpr float KP = 3.2f;
             constexpr float KD = 0.65f;
@@ -3560,7 +3580,7 @@ static void updateClockAndHybrid(uint32_t now) {
             if (u >  3.0f) u =  3.0f;
             if (u < -3.0f) u = -3.0f;
             gHybridBiasF += u * dt * 2.0f;
-            float maxB = static_cast<float>(gHybridMaxBias);
+            float maxB = static_cast<float>(effMaxBias);
             if (gHybridBiasF >  maxB) gHybridBiasF =  maxB;
             if (gHybridBiasF < -maxB) gHybridBiasF = -maxB;
             gLastClockDecayMs = now;
@@ -3572,14 +3592,15 @@ static void updateClockAndHybrid(uint32_t now) {
         if (fabsf(gHybridBiasF) < 0.3f) gHybridBiasF = 0.0f;
     }
 
-    // Confidence-weighted fusion: target = astro + w * bias
-    gHybridBiasDeg = static_cast<int>(roundf(gFusionWeight * gHybridBiasF));
-    int target = gClockDeg + gHybridBiasDeg;
+    // Confidence-weighted fusion: target = astro + offset + w * bias
+    gHybridBiasDeg = static_cast<int>(roundf(hybConf * gHybridBiasF));
+    int target = effClockDeg + gHybridBiasDeg;
     if (target < gServo.minDeg) target = gServo.minDeg;
     if (target > gServo.maxDeg) target = gServo.maxDeg;
 
+    int effHybStep = gServoFreeMode ? 1 : 2;
     int deltaTarget = abs(target - gServo.targetDeg);
-    if (gClockForceSync || deltaTarget >= 2) {
+    if (gClockForceSync || deltaTarget >= effHybStep) {
         gClockForceSync = false;
         if (gServo.targetDeg != target) gServo.setTargetDeg(target);
     }
@@ -3701,6 +3722,7 @@ static void publishStructuredTelemetry() {
     js["lim"]    = gServo.atLimit;
     js["lock"]   = gServo.safeLock;
     js["soft"]   = gServo.inSoftStart();
+    js["free"]   = gServoFreeMode;
 
     JsonObject jsun = doc["sun"].to<JsonObject>();
     jsun["ok"]  = gSunDiag.sunDetected;
@@ -4079,19 +4101,19 @@ static void handleSerialCommand(char* line) {
             gIna.stallStartMs = 0;
             logf(LogLevel::INFO, "SRVO", "MG996R Safe-Lock otomatis dibuka oleh perintah '%s'", arg);
         }
-        if (strcmp(arg, "manual") == 0) { gNightParked = false; gServo.setMode(ServoMode::MANUAL); }
+        if (strcmp(arg, "manual") == 0) { gNightParked = false; gModeTrimOffsetDeg = 0; gServo.setMode(ServoMode::MANUAL); }
         else if (strcmp(arg, "auto") == 0) {
             gIna.battSaveMode = false; gIna.battLowStartMs = 0; gIna.battSaveOverrideUntilMs = millis() + 300000UL;
-            gNightParked = false; gDarkSinceMs = 0; gHybridBiasF = 0.0f; gHybridBiasDeg = 0; gLastTrackDir = 0;
+            gNightParked = false; gDarkSinceMs = 0; gHybridBiasF = 0.0f; gHybridBiasDeg = 0; gLastTrackDir = 0; gModeTrimOffsetDeg = 0;
             gServo.setMode(ServoMode::AUTO); saveServoModeOnly();
             SunDiag sd = evaluateSunTracking(false);
             bool valid = (gLdr1.health != SensorHealth::CHECK_WIRING) &&
-                         (gLdr2.health != SensorHealth::CHECK_WIRING) && sd.sunDetected;
+                         (gLdr2.health != SensorHealth::CHECK_WIRING) && (sd.sunDetected || gServoFreeMode);
             gServo.applyTracking(sd.decision, gLdr1.pct - gLdr2.pct, valid);
         }
         else if (strcmp(arg, "clock") == 0) {
             gIna.battSaveMode = false; gIna.battLowStartMs = 0; gIna.battSaveOverrideUntilMs = millis() + 300000UL;
-            gNightParked = false; gHybridBiasF = 0.0f; gHybridBiasDeg = 0; gClockRtcWarned = false; gClockForceSync = true;
+            gNightParked = false; gHybridBiasF = 0.0f; gHybridBiasDeg = 0; gModeTrimOffsetDeg = 0; gClockRtcWarned = false; gClockForceSync = true;
             gServo.setMode(ServoMode::CLOCK);
             saveServoModeOnly();
             updateClockAndHybrid(millis());
@@ -4100,12 +4122,44 @@ static void handleSerialCommand(char* line) {
         }
         else if (strcmp(arg, "hybrid") == 0) {
             gIna.battSaveMode = false; gIna.battLowStartMs = 0; gIna.battSaveOverrideUntilMs = millis() + 300000UL;
-            gNightParked = false; gHybridBiasF = 0.0f; gHybridBiasDeg = 0; gClockRtcWarned = false; gClockForceSync = true;
+            gNightParked = false; gHybridBiasF = 0.0f; gHybridBiasDeg = 0; gModeTrimOffsetDeg = 0; gClockRtcWarned = false; gClockForceSync = true;
             gServo.setMode(ServoMode::HYBRID);
             saveServoModeOnly();
             updateClockAndHybrid(millis());
             logf(LogLevel::INFO, "CLK", "Mode HYBRID (Astro + PD Log-LDR +-%d deg) aktif: base %d deg",
                  gHybridMaxBias, gClockDeg);
+        }
+        else if (strcmp(arg, "free on") == 0 || strcmp(arg, "free off") == 0 || strcmp(arg, "free") == 0) {
+            if (strcmp(arg, "free on") == 0) gServoFreeMode = true;
+            else if (strcmp(arg, "free off") == 0) gServoFreeMode = false;
+            else gServoFreeMode = !gServoFreeMode;
+            gIna.battSaveMode = false; gIna.battLowStartMs = 0; gNightParked = false; gDarkSinceMs = 0;
+            if (!gServoFreeMode) gModeTrimOffsetDeg = 0;
+            gClockForceSync = true;
+            saveServoModeOnly();
+            updateClockAndHybrid(millis());
+            if (gServo.mode == ServoMode::AUTO) {
+                SunDiag sd = evaluateSunTracking(false);
+                bool valid = (gLdr1.health != SensorHealth::CHECK_WIRING) &&
+                             (gLdr2.health != SensorHealth::CHECK_WIRING) && (sd.sunDetected || gServoFreeMode);
+                gServo.applyTracking(sd.decision, gLdr1.pct - gLdr2.pct, valid);
+            }
+            logf(LogLevel::INFO, "SRVO", "Mode Bebas Gerak: %s (mode=%s)", gServoFreeMode ? "AKTIF (tanpa jeda/batasan)" : "NONAKTIF (normal)", servoModeToString(gServo.mode));
+        }
+        else if (strncmp(arg, "nudge ", 6) == 0) {
+            int deg = atoi(arg + 6);
+            if (deg < gServo.minDeg) deg = gServo.minDeg;
+            if (deg > gServo.maxDeg) deg = gServo.maxDeg;
+            gNightParked = false; gIna.battSaveMode = false; gIna.battLowStartMs = 0;
+            gIna.battSaveOverrideUntilMs = millis() + 300000UL;
+            if (gServo.mode == ServoMode::CLOCK || gServo.mode == ServoMode::HYBRID) {
+                gModeTrimOffsetDeg = deg - gClockDeg;
+                if (gModeTrimOffsetDeg < -90) gModeTrimOffsetDeg = -90;
+                if (gModeTrimOffsetDeg >  90) gModeTrimOffsetDeg =  90;
+            }
+            gServo.setTargetDeg(deg);
+            logf(LogLevel::INFO, "SRVO", "Geser bebas di mode %s -> target %d deg (offset=%+d deg)",
+                 servoModeToString(gServo.mode), deg, gModeTrimOffsetDeg);
         }
         else if (strcmp(arg, "park") == 0) {
             gNightParked = true;
@@ -4315,48 +4369,117 @@ static void handleSerialCommand(char* line) {
             while (*custom == ' ') ++custom;
             if (*custom != '\0') url = custom;
         }
+        auto emitOtaEvt = [](const char* stage, int pct, const char* txt, uint32_t cur = 0, uint32_t tot = 0) {
+            char safeTxt[68];
+            size_t j = 0;
+            for (size_t i = 0; txt && txt[i] && j + 1 < sizeof(safeTxt); ++i) {
+                char c = txt[i];
+                safeTxt[j++] = (c == '"' || c == '\\' || c < 32) ? ' ' : c;
+            }
+            safeTxt[j] = '\0';
+            logf(LogLevel::INFO, "OTA", "[OTA_EVT] {\"stage\":\"%s\",\"pct\":%d,\"cur\":%lu,\"tot\":%lu,\"msg\":\"%s\"}",
+                 stage, pct, static_cast<unsigned long>(cur), static_cast<unsigned long>(tot), safeTxt);
+            if (gMqtt.connected()) {
+                gMqtt.loop();
+                delay(40);
+            }
+        };
         if (WiFi.status() != WL_CONNECTED) {
-            logf(LogLevel::ERROR, "OTA", "Gagal: WiFi belum terhubung.");
+            emitOtaEvt("error", 0, "Gagal: WiFi belum terhubung.");
             return;
         }
         if (strncmp(url, "https://", 8) != 0 && strncmp(url, "http://", 7) != 0) {
-            logf(LogLevel::ERROR, "OTA", "URL OTA tidak valid (harus https:// atau http://): %s", url);
+            emitOtaEvt("error", 0, "URL OTA tidak valid (harus https:// atau http://)");
             return;
         }
         gServo.releasePwm();
         saveCal();
-        logf(LogLevel::INFO, "OTA", "Memulai OTA Update dari %s (heap=%lu B). Jangan matikan daya...", url, static_cast<unsigned long>(ESP.getFreeHeap()));
-        if (gMqtt.connected()) {
-            gMqtt.loop();
-            delay(150);
-            gMqtt.disconnect();
-        }
-        gTlsClient.stop();
-        gPlainClient.stop();
-        delay(100);
+        emitOtaEvt("prep", 15, "Servo PWM dimatikan & NVS disimpan");
+        char connMsg[64];
+        snprintf(connMsg, sizeof(connMsg), "Heap=%luB MaxBlk=%luB",
+                 static_cast<unsigned long>(ESP.getFreeHeap()),
+                 static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+        emitOtaEvt("connect", 25, connMsg);
+
+        static uint32_t sOtaLastMs = 0;
+        static int sOtaLastPct = -10;
+        sOtaLastMs = 0;
+        sOtaLastPct = -10;
+
+        httpUpdate.onStart([&emitOtaEvt]() {
+            emitOtaEvt("download", 30, "Koneksi OK, mulai menulis partisi OTA...");
+        });
+        httpUpdate.onProgress([&emitOtaEvt](int cur, int tot) {
+            if (tot <= 0) return;
+            int rawPct = static_cast<int>((static_cast<int64_t>(cur) * 100LL) / tot);
+            if (rawPct < 0) rawPct = 0;
+            if (rawPct > 100) rawPct = 100;
+            uint32_t nowMs = millis();
+            if (rawPct >= sOtaLastPct + 10 || rawPct == 100 || (nowMs - sOtaLastMs) >= 1500UL) {
+                sOtaLastPct = rawPct;
+                sOtaLastMs = nowMs;
+                int uiPct = 30 + (rawPct * 60) / 100;
+                char pMsg[48];
+                snprintf(pMsg, sizeof(pMsg), "Mengunduh firmware %d%%", rawPct);
+                emitOtaEvt("download", uiPct, pMsg, static_cast<uint32_t>(cur), static_cast<uint32_t>(tot));
+            }
+        });
+        httpUpdate.onEnd([&emitOtaEvt]() {
+            emitOtaEvt("reboot", 95, "Penulisan selesai! Restart ke firmware baru...");
+        });
+        httpUpdate.onError([&emitOtaEvt](int err) {
+            char eMsg[56];
+            snprintf(eMsg, sizeof(eMsg), "Error httpUpdate kode %d", err);
+            emitOtaEvt("error", 0, eMsg);
+        });
 
         httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
         httpUpdate.rebootOnUpdate(true);
 
-        t_httpUpdate_return ret;
-        if (strncmp(url, "https://", 8) == 0) {
-            WiFiClientSecure otaClient;
-            otaClient.setInsecure();
-            otaClient.setTimeout(25);
-            ret = httpUpdate.update(otaClient, url);
-        } else {
+        bool keepMqttForLiveProg = (ESP.getMaxAllocHeap() >= 95000UL);
+        if (!keepMqttForLiveProg && gMqtt.connected()) {
+            emitOtaEvt("download", 28, "Membebaskan RAM TLS MQTT sebelum unduh HTTPS...");
+            gMqtt.disconnect();
+            gTlsClient.stop();
+            gPlainClient.stop();
+            delay(100);
+        }
+
+        auto runHttpOtaAttempt = [&]() -> t_httpUpdate_return {
+            if (strncmp(url, "https://", 8) == 0) {
+                WiFiClientSecure otaClient;
+                otaClient.setInsecure();
+                otaClient.setTimeout(25);
+                return httpUpdate.update(otaClient, url);
+            }
             WiFiClient otaPlain;
             otaPlain.setTimeout(25);
-            ret = httpUpdate.update(otaPlain, url);
+            return httpUpdate.update(otaPlain, url);
+        };
+
+        t_httpUpdate_return ret = runHttpOtaAttempt();
+        if (ret == HTTP_UPDATE_FAILED && keepMqttForLiveProg) {
+            int firstErr = httpUpdate.getLastError();
+            String firstStr = httpUpdate.getLastErrorString();
+            logf(LogLevel::WARN, "OTA", "Percobaan 1 gagal (kode %d: %s) — melepas MQTT & ulangi...", firstErr, firstStr.c_str());
+            if (gMqtt.connected()) gMqtt.disconnect();
+            gTlsClient.stop();
+            gPlainClient.stop();
+            delay(120);
+            sOtaLastPct = -10;
+            ret = runHttpOtaAttempt();
         }
         if (ret == HTTP_UPDATE_FAILED) {
             int errCode = httpUpdate.getLastError();
             String errMsg = httpUpdate.getLastErrorString();
             ensureNetworkAndMqtt();
+            char failTxt[68];
+            snprintf(failTxt, sizeof(failTxt), "Kode %d: %.52s", errCode, errMsg.c_str());
+            emitOtaEvt("error", 0, failTxt);
             logf(LogLevel::ERROR, "OTA", "OTA gagal (kode %d): %s", errCode, errMsg.c_str());
         } else if (ret == HTTP_UPDATE_NO_UPDATES) {
             ensureNetworkAndMqtt();
-            logf(LogLevel::INFO, "OTA", "Tidak ada pembaruan firmware baru.");
+            emitOtaEvt("verify", 100, "Tidak ada pembaruan firmware baru.");
         }
     } else if (strcmp(line, "selftest") == 0) {
         runSelfTest();
@@ -4714,7 +4837,7 @@ void loop() {
         gIna.sample(gServo.isMoving(), gServo.pwmActive, gServo.moveCount,
                     gRtcD, (gRtcPresent && gRtcPlausible), sd.sunDetected,
                     maxLux, gAstroCosEffPct,
-                    gPvIna.present, gPvIna.busV, gPvIna.currentMa);
+                    gPvIna.present, gPvIna.busV, gPvIna.currentMa, gServoFreeMode);
         if (!gSetupMode) {
             if (gIna.stallTripped && !prevStall) {
                 gServo.engageSafeLock();
@@ -4736,10 +4859,11 @@ void loop() {
             }
             updateNightPark(now);
             updateClockAndHybrid(now);
-            bool valid = !gNightParked && !gIna.battSaveMode &&
+            bool valid = (!gNightParked || gServoFreeMode) &&
+                         (!gIna.battSaveMode || gServoFreeMode) &&
                          (gLdr1.health != SensorHealth::CHECK_WIRING) &&
                          (gLdr2.health != SensorHealth::CHECK_WIRING) &&
-                         sd.sunDetected;
+                         (sd.sunDetected || gServoFreeMode);
             gServo.applyTracking(sd.decision, gLdr1.pct - gLdr2.pct, valid);
         }
     }

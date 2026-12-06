@@ -219,6 +219,7 @@ function makeEnv(db) {
     DB: db,
     ADMIN_USER: 'admin',
     ADMIN_PASS: 'secret-pass',
+    SUPERADMIN_PASS: 'superadmin00',
     INGEST_KEY: 'test-ingest-key',
     TOKEN_SECRET: 'super-secret-hmac-key'
   };
@@ -367,4 +368,33 @@ test('Worker sanitizes impossible I2C power glitches, compensates legacy SCC-dro
   assert.equal(avgHist.points.length, 240);
   const peakBucketPv = Math.max(...avgHist.points.map(p => p.pvW));
   assert.ok(peakBucketPv <= 12.6, `Expected 2-sample bucket average (5+20)/2=12.5W rather than raw 20W spike, got ${peakBucketPv}`);
+});
+
+test('Worker /api/auth/superadmin verifies SUPERADMIN_PASS and logs OTA_AUTH audit events', async () => {
+  const db = createMockD1();
+  const env = makeEnv(db);
+
+  const badRes = await worker.fetch(new Request('https://example.workers.dev/api/auth/superadmin', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '5.6.7.8' },
+    body: JSON.stringify({ password: 'wrong-password', dev: 'rig1' })
+  }), env);
+  assert.equal(badRes.status, 401);
+  const badData = await badRes.json();
+  assert.equal(badData.ok, false);
+
+  const okRes = await worker.fetch(new Request('https://example.workers.dev/api/auth/superadmin', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '5.6.7.8' },
+    body: JSON.stringify({ password: 'superadmin00', dev: 'rig1' })
+  }), env);
+  assert.equal(okRes.status, 200);
+  const okData = await okRes.json();
+  assert.equal(okData.ok, true);
+  assert.equal(okData.role, 'superadmin');
+
+  const evRows = db._tables.get('admin_events').rows;
+  assert.equal(evRows.length, 2);
+  assert.equal(evRows[0].detail, 'SUPERADMIN_OTA_AUTH_FAILED');
+  assert.equal(evRows[1].detail, 'SUPERADMIN_OTA_AUTH_OK');
 });

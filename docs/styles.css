@@ -6705,3 +6705,169 @@ button.route-node:focus-visible,
   .ikea-bottom-grid, .ikea-op-grid, .ikea-op-split { grid-template-columns: 1fr; }
   .ikea-parts-grid { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* Mode Bebas Gerak + Quick Nudge Row inside Servo Card */
+.servo-free-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--hairline);
+}
+.servo-free-btn {
+  padding: 5px 11px;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.servo-free-btn.is-active {
+  background: linear-gradient(135deg, #16a34a, #22c55e);
+  color: #fff;
+  border-color: #16a34a;
+  box-shadow: 0 2px 8px rgba(22, 163, 74, 0.28);
+}
+.nudge-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.nudge-btn {
+  padding: 4px 8px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Superadmin Remote OTA Modal */
+.ota-modal-card {
+  max-width: 540px;
+}
+.ota-warn-banner {
+  background: rgba(245, 158, 11, 0.13);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: #92400e;
+  border-radius: 10px;
+  padding: 8px 11px;
+  font-size: 0.77rem;
+  line-height: 1.4;
+  margin-bottom: 10px;
+}
+.ota-progress-box {
+  background: rgba(120, 120, 128, 0.06);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-top: 6px;
+}
+.ota-prog-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.ota-status-txt {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.ota-pct-txt {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #007aff;
+}
+.ota-progress-track {
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(120, 120, 128, 0.18);
+  overflow: hidden;
+}
+.ota-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #007aff, #34c759);
+  transition: width 0.25s ease;
+}
+.ota-progress-fill.is-err {
+  background: linear-gradient(90deg, #ef4444, #f97316);
+}
+.ota-progress-fill.is-done {
+  background: linear-gradient(90deg, #16a34a, #34c759);
+}
+.ota-prog-sub {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  margin-top: 4px;
+}
+.ota-steps {
+  list-style: none;
+  margin: 10px 0 8px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 10px;
+}
+@media (max-width: 560px) {
+  .ota-steps { grid-template-columns: 1fr; }
+}
+.ota-step {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+.ota-step-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: rgba(120, 120, 128, 0.3);
+}
+.ota-step.is-active {
+  color: #007aff;
+  font-weight: 600;
+}
+.ota-step.is-active .ota-step-dot {
+  background: #007aff;
+  box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.22);
+}
+.ota-step.is-done {
+  color: #15803d;
+  font-weight: 500;
+}
+.ota-step.is-done .ota-step-dot {
+  background: #22c55e;
+}
+.ota-step.is-err {
+  color: #dc2626;
+  font-weight: 600;
+}
+.ota-step.is-err .ota-step-dot {
+  background: #ef4444;
+}
+.ota-log-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 8px 0 4px;
+}
+.ota-log-box {
+  height: 132px;
+  overflow-y: auto;
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 0.71rem;
+  line-height: 1.45;
+}
+.ota-log-line { word-break: break-word; }
+.ota-log-line.step { color: #38bdf8; }
+.ota-log-line.ok { color: #4ade80; font-weight: 600; }
+.ota-log-line.warn { color: #fbbf24; }
+.ota-log-line.err { color: #f87171; font-weight: 600; }

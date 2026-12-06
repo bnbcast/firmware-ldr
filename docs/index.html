@@ -9,7 +9,7 @@
   <meta property="og:description" content="Single-file ESP32 LDR/RTC firmware + Bahasa Indonesia Web UI (GitHub Pages &amp; localhost:3000)">
   <link rel="icon" type="image/jpeg" href="./favicon.jpg?v=1">
   <link rel="apple-touch-icon" href="./favicon.jpg?v=1">
-  <link rel="stylesheet" href="./styles.css?v=48">
+  <link rel="stylesheet" href="./styles.css?v=49">
   <script type="importmap">
     {
       "imports": {
@@ -266,6 +266,16 @@
               </div>
               <button class="btn btn-danger-soft" data-srv="stop" title="Hentikan dan kunci motor seketika">Hentikan</button>
               <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="servo_modes" aria-label="Penjelasan mode operasi penggerak dan tombol hentikan">i</button>
+            </div>
+
+            <div id="servoFreeRow" class="servo-free-row admin-only">
+              <button id="btnServoFreeMode" type="button" class="btn btn-secondary servo-free-btn" aria-pressed="false" title="Aktifkan agar Otomatis, Ikut Jam, Gabungan, &amp; Manual bergerak bebas tanpa jeda hemat aki/parkir malam/batas gelap">Mode Bebas: OFF</button>
+              <div class="nudge-group" role="group" aria-label="Geser sudut cepat di mode aktif">
+                <button type="button" class="btn btn-secondary nudge-btn" data-nudge="-15" title="Geser ke Timur 15° tanpa keluar mode aktif">−15°</button>
+                <button type="button" class="btn btn-secondary nudge-btn" data-nudge="-5" title="Geser ke Timur 5° tanpa keluar mode aktif">−5°</button>
+                <button type="button" class="btn btn-secondary nudge-btn" data-nudge="5" title="Geser ke Barat 5° tanpa keluar mode aktif">+5°</button>
+                <button type="button" class="btn btn-secondary nudge-btn" data-nudge="15" title="Geser ke Barat 15° tanpa keluar mode aktif">+15°</button>
+              </div>
             </div>
 
             <!-- macOS Progressive Disclosure: Advanced Servo Controls, Limits, Trim & Schedule -->
@@ -1481,11 +1491,74 @@
     </div>
   </div>
 
+  <!-- SUPERADMIN REMOTE OTA UPDATE MODAL -->
+  <div id="otaModal" class="modal-backdrop" style="display:none">
+    <div class="modal-card ota-modal-card" role="dialog" aria-modal="true" aria-labelledby="otaModalTitle">
+      <div class="card-head" style="margin-bottom:10px">
+        <span id="otaModalTitle" class="label">UPDATE FIRMWARE OTA · SUPERADMIN</span>
+        <span id="otaVerBadge" class="status-pill st-neutral"><span class="status-dot"></span><span id="otaVerBadgeTxt">FW: --</span></span>
+      </div>
+
+      <div id="otaAuthErr" class="login-err"></div>
+      <div id="otaLegacyWarn" class="ota-warn-banner" hidden>
+        ESP32 masih memakai firmware lama (<strong id="otaLegacyFw">--</strong>) tanpa partisi OTA — lakukan 1× flash kabel USB (`npm run flash`) dulu sebelum OTA nirkabel bisa dipakai.
+      </div>
+
+      <div id="otaAuthBox">
+        <div class="modal-field">
+          <label for="otaSuperPassInp">Sandi Rahasia Superadmin</label>
+          <input id="otaSuperPassInp" class="input-pill" type="password" placeholder="Masukkan sandi rahasia superadmin" autocomplete="off">
+        </div>
+        <div class="modal-field">
+          <label for="otaUrlInp">URL Firmware Binary (.bin)</label>
+          <input id="otaUrlInp" class="input-pill mono" type="url" value="https://bnbcast.github.io/firmware-ldr/firmware.bin">
+        </div>
+      </div>
+
+      <div id="otaProgressBox" class="ota-progress-box">
+        <div class="ota-prog-head">
+          <span id="otaStatusTxt" class="ota-status-txt">Menunggu verifikasi sandi Superadmin</span>
+          <span id="otaPctTxt" class="mono ota-pct-txt">0%</span>
+        </div>
+        <div class="ota-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="otaProgressTrack">
+          <div id="otaBarFill" class="ota-progress-fill" style="width:0%"></div>
+        </div>
+        <div class="ota-prog-sub">
+          <span id="otaBytesTxt" class="mono">0 / -- KB</span>
+          <span id="otaElapsedTxt" class="mono">0 dtk</span>
+        </div>
+
+        <ol id="otaStepsList" class="ota-steps">
+          <li class="ota-step" data-ota-step="auth"><span class="ota-step-dot"></span><span>1. Verifikasi Sandi Superadmin (Cloudflare)</span></li>
+          <li class="ota-step" data-ota-step="send"><span class="ota-step-dot"></span><span>2. Kirim Perintah OTA ke ESP32</span></li>
+          <li class="ota-step" data-ota-step="prep"><span class="ota-step-dot"></span><span>3. Matikan PWM Servo &amp; Simpan NVS</span></li>
+          <li class="ota-step" data-ota-step="download"><span class="ota-step-dot"></span><span>4. Unduh &amp; Tulis Partisi Flash OTA</span></li>
+          <li class="ota-step" data-ota-step="reboot"><span class="ota-step-dot"></span><span>5. Restart ESP32 Otomatis</span></li>
+          <li class="ota-step" data-ota-step="verify"><span class="ota-step-dot"></span><span>6. Verifikasi Koneksi &amp; Versi Firmware Baru</span></li>
+        </ol>
+
+        <div class="ota-log-head">
+          <span class="label">EVENT &amp; ERROR LOG OTA LIVE</span>
+          <div class="btn-group">
+            <button id="btnOtaCopyLog" type="button" class="btn btn-secondary" style="padding:3px 9px;font-size:0.72rem">Salin Log</button>
+            <button id="btnOtaClearLog" type="button" class="btn btn-secondary" style="padding:3px 9px;font-size:0.72rem">Bersihkan</button>
+          </div>
+        </div>
+        <div id="otaLogBox" class="ota-log-box mono" aria-live="polite"></div>
+      </div>
+
+      <div class="btn-group" style="margin-top:12px;justify-content:flex-end">
+        <button id="btnOtaClose" type="button" class="btn btn-secondary">Tutup</button>
+        <button id="btnOtaStart" type="button" class="btn btn-primary">Verifikasi &amp; Mulai OTA</button>
+      </div>
+    </div>
+  </div>
+
   <div id="macToast" class="mac-toast" role="status" aria-live="polite" hidden></div>
 
   <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"></script>
   <script src="./energy-math.js?v=9"></script>
-  <script src="./app.js?v=50"></script>
+  <script src="./app.js?v=51"></script>
   <script type="module" src="./rig3d.js?v=22"></script>
 </body>
 </html>

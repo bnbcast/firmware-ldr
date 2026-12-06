@@ -493,6 +493,40 @@ export default {
       return json({ ok: true, role: 'admin', user: valid.user });
     }
 
+    // 2a. Superadmin Secret Verification for Sensitive Actions (Remote OTA Update)
+    if (path === '/api/auth/superadmin' && request.method === 'POST') {
+      try {
+        const body = await request.json();
+        const pass = String(body.password || '');
+        const expected = String(env.SUPERADMIN_PASS || '');
+        const dev = String(body.dev || 'rig1').slice(0, 24);
+        const ip = getClientIp(request);
+        if (!expected) {
+          return json({ ok: false, error: 'SUPERADMIN_PASS belum dikonfigurasi di server.' }, 503);
+        }
+        if (!safeEqual(pass, expected)) {
+          await recordAdminEvent(env.DB, {
+            dev,
+            actor: 'superadmin',
+            category: 'OTA_AUTH',
+            detail: 'SUPERADMIN_OTA_AUTH_FAILED',
+            ip
+          });
+          return json({ ok: false, error: 'Sandi rahasia Superadmin salah.' }, 401);
+        }
+        await recordAdminEvent(env.DB, {
+          dev,
+          actor: 'superadmin',
+          category: 'OTA_AUTH',
+          detail: 'SUPERADMIN_OTA_AUTH_OK',
+          ip
+        });
+        return json({ ok: true, role: 'superadmin', ts: Date.now() });
+      } catch {
+        return json({ ok: false, error: 'Payload tidak valid.' }, 400);
+      }
+    }
+
     // 2b. Admin Command & Security Audit Log (POST & GET /api/events)
     if (path === '/api/events' && (request.method === 'POST' || request.method === 'GET')) {
       const auth = request.headers.get('Authorization') || '';

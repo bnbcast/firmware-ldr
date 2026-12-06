@@ -1747,8 +1747,17 @@ const server = http.createServer(async (req, res) => {
     else if (mode === 'setmin') { sendSerialCommand('servo setmin'); }
     else if (mode === 'setmax') { sendSerialCommand('servo setmax'); }
     else if (mode === 'resetlim') { sendSerialCommand('servo resetlim'); }
-    else if (mode === 'resettrim') { state.servo.trim = 0; sendSerialCommand('servo resettrim'); }
+    else if (mode === 'settrim' || mode === 'resettrim') { state.servo.trim = 0; sendSerialCommand('servo resettrim'); }
     else if (mode === 'invert') { state.servo.invert = !state.servo.invert; sendSerialCommand('servo invert'); }
+    else if (mode === 'free on') { state.servo.free = true; sendSerialCommand('servo free on'); }
+    else if (mode === 'free off') { state.servo.free = false; sendSerialCommand('servo free off'); }
+    if (typeof body.nudge === 'number' && Number.isFinite(body.nudge)) {
+      const lo = state.servo.min ?? 15;
+      const hi = state.servo.max ?? 165;
+      const clamped = Math.max(lo, Math.min(hi, Math.round(body.nudge)));
+      state.servo.target = clamped;
+      sendSerialCommand(`servo nudge ${clamped}`);
+    }
     if (typeof body.trimDelta === 'number' && Number.isFinite(body.trimDelta)) {
       const nextTrim = Math.max(-45, Math.min(45, (state.servo.trim || 0) + Math.round(body.trimDelta)));
       state.servo.trim = nextTrim;
@@ -1781,7 +1790,18 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, { ok: true });
   }
 
-  if (req.method === 'POST' && p === '/api/serial/send') {
+  if (req.method === 'POST' && p === '/api/auth/superadmin') {
+    const body = await readBody(req);
+    const expected = process.env.SUPERADMIN_PASS || 'superadmin00';
+    if (String(body.password || '') !== expected) {
+      addEvent('WARN', 'OTA_AUTH', 'SUPERADMIN_OTA_AUTH_FAILED (localhost)');
+      return sendJson(res, 401, { ok: false, error: 'Sandi rahasia Superadmin salah.' });
+    }
+    addEvent('INFO', 'OTA_AUTH', 'SUPERADMIN_OTA_AUTH_OK (localhost)');
+    return sendJson(res, 200, { ok: true, role: 'superadmin', ts: Date.now() });
+  }
+
+  if (req.method === 'POST' && (p === '/api/serial/send' || p === '/api/cmd')) {
     const body = await readBody(req);
     const cmd = (body.cmd || '').trim();
     if (!cmd) return sendJson(res, 400, { ok: false });

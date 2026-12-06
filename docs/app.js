@@ -203,6 +203,7 @@ function markEspOffline(reason) {
   if (wasOnline || eventLog.length === 0) {
     pushEvent('ERROR', 'CONN', `ESP32 OFFLINE — ${reason}`);
   }
+  if (typeof onOtaEspOffline === 'function') onOtaEspOffline(reason);
 }
 
 function setPill(pillId, textId, statusClass, text) {
@@ -841,11 +842,25 @@ function renderStatus(d) {
       displayMode = window._pendingServoMode.mode;
     }
   }
+  let freeMode = !!srv.free;
+  if (window._pendingServoFree) {
+    if (freeMode === window._pendingServoFree.val || Date.now() > window._pendingServoFree.until) {
+      window._pendingServoFree = null;
+    } else {
+      freeMode = window._pendingServoFree.val;
+    }
+  }
+  const freeBtn = document.getElementById('btnServoFreeMode');
+  if (freeBtn) {
+    freeBtn.classList.toggle('is-active', freeMode);
+    freeBtn.setAttribute('aria-pressed', freeMode ? 'true' : 'false');
+    freeBtn.textContent = freeMode ? 'Mode Bebas: ON' : 'Mode Bebas: OFF';
+  }
   const isTrackMode = (displayMode === 'AUTO' || displayMode === 'CLOCK' || displayMode === 'HYBRID');
   const rawInaBusV = Number(d.ina?.busV || 0);
-  const bSavePaused = !!(d.ina && d.ina.ok && d.ina.st !== 'NO_12V' && rawInaBusV >= 5.0 && d.ina.bSave && isTrackMode);
-  const sCls = srv.locked ? 'st-err' : (bSavePaused ? 'st-warn' : (isTrackMode ? 'st-ok' : 'st-warn'));
-  const pillModeTxt = srv.locked ? 'SAFE-LOCK' : (bSavePaused ? `${displayMode} · JEDA` : displayMode);
+  const bSavePaused = !freeMode && !!(d.ina && d.ina.ok && d.ina.st !== 'NO_12V' && rawInaBusV >= 5.0 && d.ina.bSave && isTrackMode);
+  const sCls = srv.locked ? 'st-err' : (freeMode ? 'st-ok' : (bSavePaused ? 'st-warn' : (isTrackMode ? 'st-ok' : 'st-warn')));
+  const pillModeTxt = srv.locked ? 'SAFE-LOCK' : (freeMode ? `${displayMode} · BEBAS` : (bSavePaused ? `${displayMode} · JEDA` : displayMode));
   setPill('servoModePill', 'servoModeText', sCls, pillModeTxt);
   document.querySelectorAll('.mac-segmented .seg-btn[data-mode]').forEach((b) => {
     b.classList.toggle('active', b.dataset.mode === displayMode);
@@ -863,7 +878,7 @@ function renderStatus(d) {
   const trimVal = srv.trim || 0;
   setTxt('servoTrimTxt', `${trimVal >= 0 ? '+' : ''}${trimVal}°`);
   setTxt('servoInvTxt', srv.invert ? 'Dibalik' : 'Normal');
-  setTxt('servoPwmTxt', srv.locked ? 'Dikunci' : (window._pendingServoMode ? 'Menyinkronkan...' : (bSavePaused ? 'Dijeda: LOAD <11.8V' : (srv.softStart ? 'Bergerak Halus' : (srv.pwm ? 'Aktif' : 'Siaga')))));
+  setTxt('servoPwmTxt', srv.locked ? 'Dikunci' : (window._pendingServoMode ? 'Menyinkronkan...' : (freeMode ? 'Bebas Gerak (Tanpa Jeda)' : (bSavePaused ? 'Dijeda: LOAD <11.8V' : (srv.softStart ? 'Bergerak Halus' : (srv.pwm ? 'Aktif' : 'Siaga'))))));
 
   let schedPreviewStr = '06:00–18:00';
   const clkEl = document.getElementById('clockTargetTxt');
@@ -1542,6 +1557,7 @@ async function pollLogs() {
       for (const item of d.logs) {
         if (item.id > lastLogId) lastLogId = item.id;
         allLogs.push(item);
+        if (typeof otaHandleLogLine === 'function' && item.txt) otaHandleLogLine(item.txt);
       }
       while (allLogs.length > 300) allLogs.shift();
       renderLogs();
@@ -1559,6 +1575,7 @@ function handleDirectTelem(j, transportLabel) {
     mqttDeviceOnline = (transportLabel === 'MQTT');
     pushEvent('INFO', 'CONN', `ESP32 ONLINE via ${transportLabel} (${j.fw || '--'})`);
   }
+  if (typeof onOtaTelemetry === 'function') onOtaTelemetry(j);
   const srv = j.srv || {};
   if (typeof srv.trim === 'number') wsLastTrim = srv.trim;
   const faults = Array.isArray(j.faults) ? j.faults : [];
@@ -1807,6 +1824,10 @@ function postServo(payload) {
       sendSerialCmd('servo trim ' + wsLastTrim);
       return true;
     }
+    if (typeof payload.nudge === 'number') {
+      sendSerialCmd('servo nudge ' + Math.round(payload.nudge));
+      return true;
+    }
     if (typeof payload.deg === 'number') {
       sendSerialCmd('servo ' + Math.round(payload.deg));
       return true;
@@ -1929,6 +1950,43 @@ if (btnSaveClock) {
   });
 }
 
+const btnServoFree = document.getElementById('btnServoFreeMode');
+if (btnServoFree) {
+  btnServoFree.addEventListener('click', () => {
+    if (!isAdmin) { showMacToast('Login Admin terlebih dahulu untuk mengubah Mode Bebas.', 'warn'); return; }
+    const curFree = !!(window._pendingServoFree ? window._pendingServoFree.val : lastRenderedStatus?.servo?.free);
+    const nextFree = !curFree;
+    window._pendingServoFree = { val: nextFree, until: Date.now() + 3500 };
+    btnServoFree.classList.toggle('is-active', nextFree);
+    btnServoFree.setAttribute('aria-pressed', nextFree ? 'true' : 'false');
+    btnServoFree.textContent = nextFree ? 'Mode Bebas: ON' : 'Mode Bebas: OFF';
+    postServo({ mode: nextFree ? 'free on' : 'free off' });
+    showMacToast(
+      nextFree
+        ? 'Mode Bebas AKTIF — Otomatis, Ikut Jam, Gabungan & Manual bergerak tanpa jeda/batasan!'
+        : 'Mode Bebas DIMATIKAN — kembali ke aturan hemat aki & jadwal normal.',
+      nextFree ? 'ok' : 'info'
+    );
+  });
+}
+
+document.querySelectorAll('button[data-nudge]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (!isAdmin) { showMacToast('Login Admin terlebih dahulu untuk menggerakkan panel.', 'warn'); return; }
+    const delta = Number(btn.dataset.nudge || 0);
+    const srv = lastRenderedStatus?.servo || {};
+    const sMin = Number(srv.min ?? 15);
+    const sMax = Number(srv.max ?? 165);
+    const curTarget = Number(srv.target ?? srv.deg ?? 90);
+    const nextDeg = Math.max(sMin, Math.min(sMax, Math.round(curTarget + delta)));
+    postServo({ nudge: nextDeg });
+    const modeNow = String(srv.mode || 'AUTO').toUpperCase();
+    document.getElementById('servoTargetTxt').textContent = `${nextDeg}°`;
+    if (!sliderDragging && slider) slider.value = String(nextDeg);
+    showMacToast(`Geser ${delta >= 0 ? '+' : ''}${delta}° → ${nextDeg}° (tetap di mode ${modeNow})`, 'ok');
+  });
+});
+
 const slider = document.getElementById('servoSlider');
 slider.addEventListener('input', () => {
   sliderDragging = true;
@@ -1936,12 +1994,19 @@ slider.addEventListener('input', () => {
 });
 slider.addEventListener('change', () => {
   sliderDragging = false;
+  const freeNow = !!(window._pendingServoFree ? window._pendingServoFree.val : lastRenderedStatus?.servo?.free);
+  const targetDeg = Number(slider.value);
+  if (freeNow && lastRenderedStatus?.servo?.mode && String(lastRenderedStatus.servo.mode).toUpperCase() !== 'MANUAL') {
+    postServo({ nudge: targetDeg });
+    showMacToast(`Geser bebas ke ${targetDeg}° di mode ${String(lastRenderedStatus.servo.mode).toUpperCase()}`, 'ok');
+    return;
+  }
   window._pendingServoMode = { mode: 'MANUAL', until: Date.now() + 2800 };
   setPill('servoModePill', 'servoModeText', 'st-warn', 'MANUAL');
   document.querySelectorAll('.mac-segmented .seg-btn[data-mode]').forEach((b) => {
     b.classList.toggle('active', b.dataset.mode === 'MANUAL');
   });
-  postServo({ mode: 'manual', deg: Number(slider.value) });
+  postServo({ mode: 'manual', deg: targetDeg });
 });
 
 // Copy AI Debug Bundle
@@ -2041,27 +2106,338 @@ document.querySelectorAll('button[data-cal]').forEach((btn) => {
   });
 });
 
-document.getElementById('btnHeaderOta')?.addEventListener('click', () => {
+// ==================== SUPERADMIN OTA MODAL & LIVE TELEMETRY ====================
+const otaState = {
+  active: false,
+  startedAt: 0,
+  lastProgressAt: 0,
+  timerId: 0,
+  sawDisconnect: false,
+  prevFw: '',
+  url: 'https://bnbcast.github.io/firmware-ldr/firmware.bin',
+  lines: []
+};
+const OTA_STEP_ORDER = ['auth', 'send', 'prep', 'download', 'reboot', 'verify'];
+
+function appendOtaLog(kind, msg) {
+  const box = document.getElementById('otaLogBox');
+  const pad = (n) => String(n).padStart(2, '0');
+  const d = new Date();
+  const stamp = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  const tagMap = { step: 'STEP', ok: 'OK  ', warn: 'WARN', err: 'ERR ', info: 'INFO' };
+  const textLine = `[${stamp}][${tagMap[kind] || 'INFO'}] ${msg}`;
+  otaState.lines.push(textLine);
+  if (otaState.lines.length > 150) otaState.lines.shift();
+  if (box) {
+    const div = document.createElement('div');
+    div.className = `ota-log-line ${kind || 'info'}`;
+    div.textContent = textLine;
+    box.appendChild(div);
+    while (box.children.length > 150) box.removeChild(box.firstChild);
+    box.scrollTop = box.scrollHeight;
+  }
+}
+
+function setOtaStepState(stepKey, status) {
+  const el = document.querySelector(`#otaStepsList .ota-step[data-ota-step="${stepKey}"]`);
+  if (!el) return;
+  el.classList.remove('is-active', 'is-done', 'is-err');
+  if (status === 'active') el.classList.add('is-active');
+  else if (status === 'done') el.classList.add('is-done');
+  else if (status === 'err') el.classList.add('is-err');
+}
+
+function advanceOtaStepsThrough(activeKey) {
+  const idx = OTA_STEP_ORDER.indexOf(activeKey);
+  if (idx < 0) return;
+  OTA_STEP_ORDER.forEach((k, i) => {
+    if (i < idx) setOtaStepState(k, 'done');
+    else if (i === idx) setOtaStepState(k, 'active');
+    else setOtaStepState(k, 'pending');
+  });
+}
+
+function setOtaUiProgress(pct, statusText, mode = 'normal', curBytes = 0, totBytes = 0) {
+  const safePct = Math.max(0, Math.min(100, Math.round(Number(pct || 0))));
+  const fill = document.getElementById('otaBarFill');
+  const track = document.getElementById('otaProgressTrack');
+  const pctEl = document.getElementById('otaPctTxt');
+  const stEl = document.getElementById('otaStatusTxt');
+  const bytesEl = document.getElementById('otaBytesTxt');
+  if (fill) {
+    fill.style.width = `${safePct}%`;
+    fill.classList.toggle('is-err', mode === 'err');
+    fill.classList.toggle('is-done', mode === 'done');
+  }
+  if (track) track.setAttribute('aria-valuenow', String(safePct));
+  if (pctEl) pctEl.textContent = `${safePct}%`;
+  if (stEl && statusText) stEl.textContent = statusText;
+  if (bytesEl && totBytes > 0) {
+    bytesEl.textContent = `${(curBytes / 1024).toFixed(0)} / ${(totBytes / 1024).toFixed(0)} KB`;
+  }
+}
+
+function stopOtaTimers() {
+  otaState.active = false;
+  if (otaState.timerId) {
+    clearInterval(otaState.timerId);
+    otaState.timerId = 0;
+  }
+  const btnStart = document.getElementById('btnOtaStart');
+  if (btnStart) {
+    btnStart.disabled = false;
+    btnStart.textContent = 'Verifikasi & Mulai OTA';
+  }
+}
+
+function resetOtaModalState() {
+  stopOtaTimers();
+  otaState.sawDisconnect = false;
+  otaState.lines = [];
+  const box = document.getElementById('otaLogBox');
+  if (box) box.replaceChildren();
+  const errEl = document.getElementById('otaAuthErr');
+  if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+  const curFw = String(lastRenderedStatus?.fw || '--');
+  otaState.prevFw = curFw;
+  setPill('otaVerBadge', 'otaVerBadgeTxt', espCurrentlyOnline ? 'st-ok' : 'st-warn', `FW: ${curFw}`);
+  const warnBox = document.getElementById('otaLegacyWarn');
+  if (warnBox) {
+    const isLegacy = curFw !== '--' && /^0\.[0-7]\./.test(curFw);
+    warnBox.hidden = !isLegacy;
+    setTxt('otaLegacyFw', curFw);
+    if (isLegacy) {
+      appendOtaLog('warn', `Firmware terpasang (${curFw}) memakai partisi lama tanpa OTA. Perlu 1× flash USB dulu.`);
+    }
+  }
+  OTA_STEP_ORDER.forEach((k) => setOtaStepState(k, 'pending'));
+  setOtaUiProgress(0, 'Menunggu verifikasi sandi Superadmin', 'normal');
+  setTxt('otaBytesTxt', '0 / -- KB');
+  setTxt('otaElapsedTxt', '0 dtk');
+  appendOtaLog('info', `Siap. Target ESP32 (${mqttDevId}) · Firmware sekarang: ${curFw}`);
+}
+
+function openOtaModal() {
+  const modal = document.getElementById('otaModal');
+  if (!modal) return;
+  resetOtaModalState();
+  modal.style.display = 'flex';
+  const passInp = document.getElementById('otaSuperPassInp');
+  if (passInp) {
+    passInp.value = '';
+    setTimeout(() => passInp.focus(), 40);
+  }
+}
+
+function otaHandleLogLine(txt) {
+  const raw = String(txt || '');
+  if (!otaState.active && !raw.includes('[OTA_EVT]')) return;
+  const evtPos = raw.indexOf('[OTA_EVT]');
+  if (evtPos >= 0) {
+    const jsonPart = raw.slice(evtPos + 9).trim();
+    try {
+      const ev = JSON.parse(jsonPart);
+      otaState.lastProgressAt = Date.now();
+      const stage = String(ev.stage || 'info');
+      const pct = Number(ev.pct || 0);
+      const cur = Number(ev.cur || 0);
+      const tot = Number(ev.tot || 0);
+      const msg = String(ev.msg || stage);
+      if (stage === 'error') {
+        const activeEl = document.querySelector('#otaStepsList .ota-step.is-active');
+        setOtaStepState(activeEl?.dataset?.otaStep || 'download', 'err');
+        setOtaUiProgress(pct, `OTA Gagal: ${msg}`, 'err', cur, tot);
+        appendOtaLog('err', msg);
+        pushEvent('ERROR', 'OTA', msg);
+        stopOtaTimers();
+        return;
+      }
+      if (stage === 'prep') {
+        advanceOtaStepsThrough('prep');
+        setOtaUiProgress(pct, msg, 'normal', cur, tot);
+        appendOtaLog('step', msg);
+      } else if (stage === 'connect' || stage === 'download') {
+        advanceOtaStepsThrough('download');
+        setOtaUiProgress(pct, msg, 'normal', cur, tot);
+        appendOtaLog('step', tot > 0 ? `${msg} (${(cur / 1024).toFixed(0)}/${(tot / 1024).toFixed(0)} KB)` : msg);
+      } else if (stage === 'reboot') {
+        advanceOtaStepsThrough('reboot');
+        setOtaUiProgress(pct, msg, 'normal', cur, tot);
+        appendOtaLog('ok', msg);
+      } else if (stage === 'verify') {
+        OTA_STEP_ORDER.forEach((k) => setOtaStepState(k, 'done'));
+        setOtaUiProgress(100, msg, 'done', cur, tot);
+        appendOtaLog('ok', msg);
+        stopOtaTimers();
+      }
+      return;
+    } catch {}
+  }
+  if (raw.includes('[OTA')) {
+    const clean = raw.replace(/^(\[[^\]]*\]\s*)+/, '').trim() || raw;
+    const isErr = raw.includes('[ERROR]');
+    const isWarn = raw.includes('[WARN');
+    if (isErr) {
+      otaState.lastProgressAt = Date.now();
+      const activeEl = document.querySelector('#otaStepsList .ota-step.is-active');
+      setOtaStepState(activeEl?.dataset?.otaStep || 'download', 'err');
+      setOtaUiProgress(Number(document.getElementById('otaProgressTrack')?.getAttribute('aria-valuenow') || 0), clean, 'err');
+      appendOtaLog('err', clean);
+      pushEvent('ERROR', 'OTA', clean);
+      stopOtaTimers();
+    } else {
+      appendOtaLog(isWarn ? 'warn' : 'info', clean);
+    }
+  }
+}
+
+function onOtaEspOffline(reason) {
+  if (!otaState.active) return;
+  otaState.sawDisconnect = true;
+  otaState.lastProgressAt = Date.now();
+  advanceOtaStepsThrough('reboot');
+  setOtaUiProgress(92, 'ESP32 memutus koneksi & sedang restart ke partisi baru...', 'normal');
+  appendOtaLog('step', `ESP32 offline (${reason}) — menunggu boot firmware baru...`);
+}
+
+function onOtaTelemetry(j) {
+  if (!otaState.active) return;
+  const elapsed = Date.now() - otaState.startedAt;
+  const newFw = String(j?.fw || '--');
+  const fwChanged = newFw !== '--' && otaState.prevFw && newFw !== otaState.prevFw;
+  if (otaState.sawDisconnect || (elapsed > 12000 && fwChanged)) {
+    OTA_STEP_ORDER.forEach((k) => setOtaStepState(k, 'done'));
+    setOtaUiProgress(100, `Update OTA berhasil! Firmware aktif: ${newFw}`, 'done');
+    setPill('otaVerBadge', 'otaVerBadgeTxt', 'st-ok', `FW: ${newFw}`);
+    appendOtaLog('ok', `VERIFIKASI SUKSES — ESP32 online dengan firmware ${newFw} (boot #${j?.boot ?? '?'})`);
+    pushEvent('INFO', 'OTA', `OTA sukses -> ${newFw}`);
+    showMacToast(`Update OTA berhasil! ESP32 kini di ${newFw}`, 'ok');
+    stopOtaTimers();
+  }
+}
+
+async function runSuperadminOta() {
+  if (otaState.active) return;
   if (!isDirectTransport() && !IS_LOCAL) {
     showMacToast('Hubungkan Cloud (MQTT) atau USB dulu untuk Update OTA.', 'warn');
     return;
   }
-  const ok = window.confirm(
-    'Mulai Update Firmware OTA lewat WiFi?\n\n' +
-    'ESP32 akan mengunduh firmware terbaru dari GitHub Pages lalu restart otomatis (~20–40 detik).\n' +
-    'Pastikan daya UPS 5V & WiFi stabil (tidak perlu tekan tombol BOOT).'
-  );
-  if (!ok) return;
+  const pass = String(document.getElementById('otaSuperPassInp')?.value || '');
+  const otaUrl = String(document.getElementById('otaUrlInp')?.value || 'https://bnbcast.github.io/firmware-ldr/firmware.bin').trim();
+  const errEl = document.getElementById('otaAuthErr');
+  const btnStart = document.getElementById('btnOtaStart');
+  if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+  if (!pass) {
+    if (errEl) { errEl.textContent = 'Masukkan sandi rahasia Superadmin.'; errEl.style.display = 'block'; }
+    return;
+  }
+  if (!/^https?:\/\/.+/.test(otaUrl)) {
+    if (errEl) { errEl.textContent = 'URL firmware harus diawali https:// atau http://'; errEl.style.display = 'block'; }
+    return;
+  }
+
+  otaState.active = true;
+  otaState.startedAt = Date.now();
+  otaState.lastProgressAt = Date.now();
+  otaState.sawDisconnect = false;
+  otaState.url = otaUrl;
+  if (btnStart) {
+    btnStart.disabled = true;
+    btnStart.textContent = 'Memproses OTA...';
+  }
+  if (otaState.timerId) clearInterval(otaState.timerId);
+  otaState.timerId = setInterval(() => {
+    const sec = Math.floor((Date.now() - otaState.startedAt) / 1000);
+    setTxt('otaElapsedTxt', `${sec} dtk`);
+    if (otaState.active && (Date.now() - otaState.lastProgressAt) > 90000) {
+      const msg = 'Timeout >90 dtk tanpa respons OTA. Pastikan ESP32 sudah memakai firmware v0.8.0+ (partisi min_spiffs) & WiFi stabil.';
+      const activeEl = document.querySelector('#otaStepsList .ota-step.is-active');
+      setOtaStepState(activeEl?.dataset?.otaStep || 'prep', 'err');
+      setOtaUiProgress(0, 'Timeout OTA (>90 dtk)', 'err');
+      appendOtaLog('err', msg);
+      pushEvent('ERROR', 'OTA', msg);
+      stopOtaTimers();
+    }
+  }, 500);
+
+  advanceOtaStepsThrough('auth');
+  setOtaUiProgress(8, 'Memverifikasi sandi rahasia Superadmin ke Cloudflare...', 'normal');
+  appendOtaLog('step', 'Memverifikasi otorisasi Superadmin (/api/auth/superadmin)...');
+
+  try {
+    const authUrl = `${IS_LOCAL ? API_BASE : CF_API_BASE}/api/auth/superadmin`;
+    const r = await fetch(authUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: pass, dev: mqttDevId })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) {
+      setOtaStepState('auth', 'err');
+      const eMsg = d.error || 'Verifikasi Superadmin gagal.';
+      if (errEl) { errEl.textContent = eMsg; errEl.style.display = 'block'; }
+      setOtaUiProgress(0, eMsg, 'err');
+      appendOtaLog('err', eMsg);
+      pushEvent('WARN', 'OTA_AUTH', eMsg);
+      stopOtaTimers();
+      return;
+    }
+  } catch (e) {
+    setOtaStepState('auth', 'err');
+    const eMsg = 'Gagal menghubungi server verifikasi Superadmin.';
+    if (errEl) { errEl.textContent = eMsg; errEl.style.display = 'block'; }
+    setOtaUiProgress(0, eMsg, 'err');
+    appendOtaLog('err', `${eMsg} (${e.message || e})`);
+    stopOtaTimers();
+    return;
+  }
+
+  document.getElementById('otaSuperPassInp').value = '';
+  setOtaStepState('auth', 'done');
+  appendOtaLog('ok', 'Sandi Superadmin terverifikasi!');
+  pushEvent('INFO', 'OTA_AUTH', `Superadmin OTA dimulai (${otaUrl})`);
+
+  advanceOtaStepsThrough('send');
+  setOtaUiProgress(15, 'Mengirim perintah OTA ke ESP32...', 'normal');
+  const otaCmd = otaUrl === 'https://bnbcast.github.io/firmware-ldr/firmware.bin' ? 'ota' : `ota ${otaUrl}`;
+  appendOtaLog('step', `Mengirim perintah "${otaCmd}"...`);
   if (isDirectTransport()) {
-    sendSerialCmd('ota');
+    sendSerialCmd(otaCmd);
   } else {
     fetch(API_BASE + '/api/cmd', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cmd: 'ota' })
+      body: JSON.stringify({ cmd: otaCmd })
     });
   }
-  showMacToast('Perintah OTA dikirim! ESP32 sedang unduh firmware & akan restart otomatis (~30 dtk).', 'info');
+  otaState.lastProgressAt = Date.now();
+  advanceOtaStepsThrough('prep');
+  setOtaUiProgress(18, 'Menunggu ESP32 mematikan servo & memulai unduhan...', 'normal');
+  logAdminAction('OTA', `Superadmin trigger OTA: ${otaUrl}`);
+}
+
+document.getElementById('btnHeaderOta')?.addEventListener('click', openOtaModal);
+document.getElementById('btnOtaStart')?.addEventListener('click', runSuperadminOta);
+document.getElementById('otaSuperPassInp')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') runSuperadminOta();
+});
+document.getElementById('btnOtaClose')?.addEventListener('click', () => {
+  if (otaState.active && !window.confirm('Proses OTA masih dipantau. Tutup jendela (update di ESP32 tetap berjalan)?')) return;
+  const modal = document.getElementById('otaModal');
+  if (modal) modal.style.display = 'none';
+});
+document.getElementById('btnOtaCopyLog')?.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(otaState.lines.join('\n') || 'Belum ada log OTA.');
+    showMacToast('Log OTA disalin ke clipboard', 'ok');
+  } catch {
+    showMacToast('Gagal menyalin log OTA', 'warn');
+  }
+});
+document.getElementById('btnOtaClearLog')?.addEventListener('click', () => {
+  otaState.lines = [];
+  const box = document.getElementById('otaLogBox');
+  if (box) box.replaceChildren();
 });
 document.getElementById('btnHeaderFlash').addEventListener('click', () => {
   if (!IS_LOCAL) { connectWebSerial(); return; }
@@ -2213,8 +2589,9 @@ function pushClientLog(lvl, txt) {
   allLogs.push({ id: ++lastLogId, lvl, txt });
   while (allLogs.length > 300) allLogs.shift();
   if (!paused) renderLogs();
-  if ((lvl <= 1 || String(txt).includes('[SUN ]') || String(txt).includes('[PARK]') || String(txt).includes('[CLK ]')) && !String(txt).includes('[MQTT STATUS]')) {
-    const tagMatch = String(txt).match(/\[(PWR|EMI|SRVO|SUN|PARK|CLK|WIFI|MQTT|RTC|I2C|LDR[12]|BOOT|HIST|CONN)\s*\]/);
+  if (typeof otaHandleLogLine === 'function') otaHandleLogLine(txt);
+  if ((lvl <= 1 || String(txt).includes('[SUN ]') || String(txt).includes('[PARK]') || String(txt).includes('[CLK ]') || String(txt).includes('[OTA ]')) && !String(txt).includes('[MQTT STATUS]')) {
+    const tagMatch = String(txt).match(/\[(PWR|EMI|SRVO|SUN|PARK|CLK|WIFI|MQTT|RTC|I2C|LDR[12]|BOOT|HIST|CONN|OTA)\s*\]/);
     const cat = tagMatch ? tagMatch[1].trim() : (String(txt).includes('BROWNOUT') ? 'PWR' : 'SYS');
     const clean = String(txt).replace(/^(\[[^\]]*\]\s*)+/, '').trim() || String(txt);
     pushEvent(lvl === 0 ? 'ERROR' : (lvl === 1 ? 'WARN' : 'INFO'), cat, clean);
