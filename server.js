@@ -82,7 +82,7 @@ const state = {
   guide: { state: 'IDLE', step: 0, phaseStart: 0, prompt: 'Siap dijalankan' },
   ldr1: { raw: 0, mv: 0, pct: 0, min: 0, max: 0, sd: 0, health: 'OK', bih: true },
   ldr2: { raw: 0, mv: 0, pct: 0, min: 0, max: 0, sd: 0, health: 'OK', bih: true },
-  servo: { mode: 'AUTO', deg: 90, target: 90, trim: 0, min: 15, max: 165, ctr: 90, phys: 90, us: 1500, pwmS: 0, moves: 0, invert: false, moving: false, pwm: false, atLimit: false, locked: false, softStart: false },
+  servo: { mode: 'AUTO', deg: 90, target: 90, trim: 0, min: 15, max: 165, ctr: 90, phys: 90, us: 1500, pwmS: 0, moves: 0, invert: false, moving: false, pwm: false, atLimit: false, locked: false, softStart: false, free: false, freeSupported: false },
   sun: { ok: false, st: 'DARK', rsn: 'TOO_DARK_NO_SUN', e1: 0, e2: 0, adv: 0, thr: 12, lx1: 0, lx2: 0 },
   park: { on: false, deg: 90, darkS: 0, thrS: 300 },
   clk: { deg: 90, day: false, pct: 0, sMin: 360, eMin: 1080, bias: 0, maxB: 15 },
@@ -1163,7 +1163,8 @@ function parseEsp32SerialLine(line) {
           phys: t.srv.phys ?? (t.srv.deg ?? 90),
           us: t.srv.us ?? 1500, pwmS: t.srv.pwmS ?? 0, moves: t.srv.moves ?? 0,
           invert: !!t.srv.inv, moving: !!t.srv.mov, pwm: !!t.srv.pwm, atLimit: !!t.srv.lim,
-          locked: !!t.srv.lock, softStart: !!t.srv.soft
+          locked: !!t.srv.lock, softStart: !!t.srv.soft,
+          free: !!t.srv.free, freeSupported: typeof t.srv.free === 'boolean'
         };
       }
       if (t.sun) {

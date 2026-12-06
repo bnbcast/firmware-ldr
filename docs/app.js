@@ -843,9 +843,23 @@ function renderStatus(d) {
     }
   }
   let freeMode = !!srv.free;
+  const freeSupported = (typeof srv.freeSupported === 'boolean') ? srv.freeSupported : (typeof srv.free === 'boolean');
   if (window._pendingServoFree) {
-    if (freeMode === window._pendingServoFree.val || Date.now() > window._pendingServoFree.until) {
+    if (freeMode === window._pendingServoFree.val) {
       window._pendingServoFree = null;
+    } else if (Date.now() > window._pendingServoFree.until) {
+      if (!freeSupported && d.firmwareVersion && d.firmwareVersion !== '--') {
+        window._pendingServoFree = null;
+        showMacToast(`ESP32 masih di firmware ${d.firmwareVersion} — flash v0.8.2-ota-free dulu agar Mode Bebas bisa aktif.`, 'warn');
+      } else if (!window._pendingServoFree.retried) {
+        window._pendingServoFree.retried = true;
+        window._pendingServoFree.until = Date.now() + 2500;
+        postServo({ mode: window._pendingServoFree.val ? 'free on' : 'free off' });
+        freeMode = window._pendingServoFree.val;
+      } else {
+        window._pendingServoFree = null;
+        showMacToast('ESP32 belum mengonfirmasi Mode Bebas — cek koneksi MQTT/USB.', 'warn');
+      }
     } else {
       freeMode = window._pendingServoFree.val;
     }
@@ -1704,7 +1718,9 @@ function handleDirectTelem(j, transportLabel) {
       pwm: !!srv.pwm,
       atLimit: !!srv.lim,
       locked: !!srv.lock,
-      softStart: !!srv.soft
+      softStart: !!srv.soft,
+      free: !!srv.free,
+      freeSupported: typeof srv.free === 'boolean'
     },
     faults,
     checklist: [
@@ -1956,7 +1972,7 @@ if (btnServoFree) {
     if (!isAdmin) { showMacToast('Login Admin terlebih dahulu untuk mengubah Mode Bebas.', 'warn'); return; }
     const curFree = !!(window._pendingServoFree ? window._pendingServoFree.val : lastRenderedStatus?.servo?.free);
     const nextFree = !curFree;
-    window._pendingServoFree = { val: nextFree, until: Date.now() + 3500 };
+    window._pendingServoFree = { val: nextFree, until: Date.now() + 3500, retried: false };
     btnServoFree.classList.toggle('is-active', nextFree);
     btnServoFree.setAttribute('aria-pressed', nextFree ? 'true' : 'false');
     btnServoFree.textContent = nextFree ? 'Mode Bebas: ON' : 'Mode Bebas: OFF';
@@ -2198,7 +2214,7 @@ function resetOtaModalState() {
   if (box) box.replaceChildren();
   const errEl = document.getElementById('otaAuthErr');
   if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
-  const curFw = String(lastRenderedStatus?.fw || '--');
+  const curFw = String(lastRenderedStatus?.firmwareVersion || lastRenderedStatus?.fw || '--');
   otaState.prevFw = curFw;
   setPill('otaVerBadge', 'otaVerBadgeTxt', espCurrentlyOnline ? 'st-ok' : 'st-warn', `FW: ${curFw}`);
   const warnBox = document.getElementById('otaLegacyWarn');
