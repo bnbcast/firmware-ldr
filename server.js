@@ -615,6 +615,12 @@ function buildEnergyReport(horizon = '24h') {
     lossBattWh: flows.lossBattW / 3600,
     lossUpsWh: flows.lossUpsW / 3600,
     wasteWh: flows.wasteW / 3600,
+    sumPvVH: (flows.pvBusV || 0) / 3600,
+    pvVHours: (flows.pvBusV || 0) > 0.5 ? (1 / 3600) : 0,
+    sumPvMaH: (flows.pvMa || 0) / 3600,
+    sumLoadVH: (flows.inaBusV || 0) / 3600,
+    loadVHours: (flows.inaBusV || 0) > 0.5 ? (1 / 3600) : 0,
+    sumLoadMaH: (flows.inaMa || 0) / 3600,
     activeHours: 1 / 3600,
     peakPvW: flows.pvW
   });
@@ -702,8 +708,12 @@ function buildEnergyReport(horizon = '24h') {
     horizon,
     disclaimer: MEASUREMENT_DISCLAIMER,
     instant: {
+      pvV: r2(flows.pvBusV),
+      pvMa: Math.round(flows.pvMa || 0),
       pvW: r2(flows.pvW),
       pvPotentialW: r2(flows.pvPotentialW),
+      loadV: r2(flows.inaBusV),
+      loadMa: Math.round(flows.inaMa || 0),
       load12vW: r2(flows.load12vW),
       servoW: r2(flows.servoW),
       idle12vW: r2(flows.idle12vW),

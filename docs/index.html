@@ -9,7 +9,7 @@
   <meta property="og:description" content="Single-file ESP32 LDR/RTC firmware + Bahasa Indonesia Web UI (GitHub Pages &amp; localhost:3000)">
   <link rel="icon" type="image/jpeg" href="./favicon.jpg?v=1">
   <link rel="apple-touch-icon" href="./favicon.jpg?v=1">
-  <link rel="stylesheet" href="./styles.css?v=52">
+  <link rel="stylesheet" href="./styles.css?v=53">
   <script type="importmap">
     {
       "imports": {
@@ -861,18 +861,26 @@
             </div>
           </div>
 
+          <div id="enChartFormulaBar" class="en-v2-formula-bar" role="note" aria-label="Rumus daya dan ringkasan tegangan arus energi">
+            <span class="en-v2-formula-eq mono"><strong>Rumus:</strong> P (W) = V × A · E (Wh) = P × jam</span>
+            <span id="enChartFormulaVals" class="en-v2-formula-vals mono">PV: -- V × -- A = -- W · -- Wh | Beban 12V: -- V × -- A = -- W · -- Wh</span>
+          </div>
+
           <div id="energyCanvasWrap" class="energy-canvas-wrap en-v2-canvas-wrap">
             <canvas id="energyDetailChart" class="energy-canvas" width="1120" height="220" tabindex="0" role="img" aria-label="Grafik aliran listrik panel surya, pemakaian alat, aki, dan listrik hilang"></canvas>
             <div id="enChartTooltip" class="ina-v2-chart-tip" hidden aria-live="polite"></div>
           </div>
 
           <div id="energyChartInspector" class="chart-inspector" style="display:none">
-            <div class="insp-main">
-              <span class="mono insp-time" id="enInspTime">--</span>
-              <span class="mono" id="enInspPv">Panel: --</span>
-              <span class="mono" id="enInspLoad">Alat: --</span>
-              <span class="mono" id="enInspBatt">Aki: --</span>
-              <span class="mono" id="enInspWaste">Hilang: --</span>
+            <div class="insp-body">
+              <div class="insp-main">
+                <span class="mono insp-time" id="enInspTime">--</span>
+                <span class="mono" id="enInspPv">Panel: --</span>
+                <span class="mono" id="enInspLoad">Alat: --</span>
+                <span class="mono" id="enInspBatt">Aki: --</span>
+                <span class="mono" id="enInspWaste">Hilang: --</span>
+              </div>
+              <div class="insp-formula mono" id="enInspFormula">Rumus P = V × A · E = P × jam</div>
             </div>
             <button id="btnEnInspClose" type="button" class="insp-close" title="Lepas Pin">×</button>
           </div>
@@ -1531,8 +1539,8 @@
   <div id="macToast" class="mac-toast" role="status" aria-live="polite" hidden></div>
 
   <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"></script>
-  <script src="./energy-math.js?v=13"></script>
-  <script src="./app.js?v=56"></script>
+  <script src="./energy-math.js?v=14"></script>
+  <script src="./app.js?v=57"></script>
   <script type="module" src="./rig3d.js?v=23"></script>
 </body>
 </html>

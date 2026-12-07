@@ -141,6 +141,14 @@ const EXTRA_COLUMNS = [
   ['emi_sd', 'INTEGER DEFAULT 0']
 ];
 
+const ENERGY_HOURLY_EXTRA_COLUMNS = [
+  ['sum_load_ma', 'REAL DEFAULT 0'],
+  ['min_pv_twh', 'REAL DEFAULT 0'],
+  ['max_pv_twh', 'REAL DEFAULT 0'],
+  ['min_load_twh', 'REAL DEFAULT 0'],
+  ['max_load_twh', 'REAL DEFAULT 0']
+];
+
 async function ensureSchema(db) {
   if (!db || schemaReadyDbs.has(db)) return;
   try {
@@ -225,11 +233,26 @@ async function ensureSchema(db) {
         sum_pv_v REAL DEFAULT 0,
         sum_pv_ma REAL DEFAULT 0,
         sum_load_v REAL DEFAULT 0,
+        sum_load_ma REAL DEFAULT 0,
+        min_pv_twh REAL DEFAULT 0,
+        max_pv_twh REAL DEFAULT 0,
+        min_load_twh REAL DEFAULT 0,
+        max_load_twh REAL DEFAULT 0,
         min_ts INTEGER DEFAULT 0,
         max_ts INTEGER DEFAULT 0,
         PRIMARY KEY (dev, hr)
       )`
     ).run();
+
+    const ehInfo = await db.prepare('PRAGMA table_info(energy_hourly)').all();
+    const ehExisting = new Set((ehInfo.results || []).map(c => c.name));
+    for (const [col, def] of ENERGY_HOURLY_EXTRA_COLUMNS) {
+      if (ehExisting.size > 0 && !ehExisting.has(col)) {
+        try {
+          await db.prepare(`ALTER TABLE energy_hourly ADD COLUMN ${col} ${def}`).run();
+        } catch {}
+      }
+    }
 
     await db.prepare(
       `CREATE TABLE IF NOT EXISTS measurement_disclaimers (
@@ -254,10 +277,16 @@ async function ensureSchema(db) {
     if (!ehCheck.results || ehCheck.results.length === 0) {
       await db.prepare(
         `INSERT OR IGNORE INTO energy_hourly
-         (dev, hr, cnt, sum_pv_w, max_pv_w, sum_load_w, sum_cos, max_pv_ok, sum_pv_v, sum_pv_ma, sum_load_v, min_ts, max_ts)
+         (dev, hr, cnt, sum_pv_w, max_pv_w, sum_load_w, sum_cos, max_pv_ok,
+          sum_pv_v, sum_pv_ma, sum_load_v, sum_load_ma,
+          min_pv_twh, max_pv_twh, min_load_twh, max_load_twh, min_ts, max_ts)
          SELECT dev, CAST(ts / 3600000 AS INTEGER) AS hr,
                 COUNT(*), SUM(pv_w), MAX(pv_w), SUM(load_w), SUM(cos_eff), MAX(pv_ok),
-                SUM(pv_v), SUM(pv_ma), SUM(load_v),
+                SUM(pv_v), SUM(pv_ma), SUM(load_v), SUM(load_ma),
+                COALESCE(MIN(CASE WHEN pv_twh > 0 THEN pv_twh END), 0),
+                COALESCE(MAX(pv_twh), 0),
+                COALESCE(MIN(CASE WHEN load_twh > 0 THEN load_twh END), 0),
+                COALESCE(MAX(load_twh), 0),
                 MIN(ts), MAX(ts)
          FROM telemetry_history
          WHERE ts >= ?
@@ -382,7 +411,9 @@ const EMPTY_ENERGY = () => ({
   pvWh: 0, pvPotentialWh: 0, load12vWh: 0, servoWh: 0, idle12vWh: 0,
   esp32Wh: 0, sensorsWh: 0, upsOutWh: 0, trackerWh: 0, battInWh: 0, battOutWh: 0,
   lossAoiWh: 0, lossBuckWh: 0, lossSccWh: 0, lossBattWh: 0, lossUpsWh: 0,
-  wasteWh: 0, netWh: 0, activeHours: 0, peakPvW: 0, avgCosEff: 100
+  wasteWh: 0, netWh: 0, activeHours: 0, peakPvW: 0, avgCosEff: 100,
+  sumPvVH: 0, pvVHours: 0, sumPvMaH: 0,
+  sumLoadVH: 0, loadVHours: 0, sumLoadMaH: 0
 });
 
 function computePowerRates(row) {
@@ -391,12 +422,16 @@ function computePowerRates(row) {
   const pvMa = clampVal(safeNum(r.pv_ma ?? r.avg_pv_ma, 0), 0, 3500);
   const rawPvW = Math.max(0, safeNum(r.pv_w ?? r.avg_pv_w, 0));
   const pvW = rawPvW > 60 ? clampVal((pvV * pvMa) / 1000, 0, 60) : rawPvW;
+  const measLoadV = clampVal(safeNum(r.load_v ?? r.avg_load_v, 0), 0, 32);
   const loadV = Math.max(5, clampVal(safeNum(r.load_v ?? r.avg_load_v, 12.5), 0, 32));
   const loadMaRaw = r.load_ma ?? r.avg_load_ma;
   const rawLoadW = Math.max(0, safeNum(r.load_w ?? r.avg_load_w, 0));
   const load12vW = (rawLoadW > 60 || (loadMaRaw !== undefined && safeNum(loadMaRaw, 0) < 5 && rawLoadW > 1.0))
     ? clampVal((loadV * safeNum(loadMaRaw, 0)) / 1000, 0, 60)
     : rawLoadW;
+  const measLoadMa = (loadMaRaw !== undefined && loadMaRaw !== null)
+    ? clampVal(safeNum(loadMaRaw, 0), 0, 3500)
+    : (loadV > 0.5 ? clampVal((load12vW / loadV) * 1000, 0, 3500) : 0);
   const cosEff = Math.max(5, Math.min(100, safeNum(r.cos_eff ?? r.avg_cos, 100)));
   const pvOk = !!(r.pv_ok ?? r.max_pv_ok ?? 0);
 
@@ -438,7 +473,8 @@ function computePowerRates(row) {
     pvW, pvPotentialW, load12vW, servoW, idle12vW, esp32W, sensorsW,
     ups5vW, upsOutW, trackerTotalW, battChargeGrossW: grossBattSurplusW,
     battInW, battOutW, lossAoiW, lossBuckW, lossSccW, lossBattW, lossUpsW,
-    wasteW, usefulW, sysEffPct, cosEff
+    wasteW, usefulW, sysEffPct, cosEff,
+    pvV, pvMa, measLoadV, measLoadMa
   };
 }
 
@@ -462,6 +498,16 @@ function addEnergySlice(acc, rates, dtH, peakPvW = 0) {
   acc.lossUpsWh += rates.lossUpsW * dtH;
   acc.wasteWh += rates.wasteW * dtH;
   acc.netWh = acc.pvWh - acc.load12vWh - acc.esp32Wh - acc.sensorsWh;
+  if (rates.pvV > 0.5) {
+    acc.sumPvVH += rates.pvV * dtH;
+    acc.pvVHours += dtH;
+  }
+  acc.sumPvMaH += safeNum(rates.pvMa, 0) * dtH;
+  if (rates.measLoadV > 0.5) {
+    acc.sumLoadVH += rates.measLoadV * dtH;
+    acc.loadVHours += dtH;
+  }
+  acc.sumLoadMaH += safeNum(rates.measLoadMa, 0) * dtH;
   acc.activeHours += dtH;
   const safePeak = safeNum(peakPvW, 0);
   if (safePeak > acc.peakPvW) acc.peakPvW = safePeak;
@@ -470,6 +516,9 @@ function addEnergySlice(acc, rates, dtH, peakPvW = 0) {
 function roundEnergy(acc) {
   const r3 = (v) => Math.round((safeNum(v, 0)) * 1000) / 1000;
   const r2 = (v) => Math.round((safeNum(v, 0)) * 100) / 100;
+  const activeH = safeNum(acc.activeHours, 0);
+  const avgPvMaVal = activeH > 0.0001 ? acc.sumPvMaH / activeH : 0;
+  const avgLoadMaVal = activeH > 0.0001 ? acc.sumLoadMaH / activeH : 0;
   return {
     pvWh: r3(acc.pvWh),
     pvPotentialWh: r3(acc.pvPotentialWh),
@@ -491,7 +540,14 @@ function roundEnergy(acc) {
     netWh: r3(acc.netWh),
     activeHours: r2(acc.activeHours),
     peakPvW: r2(acc.peakPvW),
-    avgPvW: acc.activeHours > 0.001 ? r2(acc.pvWh / acc.activeHours) : 0
+    avgPvW: activeH > 0.0001 ? r2(acc.pvWh / activeH) : 0,
+    avgPvV: acc.pvVHours > 0.0001 ? r2(acc.sumPvVH / acc.pvVHours) : 0,
+    avgPvMa: Math.round(avgPvMaVal),
+    avgPvA: r3(avgPvMaVal / 1000),
+    avgLoadW: activeH > 0.0001 ? r2(acc.load12vWh / activeH) : 0,
+    avgLoadV: acc.loadVHours > 0.0001 ? r2(acc.sumLoadVH / acc.loadVHours) : 0,
+    avgLoadMa: Math.round(avgLoadMaVal),
+    avgLoadA: r3(avgLoadMaVal / 1000)
   };
 }
 
@@ -690,8 +746,10 @@ export default {
         const cosEffVal = clamp(safeNum(j.astro?.eff, 100), 0, 100);
         await env.DB.prepare(
           `INSERT INTO energy_hourly
-           (dev, hr, cnt, sum_pv_w, max_pv_w, sum_load_w, sum_cos, max_pv_ok, sum_pv_v, sum_pv_ma, sum_load_v, min_ts, max_ts)
-           VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (dev, hr, cnt, sum_pv_w, max_pv_w, sum_load_w, sum_cos, max_pv_ok,
+            sum_pv_v, sum_pv_ma, sum_load_v, sum_load_ma,
+            min_pv_twh, max_pv_twh, min_load_twh, max_load_twh, min_ts, max_ts)
+           VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(dev, hr) DO UPDATE SET
              cnt = cnt + 1,
              sum_pv_w = sum_pv_w + excluded.sum_pv_w,
@@ -702,10 +760,16 @@ export default {
              sum_pv_v = sum_pv_v + excluded.sum_pv_v,
              sum_pv_ma = sum_pv_ma + excluded.sum_pv_ma,
              sum_load_v = sum_load_v + excluded.sum_load_v,
+             sum_load_ma = sum_load_ma + excluded.sum_load_ma,
+             min_pv_twh = CASE WHEN min_pv_twh <= 0 THEN excluded.min_pv_twh WHEN excluded.min_pv_twh <= 0 THEN min_pv_twh ELSE MIN(min_pv_twh, excluded.min_pv_twh) END,
+             max_pv_twh = MAX(max_pv_twh, excluded.max_pv_twh),
+             min_load_twh = CASE WHEN min_load_twh <= 0 THEN excluded.min_load_twh WHEN excluded.min_load_twh <= 0 THEN min_load_twh ELSE MIN(min_load_twh, excluded.min_load_twh) END,
+             max_load_twh = MAX(max_load_twh, excluded.max_load_twh),
              min_ts = MIN(min_ts, excluded.min_ts),
              max_ts = MAX(max_ts, excluded.max_ts)`
         ).bind(
-          dev, hr, pvW, pvW, loadW, cosEffVal, pvOk, pvV, pvMa, loadV, ts, ts
+          dev, hr, pvW, pvW, loadW, cosEffVal, pvOk, pvV, pvMa, loadV, loadMa,
+          pvTWh, pvTWh, loadTWh, loadTWh, ts, ts
         ).run();
         for (const k of energyMemCache.keys()) {
           if (k.startsWith(`${dev}:`)) energyMemCache.delete(k);
@@ -941,6 +1005,8 @@ export default {
                   (sum_pv_v / MAX(1, cnt)) AS avg_pv_v,
                   (sum_pv_ma / MAX(1, cnt)) AS avg_pv_ma,
                   (sum_load_v / MAX(1, cnt)) AS avg_load_v,
+                  (sum_load_ma / MAX(1, cnt)) AS avg_load_ma,
+                  min_pv_twh, max_pv_twh, min_load_twh, max_load_twh,
                   min_ts, max_ts
            FROM energy_hourly
            WHERE dev = ? AND hr >= ?
@@ -948,7 +1014,7 @@ export default {
            LIMIT 800`
         ).bind(dev, since30dHr).all(),
         env.DB.prepare(
-          `SELECT ts, pv_w, load_w, cos_eff, pv_ok, pv_v, pv_ma, load_v, lux
+          `SELECT ts, pv_w, load_w, cos_eff, pv_ok, pv_v, pv_ma, load_v, load_ma, lux
            FROM telemetry_history
            WHERE dev = ? AND ts >= ?
            ORDER BY ts DESC
@@ -980,15 +1046,57 @@ export default {
         if (r.ts >= since1h) addEnergySlice(h1h, rates, dtH, rates.pvW);
       }
 
-      // Integrate 30d hourly buckets for 24h, 7d, 30d
+      // Integrate 30d hourly buckets for 24h, 7d, 30d (reconciled with ESP32 daily cumulative Wh counters)
       const hourSeriesMap = new Map();
+      const hourRawMap = new Map();
+      let prevDayKey = '';
+      let prevMaxPvTwh = 0;
+      let prevMaxLoadTwh = 0;
+      let hasPrevDayHr = false;
+
       for (const hr of hrRows) {
         const hrTs = Number(hr.hr) * 3600000;
+        const dayKey = new Date(hrTs + 7 * 3600000).toISOString().slice(0, 10);
+        if (dayKey !== prevDayKey) {
+          prevDayKey = dayKey;
+          prevMaxPvTwh = 0;
+          prevMaxLoadTwh = 0;
+          hasPrevDayHr = false;
+        }
         const spanH = Math.max(0, (Number(hr.max_ts) - Number(hr.min_ts)) / 3600000) + (1 / 60);
         const dtH = Math.min(1.0, Math.max(spanH, Math.min(1.0, Number(hr.cnt || 1) / 60)));
-        const rates = computePowerRates(hr);
+
+        const maxPt = safeNum(hr.max_pv_twh, 0);
+        const minPt = safeNum(hr.min_pv_twh, 0);
+        const avgPvW = safeNum(hr.avg_pv_w, 0);
+        const usePvCounter = maxPt > 0 && (hasPrevDayHr || Number(hr.cnt || 0) >= 2 || maxPt <= avgPvW * 1.15);
+        let effPvW = avgPvW;
+        if (usePvCounter) {
+          const deltaPvWh = !hasPrevDayHr
+            ? maxPt
+            : (maxPt >= prevMaxPvTwh ? (maxPt - prevMaxPvTwh) : Math.max(0, maxPt - minPt));
+          prevMaxPvTwh = Math.max(prevMaxPvTwh, maxPt);
+          effPvW = dtH > 0 ? Math.min(60, deltaPvWh / dtH) : avgPvW;
+        }
+
+        const maxLt = safeNum(hr.max_load_twh, 0);
+        const minLt = safeNum(hr.min_load_twh, 0);
+        const avgLdW = safeNum(hr.avg_load_w, 0);
+        const useLoadCounter = maxLt > 0 && (hasPrevDayHr || Number(hr.cnt || 0) >= 2 || maxLt <= avgLdW * 1.15);
+        let effLoadW = avgLdW;
+        if (useLoadCounter) {
+          const deltaLdWh = !hasPrevDayHr
+            ? maxLt
+            : (maxLt >= prevMaxLoadTwh ? (maxLt - prevMaxLoadTwh) : Math.max(0, maxLt - minLt));
+          prevMaxLoadTwh = Math.max(prevMaxLoadTwh, maxLt);
+          effLoadW = dtH > 0 ? Math.min(60, deltaLdWh / dtH) : avgLdW;
+        }
+        hasPrevDayHr = true;
+
+        const rates = computePowerRates({ ...hr, avg_pv_w: effPvW, avg_load_w: effLoadW });
         const slice = EMPTY_ENERGY();
         addEnergySlice(slice, rates, dtH, Number(hr.max_pv_w || rates.pvW));
+        hourRawMap.set(Number(hr.hr), { ts: hrTs, acc: slice });
         hourSeriesMap.set(Number(hr.hr), { ts: hrTs, ...roundEnergy(slice) });
 
         if (hrTs >= since24h) addEnergySlice(h24h, rates, dtH, Number(hr.max_pv_w || rates.pvW));
@@ -1019,13 +1127,13 @@ export default {
         const days = horizon === '30d' ? 30 : 7;
         const dayMap = new Map();
         const cutoff = now - days * 86400e3;
-        for (const [hrIdx, item] of hourSeriesMap.entries()) {
+        for (const [, item] of hourRawMap.entries()) {
           if (item.ts < cutoff) continue;
           const dKey = new Date(item.ts + 7 * 3600000).toISOString().slice(0, 10); // WIB day
           const cur = dayMap.get(dKey) || { ts: item.ts, label: dKey, ...EMPTY_ENERGY() };
           for (const k of Object.keys(EMPTY_ENERGY())) {
-            if (k === 'peakPvW') cur[k] = Math.max(cur[k], item[k] || 0);
-            else if (k !== 'avgCosEff') cur[k] += (item[k] || 0);
+            if (k === 'peakPvW') cur[k] = Math.max(cur[k], item.acc[k] || 0);
+            else if (k !== 'avgCosEff') cur[k] += (item.acc[k] || 0);
           }
           dayMap.set(dKey, cur);
         }
@@ -1053,8 +1161,12 @@ export default {
         pvOk: latestPvOk,
         pvSrc: latestPvOk ? 'INA219_0x41' : 'EST_OPTIC',
         instant: {
+          pvV: r2(instRates.pvV),
+          pvMa: Math.round(safeNum(instRates.pvMa, 0)),
           pvW: r2(instRates.pvW),
           pvPotentialW: r2(instRates.pvPotentialW),
+          loadV: r2(instRates.measLoadV),
+          loadMa: Math.round(safeNum(instRates.measLoadMa, 0)),
           load12vW: r2(instRates.load12vW),
           servoW: r2(instRates.servoW),
           idle12vW: r2(instRates.idle12vW),

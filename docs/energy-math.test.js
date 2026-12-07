@@ -771,5 +771,27 @@ test('computeInstantPowerFlows gates AOI loss on outdoor sunlight so indoor effi
   assert.ok(Math.abs(outdoorSun.lossAoiW - 1.5) < 0.01, `Expected 1.5W outdoor AOI loss, got ${outdoorSun.lossAoiW}`);
 });
 
+test('roundEnergyBucket exposes weighted avgPvV, avgPvMa, avgPvA, avgLoadV, avgLoadMa, avgLoadA, and avgLoadW', () => {
+  const b = makeEmptyEnergyAcc();
+  const flows = computeInstantPowerFlows({
+    pv: { ok: true, busV: 12.7, ma: 400, w: 5.08 },
+    ina: { busV: 12.5, ma: 24, w: 0.30, idleMa: 24 },
+    light: { lux: 25000 },
+    astro: { eff: 98, el: 50 }
+  });
+  addFlowsToBucket(b, flows, 2.0);
+  const out = roundEnergyBucket(b);
+  assert.equal(out.pvWh, 10.16);
+  assert.equal(out.load12vWh, 0.6);
+  assert.equal(out.avgPvV, 12.7);
+  assert.equal(out.avgPvMa, 400);
+  assert.equal(out.avgPvA, 0.4);
+  assert.equal(out.avgPvW, 5.08);
+  assert.equal(out.avgLoadV, 12.5);
+  assert.equal(out.avgLoadMa, 24);
+  assert.equal(out.avgLoadA, 0.024);
+  assert.equal(out.avgLoadW, 0.3);
+});
+
 
 

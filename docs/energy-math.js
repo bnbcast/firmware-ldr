@@ -33,7 +33,13 @@
       wasteWh: 0,
       netWh: 0,
       activeHours: 0,
-      peakPvW: 0
+      peakPvW: 0,
+      sumPvVH: 0,
+      pvVHours: 0,
+      sumPvMaH: 0,
+      sumLoadVH: 0,
+      loadVHours: 0,
+      sumLoadMaH: 0
     };
   }
 
@@ -130,6 +136,10 @@
     const sysEffPct = totalInputW > 0.001 ? Math.min(100, Math.max(0, (usefulW / totalInputW) * 100)) : 0;
 
     return {
+      pvBusV: safe.pvBusV,
+      pvMa: safe.pvMa,
+      inaBusV: safe.inaBusV,
+      inaMa: safe.inaMa,
       pvW,
       pvPotentialW,
       load12vW,
@@ -175,6 +185,16 @@
     bucket.lossUpsWh += flows.lossUpsW * dtH;
     bucket.wasteWh += flows.wasteW * dtH;
     bucket.netWh = bucket.pvWh - bucket.load12vWh - bucket.esp32Wh - bucket.sensorsWh;
+    if (num(flows.pvBusV) > 0.5) {
+      bucket.sumPvVH = num(bucket.sumPvVH) + num(flows.pvBusV) * dtH;
+      bucket.pvVHours = num(bucket.pvVHours) + dtH;
+    }
+    bucket.sumPvMaH = num(bucket.sumPvMaH) + num(flows.pvMa) * dtH;
+    if (num(flows.inaBusV) > 0.5) {
+      bucket.sumLoadVH = num(bucket.sumLoadVH) + num(flows.inaBusV) * dtH;
+      bucket.loadVHours = num(bucket.loadVHours) + dtH;
+    }
+    bucket.sumLoadMaH = num(bucket.sumLoadMaH) + num(flows.inaMa) * dtH;
     bucket.activeHours += dtH;
     if (flows.pvW > bucket.peakPvW) bucket.peakPvW = flows.pvW;
   }
@@ -182,8 +202,13 @@
   function roundEnergyBucket(b) {
     const r6 = (v) => Math.round((v || 0) * 1000000) / 1000000;
     const r5 = (v) => Math.round((v || 0) * 100000) / 100000;
+    const r3 = (v) => Math.round((v || 0) * 1000) / 1000;
     const r2 = (v) => Math.round((v || 0) * 100) / 100;
     const activeH = b.activeHours || 0;
+    const pvVH = num(b.pvVHours, 0);
+    const loadVH = num(b.loadVHours, 0);
+    const avgPvMaVal = activeH > 0.0001 ? num(b.sumPvMaH, 0) / activeH : 0;
+    const avgLoadMaVal = activeH > 0.0001 ? num(b.sumLoadMaH, 0) / activeH : 0;
     return {
       pvWh: r6(b.pvWh),
       pvPotentialWh: r6(b.pvPotentialWh),
@@ -205,7 +230,14 @@
       netWh: r6(b.netWh),
       activeHours: r5(activeH),
       peakPvW: r2(b.peakPvW),
-      avgPvW: activeH > 0.0001 ? r2((b.pvWh || 0) / activeH) : 0
+      avgPvW: activeH > 0.0001 ? r2((b.pvWh || 0) / activeH) : 0,
+      avgPvV: pvVH > 0.0001 ? r2(num(b.sumPvVH, 0) / pvVH) : 0,
+      avgPvMa: Math.round(avgPvMaVal),
+      avgPvA: r3(avgPvMaVal / 1000),
+      avgLoadW: activeH > 0.0001 ? r2((b.load12vWh || 0) / activeH) : 0,
+      avgLoadV: loadVH > 0.0001 ? r2(num(b.sumLoadVH, 0) / loadVH) : 0,
+      avgLoadMa: Math.round(avgLoadMaVal),
+      avgLoadA: r3(avgLoadMaVal / 1000)
     };
   }
 

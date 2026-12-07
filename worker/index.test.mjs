@@ -72,13 +72,16 @@ function createMockD1() {
           if (/^INSERT INTO energy_hourly/i.test(normalized)) {
             const tbl = tables.get('energy_hourly');
             if (!tbl) throw new Error('no such table: energy_hourly');
-            const [dev, hr, pvW, , loadW, cosEff, pvOk, pvV, pvMa, loadV, tsMin, tsMax] = boundArgs;
+            const [dev, hr, pvW, , loadW, cosEff, pvOk, pvV, pvMa, loadV, loadMa, minPvTWh, maxPvTWh, minLoadTWh, maxLoadTWh, tsMin, tsMax] = boundArgs;
             let row = tbl.rows.find(r => r.dev === dev && r.hr === hr);
             if (!row) {
               row = {
                 dev, hr, cnt: 1, sum_pv_w: pvW, max_pv_w: pvW, sum_load_w: loadW,
                 sum_cos: cosEff, max_pv_ok: pvOk, sum_pv_v: pvV, sum_pv_ma: pvMa,
-                sum_load_v: loadV, min_ts: tsMin, max_ts: tsMax
+                sum_load_v: loadV, sum_load_ma: loadMa,
+                min_pv_twh: minPvTWh, max_pv_twh: maxPvTWh,
+                min_load_twh: minLoadTWh, max_load_twh: maxLoadTWh,
+                min_ts: tsMin, max_ts: tsMax
               };
               tbl.rows.push(row);
             } else {
@@ -91,9 +94,21 @@ function createMockD1() {
               row.sum_pv_v += pvV;
               row.sum_pv_ma += pvMa;
               row.sum_load_v += loadV;
+              row.sum_load_ma += loadMa;
+              row.min_pv_twh = row.min_pv_twh <= 0 ? minPvTWh : (minPvTWh <= 0 ? row.min_pv_twh : Math.min(row.min_pv_twh, minPvTWh));
+              row.max_pv_twh = Math.max(row.max_pv_twh, maxPvTWh);
+              row.min_load_twh = row.min_load_twh <= 0 ? minLoadTWh : (minLoadTWh <= 0 ? row.min_load_twh : Math.min(row.min_load_twh, minLoadTWh));
+              row.max_load_twh = Math.max(row.max_load_twh, maxLoadTWh);
               row.min_ts = Math.min(row.min_ts, tsMin);
               row.max_ts = Math.max(row.max_ts, tsMax);
             }
+            return { success: true };
+          }
+          if (/^ALTER TABLE energy_hourly ADD COLUMN/i.test(normalized)) {
+            const tbl = tables.get('energy_hourly');
+            if (!tbl) throw new Error('no such table: energy_hourly');
+            const m = normalized.match(/ADD COLUMN\s+(\S+)/i);
+            if (m && !tbl.cols.includes(m[1])) tbl.cols.push(m[1]);
             return { success: true };
           }
           if (/^CREATE INDEX IF NOT EXISTS/i.test(normalized)) {
@@ -139,6 +154,11 @@ function createMockD1() {
             if (!tbl) throw new Error('no such table: telemetry_history');
             return { results: tbl.cols.map(name => ({ name })) };
           }
+          if (/^PRAGMA table_info\(energy_hourly\)/i.test(normalized)) {
+            const tbl = tables.get('energy_hourly');
+            if (!tbl) throw new Error('no such table: energy_hourly');
+            return { results: tbl.cols.map(name => ({ name })) };
+          }
           if (/FROM energy_hourly/i.test(normalized)) {
             const tbl = tables.get('energy_hourly');
             if (!tbl) throw new Error('no such table: energy_hourly');
@@ -160,6 +180,11 @@ function createMockD1() {
                 avg_pv_v: r.sum_pv_v / Math.max(1, r.cnt),
                 avg_pv_ma: r.sum_pv_ma / Math.max(1, r.cnt),
                 avg_load_v: r.sum_load_v / Math.max(1, r.cnt),
+                avg_load_ma: (r.sum_load_ma || 0) / Math.max(1, r.cnt),
+                min_pv_twh: r.min_pv_twh || 0,
+                max_pv_twh: r.max_pv_twh || 0,
+                min_load_twh: r.min_load_twh || 0,
+                max_load_twh: r.max_load_twh || 0,
                 min_ts: r.min_ts,
                 max_ts: r.max_ts
               }));
@@ -463,4 +488,57 @@ test('Worker /api/ingest zeroes indoor below-battery ghost PV spikes and keeps i
   assert.equal(energy.instant.lossAoiW, 0, 'Indoor /api/energy must not report phantom AOI loss');
   const effPct = (energy.instant.usefulW / (energy.instant.usefulW + energy.instant.wasteW)) * 100;
   assert.ok(effPct >= 70, `Expected indoor /api/energy efficiency >= 70%, got ${effPct.toFixed(1)}%`);
+});
+
+test('Worker /api/energy 7d reconciles daily Wh with ESP32 cumulative counters and emits electrical V/mA/A/W metrics', async () => {
+  const db = createMockD1();
+  const env = makeEnv(db);
+  // Bootstrap tables first
+  await worker.fetch(new Request('https://example.workers.dev/api/health'), env);
+  await worker.fetch(new Request('https://example.workers.dev/api/disclaimers'), env);
+
+  const now = Date.now();
+  // Two hours on the same recent UTC/WIB day (12h ago and 11h ago in a test day starting yesterday 02:00 UTC = 09:00 WIB)
+  const dayStartUtc = Date.UTC(new Date(now - 86400e3).getUTCFullYear(), new Date(now - 86400e3).getUTCMonth(), new Date(now - 86400e3).getUTCDate(), 2, 0, 0);
+  const hr1 = Math.floor(dayStartUtc / 3600000);
+  const hr2 = hr1 + 1;
+  const eh = db._tables.get('energy_hourly');
+  eh.rows.push(
+    {
+      dev: 'rig1', hr: hr1, cnt: 55,
+      sum_pv_w: 55 * 5.0, max_pv_w: 5.5,
+      sum_load_w: 55 * 0.25, sum_cos: 55 * 95, max_pv_ok: 1,
+      sum_pv_v: 55 * 12.6, sum_pv_ma: 55 * 397,
+      sum_load_v: 55 * 12.5, sum_load_ma: 55 * 20,
+      min_pv_twh: 0.1, max_pv_twh: 5.2,
+      min_load_twh: 0.01, max_load_twh: 0.28,
+      min_ts: hr1 * 3600000 + 60000, max_ts: hr1 * 3600000 + 55 * 60000
+    },
+    {
+      dev: 'rig1', hr: hr2, cnt: 55,
+      sum_pv_w: 55 * 6.0, max_pv_w: 6.4,
+      sum_load_w: 55 * 0.30, sum_cos: 55 * 96, max_pv_ok: 1,
+      sum_pv_v: 55 * 12.8, sum_pv_ma: 55 * 469,
+      sum_load_v: 55 * 12.5, sum_load_ma: 55 * 24,
+      min_pv_twh: 5.3, max_pv_twh: 11.4,
+      min_load_twh: 0.29, max_load_twh: 0.62,
+      min_ts: hr2 * 3600000 + 60000, max_ts: hr2 * 3600000 + 55 * 60000
+    }
+  );
+
+  const res = await worker.fetch(new Request('https://example.workers.dev/api/energy?dev=rig1&horizon=7d'), env);
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.series.length, 1);
+  const d = data.series[0];
+  assert.equal(d.pvWh, 11.4, '7d daily pvWh must match ESP32 max_pv_twh cumulative counter');
+  assert.equal(d.load12vWh, 0.62, '7d daily load12vWh must match ESP32 max_load_twh cumulative counter');
+  assert.ok(d.avgPvV >= 12.6 && d.avgPvV <= 12.8, `Expected weighted avgPvV ~12.7V, got ${d.avgPvV}`);
+  assert.ok(d.avgPvMa >= 400 && d.avgPvMa <= 465, `Expected avgPvMa ~433mA, got ${d.avgPvMa}`);
+  assert.ok(d.avgPvA >= 0.4 && d.avgPvA <= 0.47);
+  assert.ok(d.avgPvW > 5.0);
+  assert.equal(d.avgLoadV, 12.5);
+  assert.equal(d.avgLoadMa, 22);
+  assert.equal(d.avgLoadA, 0.022);
+  assert.ok(d.avgLoadW > 0.25);
 });

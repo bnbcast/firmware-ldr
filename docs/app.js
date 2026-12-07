@@ -3304,24 +3304,33 @@ function getMergedEnergyView() {
     lossBattWh: inst.lossBattW / 3600,
     lossUpsWh: inst.lossUpsW / 3600,
     wasteWh: inst.wasteW / 3600,
-    activeHours: 1 / 3600
+    activeHours: 1 / 3600,
+    avgPvV: Number(inst.pvBusV || 0),
+    avgPvMa: Math.round(Number(inst.pvMa || 0)),
+    avgPvA: Math.round((Number(inst.pvMa || 0) / 1000) * 1000) / 1000,
+    avgPvW: Math.round(Number(inst.pvW || 0) * 100) / 100,
+    avgLoadV: Number(inst.inaBusV || 0),
+    avgLoadMa: Math.round(Number(inst.inaMa || 0)),
+    avgLoadA: Math.round((Number(inst.inaMa || 0) / 1000) * 1000) / 1000,
+    avgLoadW: Math.round(Number(inst.load12vW || 0) * 100) / 100
   };
-  horizons['1s'] = srv?.horizons?.['1s'] ? pickBetter(srv.horizons['1s'], lastSec || fallback1s) : (lastSec || fallback1s);
+  horizons['1s'] = srv?.horizons?.['1s'] ? pickBetter(srv.horizons['1s'], lastSec ? EM.roundEnergyBucket(lastSec) : fallback1s) : (lastSec ? EM.roundEnergyBucket(lastSec) : fallback1s);
 
   let series = [];
   if (activeEnergyHorizon === '1s' || activeEnergyHorizon === '1m') {
-    const clientSec = clientEnergyLedger.secSamples.filter((b) => b.ts >= now - 60000);
+    const clientSec = clientEnergyLedger.secSamples.filter((b) => b.ts >= now - 60000).map((b) => ({ ts: b.ts, ...EM.roundEnergyBucket(b) }));
     const useSrv = srv && (srv.horizon === '1s' || srv.horizon === '1m') && Array.isArray(srv.series) && srv.series.length >= clientSec.length;
     series = useSrv ? srv.series : clientSec;
   } else if (srv && srv.horizon === activeEnergyHorizon && Array.isArray(srv.series) && srv.series.length > 0) {
     series = srv.series;
   } else if (activeEnergyHorizon === '1h') {
-    series = clientEnergyLedger.minBuckets.filter((b) => b.ts >= now - 3600000);
+    series = clientEnergyLedger.minBuckets.filter((b) => b.ts >= now - 3600000).map((b) => ({ ts: b.ts, ...EM.roundEnergyBucket(b) }));
   } else if (activeEnergyHorizon === '24h') {
     const endHr = Math.floor(now / 3600000) * 3600000;
     const map = new Map(clientEnergyLedger.hourBuckets.map((b) => [b.ts, b]));
     for (let t = endHr - 23 * 3600000; t <= endHr; t += 3600000) {
-      series.push(map.get(t) || { ts: t, ...makeClientEmptyAcc() });
+      const b = map.get(t);
+      series.push(b ? { ts: t, ...EM.roundEnergyBucket(b) } : { ts: t, ...EM.roundEnergyBucket(makeClientEmptyAcc()) });
     }
   } else {
     const days = activeEnergyHorizon === '30d' ? 30 : 7;
@@ -3337,7 +3346,7 @@ function getMergedEnergyView() {
       }
       dayMap.set(dKey, cur);
     }
-    series = [...dayMap.values()];
+    series = [...dayMap.values()].map((d) => ({ ts: d.ts, label: d.label, ...EM.roundEnergyBucket(d) }));
   }
 
   const rates = (srv?.rates && typeof srv.rates.loadPerDayWh === 'number') ? srv.rates : EM.computeEnergyRates(horizons);
@@ -3472,6 +3481,35 @@ function fmtBucketLabel(b) {
   return `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
 }
 
+function buildBucketFormulaParts(b, isSecMode) {
+  const rec = b || {};
+  const activeH = Math.max(0, Number(rec.activeHours || 0));
+  const pvV = Number(rec.avgPvV || 0);
+  const pvMa = Math.round(Number(rec.avgPvMa || 0));
+  const pvA = pvMa / 1000;
+  const pvWh = Number(rec.pvWh || 0);
+  const pvW = Number(rec.avgPvW || 0) > 0
+    ? Number(rec.avgPvW)
+    : (activeH > 0.0001 ? pvWh / activeH : pvV * pvA);
+
+  const loadV = Number(rec.avgLoadV || 0);
+  const loadMa = Math.round(Number(rec.avgLoadMa || 0));
+  const loadA = loadMa / 1000;
+  const loadWh = Number(rec.load12vWh ?? ((rec.servoWh || 0) + (rec.idle12vWh || 0)));
+  const loadW = Number(rec.avgLoadW || 0) > 0
+    ? Number(rec.avgLoadW)
+    : (activeH > 0.0001 ? loadWh / activeH : loadV * loadA);
+
+  const durStr = activeH >= 1 ? `${activeH.toFixed(2)}j` : `${Math.round(activeH * 60)}m`;
+  const pvLine = isSecMode
+    ? `${pvV.toFixed(2)}V × ${pvA.toFixed(3)}A (${pvMa}mA) = ${pvW.toFixed(2)}W`
+    : `${pvV.toFixed(2)}V × ${pvA.toFixed(3)}A (${pvMa}mA) = ${pvW.toFixed(2)}W · ${durStr} → ${fmtEnergyVal(pvWh)}`;
+  const loadLine = isSecMode
+    ? `${loadV.toFixed(2)}V × ${loadA.toFixed(3)}A (${loadMa}mA) = ${loadW.toFixed(2)}W`
+    : `${loadV.toFixed(2)}V × ${loadA.toFixed(3)}A (${loadMa}mA) = ${loadW.toFixed(2)}W · ${durStr} → ${fmtEnergyVal(loadWh)}`;
+  return { pvLine, loadLine, activeH };
+}
+
 function updateEnergyInspectorBar(p, unit) {
   const bar = document.getElementById('energyChartInspector');
   if (!bar) return;
@@ -3484,16 +3522,18 @@ function updateEnergyInspectorBar(p, unit) {
   const scale = p.scale;
   const fmtV = (v) => `${(v >= 10 ? v.toFixed(1) : v.toFixed(2))} ${unit}`;
   const pvV = (b.pvWh || 0) * scale;
-  const load12V = ((b.servoWh || 0) + (b.idle12vWh || 0)) * scale;
+  const load12V = Number(b.load12vWh ?? ((b.servoWh || 0) + (b.idle12vWh || 0))) * scale;
   const ups5V = ((b.esp32Wh || 0) + (b.sensorsWh || 0)) * scale;
   const bIn = (b.battInWh || 0) * scale;
   const bOut = (b.battOutWh || 0) * scale;
   const wst = (b.wasteWh || 0) * scale;
+  const fParts = buildBucketFormulaParts(b, activeEnergyHorizon === '1s');
   setTxt('enInspTime', fmtBucketLabel(b));
   setTxt('enInspPv', `PV: ${fmtV(pvV)}`);
   setTxt('enInspLoad', `Beban 12V: ${fmtV(load12V)} · UPS 5V (ESP): ${fmtV(ups5V)}`);
   setTxt('enInspBatt', bIn >= bOut ? `Aki +${fmtV(bIn)}` : `Aki -${fmtV(bOut)}`);
   setTxt('enInspWaste', `Terbuang: ${fmtV(wst)}`);
+  setTxt('enInspFormula', `Rumus P = V × A · E = P × jam | PV: ${fParts.pvLine} | Beban 12V: ${fParts.loadLine}`);
 }
 
 function drawEnergyDetailChart(series) {
@@ -3720,11 +3760,13 @@ function updateEnChartTooltip(p, unit, cx, wCss, isPinned) {
     const valTxt = it.v >= 10 ? it.v.toFixed(1) : it.v.toFixed(2);
     return `<div class="ina-tip-row"><span class="ina-tip-key"><span class="ina-swatch" style="background:${it.color}"></span>${it.label}</span><span class="ina-tip-val mono">${valTxt} ${unit}</span></div>`;
   });
-  tip.innerHTML = `<div class="ina-tip-time mono">${timeTxt}</div>${rows.join('')}`;
+  const fParts = buildBucketFormulaParts(p.raw, activeEnergyHorizon === '1s');
+  const formulaHtml = `<div class="ina-tip-formula mono"><div class="ina-tip-ftitle">Rumus: P = V×A · E = P×jam</div><div class="ina-tip-fpv">PV: ${fParts.pvLine}</div><div class="ina-tip-fld">12V: ${fParts.loadLine}</div></div>`;
+  tip.innerHTML = `<div class="ina-tip-time mono">${timeTxt}</div>${rows.join('')}${formulaHtml}`;
   tip.hidden = false;
 
   const wrapW = wrap.clientWidth || wCss || 640;
-  const tipW = tip.offsetWidth || 205;
+  const tipW = tip.offsetWidth || 280;
   const preferRight = cx + 16 + tipW <= wrapW - 10;
   const left = preferRight ? (cx + 16) : Math.max(10, cx - tipW - 16);
   tip.style.left = `${Math.round(left)}px`;
@@ -3844,15 +3886,17 @@ function renderEfficiencyCalculator(view, isInst, pvOk, hShortLbl) {
     }
   }
 
+  const liveGross12v = isInst ? view.inst.load12vW : (curH.load12vWh ?? eff.servoTotalWh);
+  const display12v = activeEffCalcMode === 'manual' ? eff.servoTotalWh : liveGross12v;
   setTxt('effPvVal', fmtMeasure(eff.pvWh));
-  setTxt('effLoadVal', fmtMeasure(eff.servoTotalWh));
+  setTxt('effLoadVal', fmtMeasure(display12v));
   setTxt('effServoVal', fmtMeasure(eff.servoTotalWh));
   setTxt('effEspVal', fmtMeasure(eff.esp32Wh));
   setTxt('effSensorVal', fmtMeasure(eff.sensorsWh));
 
   const pvBar = document.getElementById('effPvBar');
   const loadBar = document.getElementById('effLoadBar');
-  const load12BarPct = Math.max(0, Math.min(100, eff.pvWh > 0 ? (eff.servoTotalWh / Math.max(eff.pvWh, eff.servoTotalWh)) * 100 : (eff.servoTotalWh > 0 ? 100 : 0)));
+  const load12BarPct = Math.max(0, Math.min(100, eff.pvWh > 0 ? (display12v / Math.max(eff.pvWh, display12v)) * 100 : (display12v > 0 ? 100 : 0)));
   if (pvBar) pvBar.style.width = `${eff.pvBarPct.toFixed(1)}%`;
   if (loadBar) loadBar.style.width = `${load12BarPct.toFixed(1)}%`;
 
@@ -3891,6 +3935,21 @@ function renderEnergyAnalytics() {
 
   const curH = horizons[activeEnergyHorizon] || horizons['1h'];
   const isInst = activeEnergyHorizon === '1s';
+  const hdrRec = isInst
+    ? {
+        avgPvV: inst.pvBusV || 0,
+        avgPvMa: inst.pvMa || 0,
+        avgPvW: inst.pvW || 0,
+        pvWh: (inst.pvW || 0) / 3600,
+        avgLoadV: inst.inaBusV || 0,
+        avgLoadMa: inst.inaMa || 0,
+        avgLoadW: inst.load12vW || 0,
+        load12vWh: (inst.load12vW || 0) / 3600,
+        activeHours: 1 / 3600
+      }
+    : curH;
+  const hdrParts = buildBucketFormulaParts(hdrRec, isInst);
+  setTxt('enChartFormulaVals', `PV: ${hdrParts.pvLine} | Beban 12V: ${hdrParts.loadLine}`);
   const usefulOutWh = curH.servoWh + curH.idle12vWh + curH.esp32Wh + curH.sensorsWh + curH.battInWh;
   const usefulOutW = inst.usefulW;
   const upsTotalWh = curH.upsOutWh || (curH.esp32Wh + curH.sensorsWh + curH.lossUpsWh);
@@ -3944,11 +4003,11 @@ function renderEnergyAnalytics() {
   const modeInfoBtn = document.getElementById('enModeInfoBtn');
   if (modeInfoBtn) modeInfoBtn.dataset.help = modeHelpKey;
 
-  const load12vWh = curH.servoWh + curH.idle12vWh;
-  const load12vW = inst.servoW + inst.idle12vW;
+  const load12vWh = curH.load12vWh ?? (curH.servoWh + curH.idle12vWh);
+  const load12vW = inst.load12vW ?? (inst.servoW + inst.idle12vW);
   const ups5vWh = curH.esp32Wh + curH.sensorsWh;
   const ups5vW = inst.esp32W + inst.sensorsW;
-  const compLoadWh = load12vWh + ups5vWh;
+  const compLoadWh = (curH.servoWh + curH.idle12vWh) + ups5vWh;
   const compLoadW = inst.trackerTotalW;
   const comp12vTxt = isInst ? `${load12vW.toFixed(2)} W` : fmtEnergyVal(load12vWh);
   const compUpsTxt = isInst ? `${ups5vW.toFixed(2)} W` : fmtEnergyVal(ups5vWh);
