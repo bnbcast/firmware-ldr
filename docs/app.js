@@ -145,14 +145,14 @@ function renderSunDebug(d) {
   if (!sun) {
     setPill('sunStatePill', 'sunStateText', 'st-neutral', 'Perlu Update');
     txtEl.textContent = 'Perbarui program ESP32 untuk melihat kondisi cahaya dan sensor daya secara lengkap.';
-    metEl.textContent = `Timur: ${d.ldr1?.pct ?? 0}% · Barat: ${d.ldr2?.pct ?? 0}%`;
+    metEl.textContent = `Barat: ${d.ldr1?.pct ?? 0}% · Timur: ${d.ldr2?.pct ?? 0}%`;
     return;
   }
   const map = {
-    TRACKING_LDR1:       ['st-ok',      'Mengikuti Timur',   'Cahaya lebih terang di sisi Timur — panel sedang bergerak menghadap ke Timur.'],
-    TRACKING_LDR2:       ['st-ok',      'Mengikuti Barat',   'Cahaya lebih terang di sisi Barat — panel sedang bergerak menghadap ke Barat.'],
-    BALANCED_ON_SUN:     ['st-ok',      'Seimbang (Pas)',    'Cahaya Timur dan Barat sudah merata — panel menghadap lurus ke matahari.'],
-    DIFF_BELOW_THRESH:   ['st-warn',    'Selisih Tipis',     `Cahaya terdeteksi, tetapi perbedaan Timur & Barat (${sun.adv >= 0 ? '+' : ''}${sun.adv}) masih di bawah batas gerak (±${sun.thr}) supaya motor tidak bolak-balik.`],
+    TRACKING_LDR1:       ['st-ok',      'Mengikuti Barat',   'Cahaya lebih terang di sisi Barat — panel sedang bergerak menghadap ke Barat.'],
+    TRACKING_LDR2:       ['st-ok',      'Mengikuti Timur',   'Cahaya lebih terang di sisi Timur — panel sedang bergerak menghadap ke Timur.'],
+    BALANCED_ON_SUN:     ['st-ok',      'Seimbang (Pas)',    'Cahaya Barat dan Timur sudah merata — panel menghadap lurus ke matahari.'],
+    DIFF_BELOW_THRESH:   ['st-warn',    'Selisih Tipis',     `Cahaya terdeteksi, tetapi perbedaan Barat & Timur (${sun.adv >= 0 ? '+' : ''}${sun.adv}) masih di bawah batas gerak (±${sun.thr}) supaya motor tidak bolak-balik.`],
     TOO_DARK_NO_SUN:     ['st-neutral', 'Cahaya Redup',      'Cahaya masih redup atau malam hari. Jika sedang di ruangan redup, lakukan kalibrasi "Set Gelap 0%" terlebih dahulu.'],
     BOTH_SATURATED_EQUAL:['st-warn',    'Cahaya Sangat Terik','Kedua sensor menerima cahaya sangat terik secara merata. Beri sekat pemisah tipis di antara kedua sensor bila perlu.'],
     CLOCK_MODE:          ['st-ok',      'Ikut Jam Matahari', 'Mode Ikut Jam aktif — panel bergerak mengikuti jadwal matahari sehingga tidak terganggu bayangan awan.'],
@@ -168,7 +168,7 @@ function renderSunDebug(d) {
   const parkInfo = d.park
     ? (d.park.on ? ` · Parkir aktif (${d.park.deg}°)` : (d.park.darkS > 0 ? ` · Parkir dalam ${Math.max(0, (d.park.thrS || 300) - d.park.darkS)} dtk` : ` · Parkir: ${d.park.deg}°`))
     : '';
-  metEl.textContent = `Timur: ${sun.lx1} lx · Barat: ${sun.lx2} lx · Selisih: ${sun.adv >= 0 ? '+' : ''}${sun.adv} (Batas ±${sun.thr})${parkInfo}`;
+  metEl.textContent = `Barat: ${sun.lx1} lx · Timur: ${sun.lx2} lx · Selisih: ${sun.adv >= 0 ? '+' : ''}${sun.adv} (Batas ±${sun.thr})${parkInfo}`;
 }
 
 const recentEventDedupMap = new Map();
@@ -222,8 +222,8 @@ function mapHealth(h) {
 
 function mapDecision(dec) {
   if (dec === 'HOLD') return 'Diam (Sudah Pas)';
-  if (dec === 'LDR1 BRIGHTER') return 'Arah ke Timur';
-  if (dec === 'LDR2 BRIGHTER') return 'Arah ke Barat';
+  if (dec === 'LDR1 BRIGHTER') return 'Arah ke Barat';
+  if (dec === 'LDR2 BRIGHTER') return 'Arah ke Timur';
   return dec;
 }
 
@@ -254,11 +254,11 @@ function estimateLightSource(p1, p2, servoDeg, invert, fwLight) {
     ? fwLight.deg
     : Math.max(0, Math.min(180, Math.round((servoDeg ?? 90) + dirSign * (diff * 0.45))));
 
-  // Consistent optical direction relative to LDR1 (Timur) / LDR2 (Barat) — never contradicts Keputusan!
+  // Consistent optical direction relative to LDR1 (Barat) / LDR2 (Timur) — never contradicts Keputusan!
   const offDeg = (fwLight && typeof fwLight.offDeg === 'number') ? fwLight.offDeg : Math.round(diff * 0.45);
   let sideTxt = 'Sejajar Panel';
-  if (offDeg >= 6) sideTxt = `Sisi Timur · LDR1 (+${offDeg}°)`;
-  else if (offDeg <= -6) sideTxt = `Sisi Barat · LDR2 (${offDeg}°)`;
+  if (offDeg >= 6) sideTxt = `Sisi Barat · LDR1 (+${offDeg}°)`;
+  else if (offDeg <= -6) sideTxt = `Sisi Timur · LDR2 (${offDeg}°)`;
 
   if (fwLight && typeof fwLight.lux === 'number') {
     const lux = fwLight.lux;
@@ -392,15 +392,15 @@ function drawServoGauge(deg, targetDeg, lightDeg = null) {
   ctx.fillStyle = '#ffffff';
   ctx.fill();
 
-  // 8. Minimal degree labels (15° Timur, 90°, 165° Barat)
+  // 8. Minimal degree labels (15° Barat, 90°, 165° Timur)
   ctx.fillStyle = '#86868b';
   ctx.font = '600 9.5px "SF Mono", "JetBrains Mono", monospace';
   ctx.textAlign = 'center';
   ctx.fillText('90°', cx, cy - r + 26);
   ctx.textAlign = 'left';
-  ctx.fillText('15° T', 10, h - 6);
+  ctx.fillText('15° B', 10, h - 6);
   ctx.textAlign = 'right';
-  ctx.fillText('165° B', w - 10, h - 6);
+  ctx.fillText('165° T', w - 10, h - 6);
   ctx.textAlign = 'start';
 }
 
@@ -885,8 +885,8 @@ function renderStatus(d) {
   if (rangeEl) rangeEl.textContent = `${sMin}°–${sMax}°`;
   const minLbl = document.getElementById('sliderMinLbl');
   const maxLbl = document.getElementById('sliderMaxLbl');
-  if (minLbl) minLbl.textContent = `${sMin}° Timur`;
-  if (maxLbl) maxLbl.textContent = `${sMax}° Barat`;
+  if (minLbl) minLbl.textContent = `${sMin}° Barat`;
+  if (maxLbl) maxLbl.textContent = `${sMax}° Timur`;
   const goCtrBtn = document.getElementById('btnGoCenter');
   if (goCtrBtn) goCtrBtn.textContent = `Ke Tengah (${sCtr}°)`;
   const trimVal = srv.trim || 0;
@@ -1680,13 +1680,13 @@ function handleDirectTelem(j, transportLabel) {
           : `Reset terakhir: ${j.rst || '--'} · Free Heap: ${Math.round((j.heap || 0) / 1024)} KB`
       },
       {
-        title: '3. Sensor LDR 1 (GPIO34 · Timur)',
+        title: '3. Sensor LDR 1 (GPIO34 · Barat)',
         status: j.l1?.h === 'CHECK WIRING' ? 'err' : (j.l1?.h === 'OK' ? 'ok' : 'warn'),
         badge: j.l1?.h || '--',
         detail: `Raw ${j.l1?.raw ?? 0} · ${j.l1?.mv ?? 0} mV · ${j.l1?.pct ?? 0}% · SD ${j.l1?.sd ?? 0}`
       },
       {
-        title: '4. Sensor LDR 2 (GPIO35 · Barat)',
+        title: '4. Sensor LDR 2 (GPIO35 · Timur)',
         status: j.l2?.h === 'CHECK WIRING' ? 'err' : (j.l2?.h === 'OK' ? 'ok' : 'warn'),
         badge: j.l2?.h || '--',
         detail: `Raw ${j.l2?.raw ?? 0} · ${j.l2?.mv ?? 0} mV · ${j.l2?.pct ?? 0}% · SD ${j.l2?.sd ?? 0}`
@@ -1847,8 +1847,8 @@ document.querySelectorAll('button[data-srv]').forEach((btn) => {
       manual: 'Mode Manual diaktifkan — geser slider untuk atur sudut',
       stop: 'Motor dihentikan & dikunci aman',
       center: 'Menggerakkan panel ke posisi tengah',
-      setmin: 'Batas aman Timur berhasil disimpan',
-      setmax: 'Batas aman Barat berhasil disimpan',
+      setmin: 'Batas aman Barat berhasil disimpan',
+      setmax: 'Batas aman Timur berhasil disimpan',
       park: 'Panel diarahkan ke posisi parkir malam',
       setpark: 'Sudut parkir malam berhasil disimpan',
       invert: 'Arah gerak motor dibalik',
@@ -4468,7 +4468,7 @@ const INA_HELP_CATALOG = {
   servo_ctrl: {
     title: 'Penggerak Panel (Motor Servo)',
     desc: 'Mengatur kemiringan panel surya antara batas Timur dan Barat. Gunakan mode Otomatis untuk mengikuti cahaya, Ikut Jam saat banyak awan, Gabungan untuk hasil paling stabil, atau Manual untuk uji gerak. Buka "Pengaturan Lanjutan" untuk mengatur batas aman, geser sudut, dan jadwal terbit/terbenam.',
-    range: 'Rentang aman bawaan: 15° (Timur) sampai 165° (Barat), 90° = posisi datar tengah.'
+    range: 'Rentang aman bawaan: 15° (Barat) sampai 165° (Timur), 90° = posisi datar tengah.'
   },
   diag_status: {
     title: 'Status & Diagnosis Alat',

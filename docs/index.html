@@ -65,7 +65,7 @@
             <div class="card">
               <div class="card-head">
                 <div class="ina-v2-title-row">
-                  <span class="label">Sensor Cahaya Timur</span>
+                  <span class="label">Sensor Cahaya Barat</span>
                   <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="ldr_sensor" aria-label="Penjelasan sensor cahaya timur">i</button>
                 </div>
                 <span id="b1" class="status-pill st-warn"><span class="status-dot"></span><span id="b1Text">--</span></span>
@@ -83,7 +83,7 @@
             <div class="card">
               <div class="card-head">
                 <div class="ina-v2-title-row">
-                  <span class="label">Sensor Cahaya Barat</span>
+                  <span class="label">Sensor Cahaya Timur</span>
                   <button type="button" class="ina-info-btn ina-info-btn-sm" data-help="ldr_sensor" aria-label="Penjelasan sensor cahaya barat">i</button>
                 </div>
                 <span id="b2" class="status-pill st-warn"><span class="status-dot"></span><span id="b2Text">--</span></span>
@@ -123,8 +123,8 @@
               </div>
             </div>
             <div class="chart-series-bar" role="group" aria-label="Overlay Grafik">
-              <button type="button" class="chart-series-btn active" data-series="ldr1"><span class="series-swatch sw-ldr1"></span>Timur (%)</button>
-              <button type="button" class="chart-series-btn active" data-series="ldr2"><span class="series-swatch sw-ldr2"></span>Barat (%)</button>
+              <button type="button" class="chart-series-btn active" data-series="ldr1"><span class="series-swatch sw-ldr1"></span>Barat (%)</button>
+              <button type="button" class="chart-series-btn active" data-series="ldr2"><span class="series-swatch sw-ldr2"></span>Timur (%)</button>
               <button type="button" class="chart-series-btn active" data-series="pvW"><span class="series-swatch sw-pvw"></span>Panel (W)</button>
               <button type="button" class="chart-series-btn active" data-series="cosEff"><span class="series-swatch sw-eff"></span>Arah (%)</button>
               <span class="chart-axis-note mono" id="chartAxisNote">Kiri: % · Kanan: W</span>
@@ -252,9 +252,9 @@
             </div>
 
             <div class="slider-row admin-only">
-              <span class="mono muted-sm" id="sliderMinLbl">15° Timur</span>
+              <span class="mono muted-sm" id="sliderMinLbl">15° Barat</span>
               <input id="servoSlider" type="range" min="15" max="165" value="90" aria-label="Atur sudut panel manual">
-              <span class="mono muted-sm" id="sliderMaxLbl">165° Barat</span>
+              <span class="mono muted-sm" id="sliderMaxLbl">165° Timur</span>
             </div>
 
             <div class="mode-seg-row admin-only">
@@ -300,8 +300,8 @@
                   <span class="ctrl-lbl ctrl-lbl-with-info">Posisi &amp; Batas Aman <button type="button" class="ina-info-btn ina-info-btn-xs" data-help="servo_limits" aria-label="Penjelasan tombol posisi dan batas aman rangka">i</button></span>
                   <div class="btn-group">
                     <button class="btn btn-secondary" id="btnGoCenter" data-srv="center" title="Gerakkan panel ke posisi datar tengah">Ke Tengah (90°)</button>
-                    <button class="btn btn-secondary" data-srv="setmin" title="Simpan posisi sekarang sebagai batas Timur">Set Batas Timur</button>
-                    <button class="btn btn-secondary" data-srv="setmax" title="Simpan posisi sekarang sebagai batas Barat">Set Batas Barat</button>
+                    <button class="btn btn-secondary" data-srv="setmin" title="Simpan posisi sekarang sebagai batas Barat">Set Batas Barat</button>
+                    <button class="btn btn-secondary" data-srv="setmax" title="Simpan posisi sekarang sebagai batas Timur">Set Batas Timur</button>
                     <button class="btn btn-secondary" id="btnNightPark" data-srv="park" title="Parkir panel ke posisi istirahat malam">Parkir Malam</button>
                     <button class="btn btn-secondary" data-srv="setpark" title="Simpan posisi sekarang sebagai sudut parkir malam">Set Parkir</button>
                     <button class="btn btn-secondary" data-srv="invert" title="Tukar arah gerak jika panel menjauhi cahaya">Balik Arah</button>
@@ -364,8 +364,8 @@
                 <span class="label" style="font-size:0.74rem">Kondisi Cahaya Saat Ini</span>
                 <span id="sunStatePill" class="status-pill st-neutral"><span class="status-dot"></span><span id="sunStateText">Menunggu</span></span>
               </div>
-              <div id="sunDebugText" class="sun-debug-text">Menunggu pembacaan sensor cahaya Timur &amp; Barat...</div>
-              <div id="sunDebugMetrics" class="mono sun-debug-metrics">Timur: -- lx · Barat: -- lx · Selisih: --</div>
+              <div id="sunDebugText" class="sun-debug-text">Menunggu pembacaan sensor cahaya Barat &amp; Timur...</div>
+              <div id="sunDebugMetrics" class="mono sun-debug-metrics">Barat: -- lx · Timur: -- lx · Selisih: --</div>
             </div>
             <div id="guideBanner" class="guide-box" style="display:none">
               <strong>TES TERPANDU:</strong> <span id="guideText"></span>
@@ -391,8 +391,8 @@
               <select id="presetSelect" class="select-pill" aria-label="Pilih sumber data">
                 <option value="live">Perangkat USB (Langsung)</option>
                 <option value="normal">Simulasi: Normal</option>
-                <option value="ldr1_brighter">Simulasi: Timur Lebih Terang</option>
-                <option value="ldr2_brighter">Simulasi: Barat Lebih Terang</option>
+                <option value="ldr1_brighter">Simulasi: Barat Lebih Terang</option>
+                <option value="ldr2_brighter">Simulasi: Timur Lebih Terang</option>
                 <option value="saturated_high">Simulasi: Cahaya Mentok</option>
                 <option value="check_wiring">Simulasi: Kabel Bermasalah</option>
               </select>
@@ -1167,7 +1167,7 @@
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
-                  <tr><th>Bagian yang Diukur</th><th>Sensor Timur (Pin 34)</th><th>Sensor Barat (Pin 35)</th><th>Patokan Normal</th></tr>
+                  <tr><th>Bagian yang Diukur</th><th>Sensor Barat (Pin 34)</th><th>Sensor Timur (Pin 35)</th><th>Patokan Normal</th></tr>
                 </thead>
                 <tbody>
                   <tr><td>Nilai Mentah Sensor</td><td class="mono" id="tbRaw1">--</td><td class="mono" id="tbRaw2">--</td><td>180 – 3850</td></tr>
@@ -1192,7 +1192,7 @@
             </div>
             <div class="hw-kv-list">
               <div class="kv"><span>Otak Alat &amp; Daya 5V</span><strong class="mono">ESP32 NodeMCU-32S · Daya dari Baterai Cadangan 5V (2×18650) → Saklar 5V → Pin 5V/GND</strong></div>
-              <div class="kv"><span>Sensor Cahaya Timur/Barat</span><strong class="mono">Timur (Pin 34) &amp; Barat (Pin 35) · Daya 3.3V · Minus ke GND ESP32</strong></div>
+              <div class="kv"><span>Sensor Cahaya Barat/Timur</span><strong class="mono">Barat (Pin 34) &amp; Timur (Pin 35) · Daya 3.3V · Minus ke GND ESP32</strong></div>
               <div class="kv"><span>Motor Penggerak (MG996R)</span><strong class="mono">Kabel Sinyal → Pin 18 · Daya ~6.5V (XL4015 #1) · Minus Gabung (4 Jalur)</strong></div>
               <div class="kv"><span>Jam RTC &amp; 2 Sensor Daya</span><strong class="mono" id="metaI2c">I2C Bersama (Pin 21/22): RTC 0x68 + INA #1 (0x40) + INA #2 (0x41) · Cadangan Pin 25/26 · Error 0</strong></div>
               <div class="kv"><span>Alur Listrik Panel → Motor</span><strong class="mono">Panel (~25V) → Watt Meter → XL4015 #2 (~17V) → INA #2 → Pengatur Cas (SCC) → Aki 12V → INA #1 → XL4015 #1 (~6.5V) → Motor</strong></div>
@@ -1438,9 +1438,9 @@
               <button class="dock-btn" type="button" data-3d-lightmode="test">Uji Senter</button>
             </div>
             <div id="rig3dLightSliderWrap" class="rig3d-light-slider-wrap" style="display:none">
-              <span class="dock-mini-lbl">Timur</span>
-              <input id="rig3dLightSlider" type="range" min="12" max="168" value="90" aria-label="Sudut Cahaya 3D (Timur ke Barat)">
               <span class="dock-mini-lbl">Barat</span>
+              <input id="rig3dLightSlider" type="range" min="12" max="168" value="90" aria-label="Sudut Cahaya 3D (Barat ke Timur)">
+              <span class="dock-mini-lbl">Timur</span>
               <span id="rig3dLightDegVal" class="mono dock-deg-val">90°</span>
             </div>
           </div>
@@ -1486,7 +1486,7 @@
         ESP32 masih memakai firmware lama (<strong id="otaLegacyFw">--</strong>) tanpa partisi OTA — lakukan 1× flash kabel USB (`npm run flash`) dulu sebelum OTA nirkabel bisa dipakai.
       </div>
 
-      <div id="otaAuthBox">
+ q      <div id="otaAuthBox">
         <div class="modal-field">
           <label for="otaSuperPassInp">Sandi Rahasia Superadmin</label>
           <input id="otaSuperPassInp" class="input-pill" type="password" placeholder="Masukkan sandi rahasia superadmin" autocomplete="off">
