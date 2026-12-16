@@ -2063,8 +2063,13 @@
       : (pvOk && pvBusV <= 15.0 && sccLoadDropV >= 0.30 && Math.abs(loadMa) < 150);
 
     const fwEffV = num(ina.effV, 0);
+    const pvRestingBatteryV = (pvOk && pvBusV <= 15.0 && pvMa < 20 && Math.abs(loadMa) < 150 && (pvBusV - rawBusV) >= 0.30)
+      ? pvBusV
+      : 0;
     let vocInst;
-    if (fwEffV >= 5.0 && fwEffV <= 15.0) {
+    if (pvRestingBatteryV >= 11.5) {
+      vocInst = pvRestingBatteryV;
+    } else if (fwEffV >= 5.0 && fwEffV <= 15.0) {
       vocInst = fwEffV;
     } else {
       const irComp = (Math.abs(loadMa) / 1000) * 0.15;
@@ -2072,8 +2077,10 @@
       const netPvPol = Math.max(0, rawPvPol - sccLoadDropV);
       const vocFromLoad = rawBusV + irComp - netPvPol;
       vocInst = vocFromLoad;
-      if (pvOk && pvBusV <= 15.0 && pvMa >= 20 && Math.abs(loadMa) < 150) {
-        const vocFromPv = pvBusV - Math.min(0.45, 0.14 + (pvMa / 1000) * 0.45);
+      if (pvOk && pvBusV <= 15.0 && Math.abs(loadMa) < 150) {
+        const vocFromPv = (pvMa >= 20)
+          ? (pvBusV - Math.min(0.45, 0.14 + (pvMa / 1000) * 0.45))
+          : pvBusV;
         if (vocFromPv > vocInst) vocInst = vocFromPv;
       }
     }
@@ -2083,7 +2090,7 @@
     let emaV;
     if (!hasPrev) {
       emaV = vocInst;
-    } else if (fwEffV >= 5.0 && fwEffV <= 15.0) {
+    } else if (pvRestingBatteryV >= 11.5 || (fwEffV >= 5.0 && fwEffV <= 15.0)) {
       emaV = prevState.emaV * 0.65 + vocInst * 0.35;
     } else if (Math.abs(vocInst - prevState.emaV) <= 0.04) {
       emaV = prevState.emaV * 0.97 + vocInst * 0.03;
