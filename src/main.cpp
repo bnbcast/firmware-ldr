@@ -1137,6 +1137,7 @@ struct Ina219Monitor {
             float rawPvPol = (pvPresent && pvMa >= 50.0f) ? fminf(0.32f, (pvMa / 1000.0f) * 0.40f) : 0.0f;
             float netPvPol = fmaxf(0.0f, rawPvPol - sccDropV);
             float vocFromLoad = busV + irComp - netPvPol;
+            bool pvDirectBatt = (pvPresent && pvBusV >= 11.5f && pvBusV <= 15.0f && pvMa < 20.0f && fabsf(currentMa) < 150.0f);
             float vocInst = vocFromLoad;
             if (pvPresent && pvBusV >= 11.5f && pvBusV <= 15.0f && fabsf(currentMa) < 150.0f) {
                 float vocFromPv = (pvMa >= 20.0f)
@@ -1144,7 +1145,7 @@ struct Ina219Monitor {
                     : pvBusV;
                 if (vocFromPv > vocInst) vocInst = vocFromPv;
             }
-            if (vocEma < 5.0f) {
+            if (vocEma < 5.0f || pvDirectBatt) {
                 vocEma = vocInst;
             } else if (!servoMoving) {
                 float alpha = (sccLoadDrop && fabsf(vocInst - vocEma) >= 0.20f)

@@ -2063,7 +2063,7 @@
       : (pvOk && pvBusV <= 15.0 && sccLoadDropV >= 0.30 && Math.abs(loadMa) < 150);
 
     const fwEffV = num(ina.effV, 0);
-    const pvRestingBatteryV = (pvOk && pvBusV <= 15.0 && pvMa < 20 && Math.abs(loadMa) < 150 && (pvBusV - rawBusV) >= 0.30)
+    const pvRestingBatteryV = (pvOk && pvBusV <= 15.0 && pvMa < 20 && Math.abs(loadMa) < 150)
       ? pvBusV
       : 0;
     let vocInst;
@@ -2088,9 +2088,9 @@
     const nowMs = Number.isFinite(Number(nowMsOpt)) ? Number(nowMsOpt) : Date.now();
     const hasPrev = !!(prevState && Number.isFinite(prevState.emaV) && prevState.emaV >= 5.0);
     let emaV;
-    if (!hasPrev) {
+    if (!hasPrev || pvRestingBatteryV >= 11.5) {
       emaV = vocInst;
-    } else if (pvRestingBatteryV >= 11.5 || (fwEffV >= 5.0 && fwEffV <= 15.0)) {
+    } else if (fwEffV >= 5.0 && fwEffV <= 15.0) {
       emaV = prevState.emaV * 0.65 + vocInst * 0.35;
     } else if (Math.abs(vocInst - prevState.emaV) <= 0.04) {
       emaV = prevState.emaV * 0.97 + vocInst * 0.03;
