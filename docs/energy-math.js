@@ -1863,25 +1863,23 @@
 
     // Default channel: 'pv' (Panel Surya — matches the physical blue Watt Meter on the PV line)
     const pvOk = !!pv.ok;
-    const rawBusV = pvOk ? Math.max(0, num(pv.busV, 0)) : 0;
+    const busV = pvOk ? Math.max(0, num(pv.busV, 0)) : 0;
     const amps = pvOk ? Math.max(0, num(pv.ma, 0) / 1000) : 0;
-    const isBackfedBattery = pvOk && amps < 0.02 && rawBusV > 0 && rawBusV <= 14.8 && pv.st !== 'PRODUCING';
-    const busV = isBackfedBattery ? 0 : rawBusV;
-    const watts = Math.max(0, pvOk ? (isBackfedBattery ? 0 : num(pv.w, busV * amps)) : num(pv.w ?? ina.sunW, 0));
+    const watts = Math.max(0, pvOk ? num(pv.w, busV * amps) : num(pv.w ?? ina.sunW, 0));
     const wh = Math.max(0, pvOk ? num(pv.tWh, num(pv.wh, 0)) : num(pv.tWh ?? ina.sunWh, 0));
     const rawPvMah = Math.max(0, num(pv.tMah, num(pv.mah, 0)));
     const ah = pvOk ? (rawPvMah > 0 ? rawPvMah / 1000 : (busV > 0.1 ? wh / busV : 0)) : (wh > 0 ? wh / 17.0 : 0);
     const peakA = pvOk ? Math.max(amps, num(pv.peakMa, 0) / 1000) : 0;
     const peakW = pvOk ? Math.max(watts, num(pv.peakW, watts)) : watts;
     const rawMinV = num(pv.minV, 0);
-    const minV = (pvOk && !isBackfedBattery) ? (rawMinV >= 1 ? Math.min(rawMinV, busV) : busV) : 0;
+    const minV = pvOk ? (rawMinV >= 1 ? Math.min(rawMinV, busV) : busV) : 0;
     const queue = buildQueue(pvOk, true, wh, ah, peakA, minV, peakW);
 
     return {
       channel: 'pv',
       channelLabel: 'Panel Surya',
       measured: pvOk,
-      statusText: pvOk ? (isBackfedBattery ? 'Panel Surya Siaga (0V · Tanpa Cas)' : 'Sensor Panel Surya Aktif') : 'Perkiraan Cahaya',
+      statusText: pvOk ? 'Sensor Panel Surya Aktif' : 'Perkiraan Cahaya',
       amps,
       volts: busV,
       wh,
@@ -2065,8 +2063,9 @@
       : (pvOk && pvBusV <= 15.0 && sccLoadDropV >= 0.30 && Math.abs(loadMa) < 150);
 
     const fwEffV = num(ina.effV, 0);
+    const battCalOffV = (typeof ina.battOff === 'number' && Number.isFinite(ina.battOff)) ? ina.battOff : 0;
     const pvRestingBatteryV = (pvOk && pvBusV <= 15.0 && pvMa < 20 && Math.abs(loadMa) < 150)
-      ? pvBusV
+      ? Math.min(15.0, pvBusV + battCalOffV)
       : 0;
     let vocInst;
     if (pvRestingBatteryV >= 11.5) {
