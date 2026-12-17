@@ -71,6 +71,7 @@ let wsLastTrim = 0;
 const ESP_OFFLINE_TIMEOUT_MS = 6000;
 const ESP_INITIAL_VERIFY_TIMEOUT_MS = 3500;
 let lastTelemRxAt = 0;
+let tabResumeGraceUntil = 0;
 let espCurrentlyOnline = false;
 let localServerOnline = true;
 const eventLog = [];
@@ -2679,7 +2680,7 @@ function connectMqtt(cfg) {
     username: cfg.user || undefined,
     password: cfg.pass || undefined,
     clean: true,
-    keepalive: 20,
+    keepalive: 45,
     resubscribe: true,
     reconnectPeriod: 4000,
     connectTimeout: 10000
@@ -2768,8 +2769,21 @@ function connectMqtt(cfg) {
 }
 
 // Offline staleness watchdog for MQTT & Web Serial direct transports
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      tabResumeGraceUntil = Date.now() + 7000;
+      if (mqttClient && !mqttConnected) {
+        setPill('connPill', 'connText', 'st-warn', 'MQTT RECONNECT...');
+        try { mqttClient.reconnect(); } catch {}
+      }
+    }
+  });
+}
+
 setInterval(() => {
   const now = Date.now();
+  if ((typeof document !== 'undefined' && document.hidden) || now < tabResumeGraceUntil) return;
   if (mqttConnected) {
     if (lastTelemRxAt > 0 && (now - lastTelemRxAt) > ESP_OFFLINE_TIMEOUT_MS) {
       if (espCurrentlyOnline || mqttDeviceOnline) {
