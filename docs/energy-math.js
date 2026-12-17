@@ -2063,15 +2063,16 @@
       : (pvOk && pvBusV <= 15.0 && sccLoadDropV >= 0.30 && Math.abs(loadMa) < 150);
 
     const fwEffV = num(ina.effV, 0);
-    const battCalOffV = (typeof ina.battOff === 'number' && Number.isFinite(ina.battOff)) ? ina.battOff : 0;
-    const pvRestingBatteryV = (pvOk && pvBusV <= 15.0 && pvMa < 20 && Math.abs(loadMa) < 150)
+    const hasFwBattOff = (typeof ina.battOff === 'number' && Number.isFinite(ina.battOff));
+    const battCalOffV = hasFwBattOff ? ina.battOff : 0.28;
+    const pvRestingBatteryV = (pvOk && pvBusV <= 15.0 && pvMa < 30 && Math.abs(loadMa) < 150)
       ? Math.min(15.0, pvBusV + battCalOffV)
       : 0;
     let vocInst;
     if (pvRestingBatteryV >= 11.5) {
       vocInst = pvRestingBatteryV;
     } else if (fwEffV >= 5.0 && fwEffV <= 15.0) {
-      vocInst = fwEffV;
+      vocInst = hasFwBattOff ? fwEffV : Math.min(15.0, fwEffV + battCalOffV);
     } else {
       const irComp = (Math.abs(loadMa) / 1000) * 0.15;
       const rawPvPol = (pvOk && pvMa >= 50) ? Math.min(0.32, (pvMa / 1000) * 0.40) : 0;
