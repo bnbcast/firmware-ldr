@@ -2069,8 +2069,11 @@
       ? Math.min(15.0, pvBusV + battCalOffV)
       : 0;
     let vocInst;
-    if (pvRestingBatteryV >= 11.5) {
+    if (pvRestingBatteryV >= 9.0) {
       vocInst = pvRestingBatteryV;
+    } else if (pvOk && pvBusV <= 15.0 && Math.abs(loadMa) < 150 && (fwEffV >= 5.0 || hasFwBattOff)) {
+      const pvPol = Math.min(0.45, 0.14 + (pvMa / 1000) * 0.45);
+      vocInst = Math.min(15.0, pvBusV + battCalOffV - pvPol);
     } else if (fwEffV >= 5.0 && fwEffV <= 15.0) {
       vocInst = hasFwBattOff ? fwEffV : Math.min(15.0, fwEffV + battCalOffV);
     } else {
@@ -2090,7 +2093,7 @@
     const nowMs = Number.isFinite(Number(nowMsOpt)) ? Number(nowMsOpt) : Date.now();
     const hasPrev = !!(prevState && Number.isFinite(prevState.emaV) && prevState.emaV >= 5.0);
     let emaV;
-    if (!hasPrev || pvRestingBatteryV >= 11.5) {
+    if (!hasPrev || pvRestingBatteryV >= 9.0) {
       emaV = vocInst;
     } else if (fwEffV >= 5.0 && fwEffV <= 15.0) {
       emaV = prevState.emaV * 0.65 + vocInst * 0.35;
