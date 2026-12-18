@@ -2056,7 +2056,7 @@
 
     const pvBusV = Math.max(0, num(pv.busV, 0));
     const pvMa = Math.max(0, num(pv.ma, 0));
-    const pvOk = !!(pv.ok && pvBusV >= 12.0);
+    const pvOk = !!(pv.ok && pvBusV >= 9.0);
     const sccLoadDropV = (pvOk && pvBusV <= 15.0) ? Math.max(0, pvBusV - rawBusV) : 0;
     const sccDropSuspected = (typeof ina.sccDrop === 'boolean')
       ? ina.sccDrop
@@ -2065,7 +2065,7 @@
     const fwEffV = num(ina.effV, 0);
     const hasFwBattOff = (typeof ina.battOff === 'number' && Number.isFinite(ina.battOff));
     const battCalOffV = hasFwBattOff ? ina.battOff : 0.28;
-    const pvRestingBatteryV = (pvOk && pvBusV <= 15.0 && pvMa < 30 && Math.abs(loadMa) < 150)
+    const pvRestingBatteryV = (pvOk && pvBusV <= 15.0 && pvMa < 50 && Math.abs(loadMa) < 150)
       ? Math.min(15.0, pvBusV + battCalOffV)
       : 0;
     let vocInst;
