@@ -2064,7 +2064,7 @@
 
     const fwEffV = num(ina.effV, 0);
     const hasFwBattOff = (typeof ina.battOff === 'number' && Number.isFinite(ina.battOff));
-    const battCalOffV = hasFwBattOff ? ina.battOff : 0;
+    const battCalOffV = hasFwBattOff ? ina.battOff : 0.28;
     const pvRestingBatteryV = (pvOk && pvBusV <= 15.0 && pvMa < 50 && Math.abs(loadMa) < 150)
       ? Math.min(15.0, pvBusV + battCalOffV)
       : 0;
